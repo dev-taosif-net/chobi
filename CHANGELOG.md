@@ -20,7 +20,7 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **Going in and out of fullscreen is animated on Windows**, like maximizing, whether by Enter, F,
   double-click or a button. The video keeps playing meanwhile. Windows' “Animation effects” setting
   turns it off.
-- The start screen shows just the logo.
+- The start screen is plain, without text or a logo.
 
 ### Fixed
 - **The Chobi logo shows on Windows:** on `chobi.exe`, the installer, the desktop and Start menu

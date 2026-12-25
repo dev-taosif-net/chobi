@@ -96,7 +96,7 @@ class MainWindowTest : public QObject {
   }
 
   void idleShowsNoTextAndKeysWithoutFile() {
-    QVERIFY(window->centerText().isEmpty());  // just the logo
+    QVERIFY(window->centerText().isEmpty());
     QTest::keyClick(window, Qt::Key_Right);
     QTest::keyClick(window, Qt::Key_Space);
     QVERIFY(engine->seeks.empty());

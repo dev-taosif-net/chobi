@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/StageView.h"
 
-#include <algorithm>
-
 #include <QPainter>
 #include <QPaintEvent>
 #include <QRadialGradient>
@@ -134,16 +132,11 @@ void StageView::paintEvent(QPaintEvent*) {
 }
 
 void StageView::paintIdle(QPainter* p) {
-  const QRect card = area();
   QPen dash(QColor(255, 255, 255, 76), 1.5, Qt::CustomDashLine);
   dash.setDashPattern({5, 4});
   p->setPen(dash);
   p->setBrush(QColor(255, 255, 255, 8));
-  p->drawRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 28, 28);
-
-  const int logo = std::clamp(card.height() / 3, 48, 128);
-  if (logo > card.height() - 16) return;
-  theme::paintLogo(p, QRectF(card).center() - QPointF(logo, logo) / 2, logo);
+  p->drawRoundedRect(QRectF(area()).adjusted(1, 1, -1, -1), 28, 28);
 }
 
 void StageView::paintBusy(QPainter* p) {

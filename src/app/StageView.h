@@ -6,8 +6,8 @@
 
 namespace chobi {
 
-// What the window shows when there is no picture to show: the logo, loading and buffering
-// indicators, and errors. Lies over the video and lets the mouse through.
+// What the window shows when there is no picture to show: an empty frame, loading and
+// buffering indicators, and errors. Lies over the video and lets the mouse through.
 class StageView final : public QWidget {
   Q_OBJECT
 
