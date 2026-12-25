@@ -45,6 +45,10 @@
 - Language tags in filenames must be ISO 639-1/639-2 codes or common English names
   (`Movie.en.srt`, `Movie.ben.srt`, `Movie.Bangla.srt`). Other tags are deliberately rejected so an
   unrelated file is never picked.
+- Subtitle size in styled (ASS/SSA) files applies to dialogue only. mpv guesses which lines are signs
+  placed over the picture (they have a position or move), so an unusual script can be guessed wrong.
+- Picture subtitles (Blu-ray PGS, DVD) grow from their middle, so at large sizes they can reach the
+  edge of the picture or the control bar, and look soft.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
   package grants host read access.
 

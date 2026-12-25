@@ -32,6 +32,8 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void mutedChanged(bool muted);
   void speedChanged(double speed);
   void subtitlesVisibleChanged(bool visible);
+  void subtitleDelayChanged(double seconds);
+  void subtitleScaleChanged(double scale);
   void eofReachedChanged(bool eof);
   void bufferingChanged(bool buffering);
   void tracksChanged();

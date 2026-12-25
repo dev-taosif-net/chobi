@@ -32,6 +32,8 @@ enum PropertyId : std::uint64_t {
   kMediaTitle,
   kHwdecCurrent,
   kOsdDimensions,
+  kSubDelay,
+  kSubScale,
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
@@ -134,6 +136,9 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
   return out;
 }
 
+// mpv keeps some options as float: 1.1 comes back as 1.10000002384.
+double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
+
 // Shape of the picture inside the black around it, from mpv's osd-dimensions; 0 if unknown.
 double shownAspect(const mpv_node& dimensions) {
   if (dimensions.format != MPV_FORMAT_NODE_MAP) return 0;
@@ -204,6 +209,11 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   if (!options.preferredLanguages.isEmpty()) {
     set("slang", options.preferredLanguages.join(QLatin1Char(',')).toUtf8());
   }
+  state_.subtitleScale = options.initialSubtitleScale;
+  set("sub-scale", QByteArray::number(state_.subtitleScale, 'f', 3));
+  // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
+  // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
+  set("sub-ass-override", "scale");
   if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
   if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
 
@@ -218,6 +228,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
+  mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kEofReached, "eof-reached", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kPausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kMediaTitle, "media-title", MPV_FORMAT_STRING);
@@ -371,6 +383,18 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
         emit subtitlesVisibleChanged(flag);
       }
       break;
+    case kSubDelay:
+      if (const double v = withoutFloatNoise(d); hasDouble && v != state_.subtitleDelay) {
+        state_.subtitleDelay = v;
+        emit subtitleDelayChanged(v);
+      }
+      break;
+    case kSubScale:
+      if (const double v = withoutFloatNoise(d); hasDouble && v != state_.subtitleScale) {
+        state_.subtitleScale = v;
+        emit subtitleScaleChanged(v);
+      }
+      break;
     case kEofReached:
       if (flag != state_.eofReached) {
         state_.eofReached = flag;
@@ -465,6 +489,8 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   // mpv keeps "pause" across files, and keep-open sets it at the end of each one, so the next
   // video would open paused. After loadfile: before it, a file at its end would pause again.
   setPaused(false);
+  // It keeps "sub-delay" too, which corrected the previous video's subtitles.
+  setSubtitleDelay(0);
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -567,6 +593,22 @@ void MpvEngine::setSubtitlesVisible(bool visible) {
     emit subtitlesVisibleChanged(visible);
   }
   setFlag("sub-visibility", visible);
+}
+
+void MpvEngine::setSubtitleDelay(double seconds) {
+  if (seconds != state_.subtitleDelay) {
+    state_.subtitleDelay = seconds;
+    emit subtitleDelayChanged(seconds);
+  }
+  setDouble("sub-delay", seconds);
+}
+
+void MpvEngine::setSubtitleScale(double scale) {
+  if (scale != state_.subtitleScale) {
+    state_.subtitleScale = scale;
+    emit subtitleScaleChanged(scale);
+  }
+  setDouble("sub-scale", scale);
 }
 
 void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std::string& title,

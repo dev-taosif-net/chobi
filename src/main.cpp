@@ -153,6 +153,7 @@ int main(int argc, char* argv[]) {
 
   chobi::MpvEngine::Options options;
   options.initialVolume = settings.startupVolume();
+  options.initialSubtitleScale = settings.subtitleScale;
   options.fontsDir = bundledFontsDir();
   // Bengali and Latin in one face; other scripts fall back to the system's fonts.
   if (QFile::exists(options.fontsDir + QStringLiteral("/AnekBangla-SemiBold.ttf"))) {

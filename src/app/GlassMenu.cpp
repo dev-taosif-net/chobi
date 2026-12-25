@@ -5,11 +5,15 @@
 
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QToolButton>
 
+#include "app/Icons.h"
 #include "app/Theme.h"
 
 namespace chobi {
@@ -18,6 +22,8 @@ namespace {
 constexpr int kTileHeight = 76;
 constexpr int kTileGap = 6;
 constexpr int kReopenGuardMs = 80;
+constexpr int kStepperHeight = 40;
+constexpr int kItemTextLeft = 38;  // where Style draws the text of ordinary items
 
 }  // namespace
 
@@ -163,6 +169,85 @@ void MenuTiles::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Enter:
     case Qt::Key_Space:
       if (current_ >= 0) emit triggered(current_);
+      return;
+    default: event->ignore();  // up, down and Esc belong to the menu
+  }
+}
+
+MenuStepper::MenuStepper(const QString& label, const QString& lessTip, const QString& moreTip,
+                         const QString& widest, QWidget* parent)
+    : QWidget(parent) {
+  setFocusPolicy(Qt::StrongFocus);  // lets the menu's arrow keys come here
+  const auto button = [this](Glyph glyph, const QString& tip) {
+    auto* b = new QToolButton(this);
+    b->setProperty("round", true);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setIcon(glyphIcon(glyph, theme::kText));
+    b->setIconSize({16, 16});
+    b->setFixedSize(28, 28);
+    b->setToolTip(tip);
+    b->setAccessibleName(tip);
+    return b;
+  };
+  QToolButton* less = button(Glyph::Minus, lessTip);
+  QToolButton* more = button(Glyph::Plus, moreTip);
+  reset_ = button(Glyph::Reset, tr("Back to normal"));
+  auto* name = new QLabel(label, this);
+  name->setFont(theme::font(14));
+  value_ = new QLabel(this);
+  value_->setFont(theme::font(13));
+  value_->setAlignment(Qt::AlignCenter);
+  value_->setFixedWidth(QFontMetrics(value_->font()).horizontalAdvance(widest) + 4);
+
+  auto* row = new QHBoxLayout(this);
+  row->setContentsMargins(kItemTextLeft, 0, 6, 0);
+  row->setSpacing(2);
+  row->addWidget(name);
+  row->addStretch();
+  row->addSpacing(14);
+  row->addWidget(less);
+  row->addWidget(value_);
+  row->addWidget(more);
+  row->addWidget(reset_);
+  setFixedHeight(kStepperHeight);
+  // The menu follows the mouse over the row too, to highlight it and close an open submenu.
+  setMouseTracking(true);
+  for (QWidget* w : findChildren<QWidget*>()) w->setMouseTracking(true);
+
+  for (const auto& [b, direction] : {std::pair{less, -1}, std::pair{more, 1}}) {
+    b->setAutoRepeat(true);
+    connect(b, &QToolButton::clicked, this, [this, step = direction] { emit stepped(step); });
+  }
+  connect(reset_, &QToolButton::clicked, this, &MenuStepper::resetRequested);
+}
+
+void MenuStepper::setValue(const QString& text, bool normal) {
+  value_->setText(text);
+  reset_->setEnabled(!normal);
+}
+
+QString MenuStepper::value() const { return value_->text(); }
+
+void MenuStepper::paintEvent(QPaintEvent*) {
+  if (!hasFocus()) return;
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(Qt::NoPen);
+  p.setBrush(theme::kHover);
+  p.drawRoundedRect(rect(), 10, 10);
+}
+
+void MenuStepper::focusInEvent(QFocusEvent*) { update(); }
+
+void MenuStepper::focusOutEvent(QFocusEvent*) { update(); }
+
+void MenuStepper::keyPressEvent(QKeyEvent* event) {
+  switch (event->key()) {
+    case Qt::Key_Left: emit stepped(-1); return;
+    case Qt::Key_Right: emit stepped(1); return;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+      if (reset_->isEnabled()) emit resetRequested();
       return;
     default: event->ignore();  // up, down and Esc belong to the menu
   }

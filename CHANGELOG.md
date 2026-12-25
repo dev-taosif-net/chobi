@@ -6,6 +6,15 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **Fix subtitles that are out of sync:** Z shows them 0.1 s earlier, X 0.1 s later (up to a
+  minute; hold the key to go faster). The next video starts at normal timing again.
+- **Subtitle size:** + makes subtitles bigger, - smaller, from 50% to 200%. Chobi remembers the
+  size. In styled (ASS) subtitles the dialogue changes size; signs placed over the picture stay as
+  they are.
+- Both are in the Subtitles menu too, with a button back to normal. The menu stays open while you
+  adjust.
+
 ### Fixed
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
   paused, for example with Backspace.

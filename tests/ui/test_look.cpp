@@ -98,6 +98,13 @@ class LookTest : public QObject {
     return nullptr;
   }
 
+  // Opens the subtitle menu from the control bar; the rows are delay, then size.
+  QList<chobi::MenuStepper*> openSubtitleMenu() {
+    QTest::mousePress(button(QStringLiteral("Subtitles (S)")), Qt::LeftButton);
+    QWidget* menu = QApplication::activePopupWidget();
+    return menu ? menu->findChildren<chobi::MenuStepper*>() : QList<chobi::MenuStepper*>();
+  }
+
   // Runs `check` while the context menu is open, then closes it.
   template <typename Check>
   void withContextMenu(Check check) {
@@ -257,6 +264,58 @@ class LookTest : public QObject {
     QTest::qWait(120);
     QTest::mousePress(audio, Qt::LeftButton);
     QVERIFY(QApplication::activePopupWidget());
+    QApplication::activePopupWidget()->close();
+  }
+
+  void subtitleMenuAdjustsDelayAndSizeAndStaysOpen() {
+    play();
+    engine->s.subtitleDelay = 0.4;
+    const auto rows = openSubtitleMenu();
+    QCOMPARE(rows.size(), 2);
+    chobi::MenuStepper *delay = rows[0], *size = rows[1];
+    const auto click = [](chobi::MenuStepper* row, const char* tip) {
+      for (QToolButton* b : row->findChildren<QToolButton*>()) {
+        if (b->toolTip() != QString::fromUtf8(tip)) continue;
+        // Through the window system, as the menu grabs the mouse.
+        QTest::mouseClick(row->window()->windowHandle(), Qt::LeftButton, {},
+                          b->mapTo(row->window(), b->rect().center()));
+      }
+    };
+    QCOMPARE(delay->value(), QStringLiteral("0.4 s later"));
+    QCOMPARE(size->value(), QStringLiteral("100%"));
+    QCOMPARE(layoutProblem(delay), QString());
+    click(delay, "Earlier (Z)");
+    QCOMPARE(delay->value(), QStringLiteral("0.3 s later"));
+    click(delay, "Back to normal");
+    QCOMPARE(delay->value(), QStringLiteral("Normal"));
+    QCOMPARE(engine->s.subtitleDelay, 0.0);
+    click(size, "Bigger (+)");
+    click(size, "Bigger (+)");
+    QCOMPARE(size->value(), QStringLiteral("120%"));
+    QCOMPARE(engine->s.subtitleScale, 1.2);
+
+    QWidget* menu = QApplication::activePopupWidget();
+    QCOMPARE(menu, size->window());  // still open
+    while (!delay->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(delay, Qt::Key_Right);
+    QCOMPARE(delay->value(), QStringLiteral("0.1 s later"));
+    QTest::keyClick(delay, Qt::Key_Down);
+    QVERIFY(size->hasFocus());
+    QTest::keyClick(size, Qt::Key_Left);
+    QCOMPARE(size->value(), QStringLiteral("110%"));
+    QTest::keyClick(size, Qt::Key_Return);
+    QCOMPARE(size->value(), QStringLiteral("100%"));
+    QCOMPARE(QApplication::activePopupWidget(), menu);
+    QTest::keyClick(size, Qt::Key_Escape);
+    QVERIFY(!QApplication::activePopupWidget());
+  }
+
+  void subtitleMenuWithoutSubtitlesHasNothingToAdjust() {
+    play();
+    engine->t.pop_back();
+    const auto rows = openSubtitleMenu();
+    QCOMPARE(rows.size(), 2);
+    QVERIFY(!rows[0]->isEnabled() && !rows[1]->isEnabled());
     QApplication::activePopupWidget()->close();
   }
 

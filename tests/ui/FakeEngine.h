@@ -26,6 +26,7 @@ class FakeEngine final : public chobi::PlayerEngine {
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
     opened.push_back({location, start, std::move(subs)});
+    setSubtitleDelay(0);
   }
   void stop() override { s.loaded = false; }
   void setPaused(bool p) override {
@@ -65,6 +66,14 @@ class FakeEngine final : public chobi::PlayerEngine {
   void setSubtitlesVisible(bool v) override {
     s.subtitlesVisible = v;
     emit subtitlesVisibleChanged(v);
+  }
+  void setSubtitleDelay(double v) override {
+    s.subtitleDelay = v;
+    emit subtitleDelayChanged(v);
+  }
+  void setSubtitleScale(double v) override {
+    s.subtitleScale = v;
+    emit subtitleScaleChanged(v);
   }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }

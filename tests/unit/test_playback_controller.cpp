@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 
+#include <cmath>
+
 #include "core/PlaybackController.h"
 
 using namespace chobi::core;
@@ -40,6 +42,8 @@ struct RecordingEngine : IPlayerEngine {
     }
   }
   void setSubtitlesVisible(bool v) override { s.subtitlesVisible = v; }
+  void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
+  void setSubtitleScale(double v) override { s.subtitleScale = v; }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
   const PlaybackState& state() const override { return s; }
   const std::vector<Track>& tracks() const override { return t; }
@@ -69,6 +73,14 @@ Track audio(std::int64_t id, bool selected, std::string lang = {}) {
   return t;
 }
 
+Track subtitle(std::int64_t id, bool selected) {
+  Track t;
+  t.id = id;
+  t.type = TrackType::Subtitle;
+  t.selected = selected;
+  return t;
+}
+
 }  // namespace
 
 class PlaybackControllerTest : public QObject {
@@ -93,6 +105,11 @@ class PlaybackControllerTest : public QObject {
     QCOMPARE(clampSeekTarget(98, 5, 0), 103.0);  // unknown duration: only lower bound
     QCOMPARE(clampVolume(103), 100.0);
     QCOMPARE(clampVolume(-2), 0.0);
+    QCOMPARE(clampSubtitleDelay(-75), -60.0);
+    QCOMPARE(clampSubtitleDelay(75), 60.0);
+    QCOMPARE(clampSubtitleScale(0.1), 0.5);
+    QCOMPARE(clampSubtitleScale(9), 2.0);
+    QCOMPARE(clampSubtitleScale(std::nan("")), 1.0);
   }
 
   void seekFiveSecondsBothWays() {
@@ -249,6 +266,64 @@ class PlaybackControllerTest : public QObject {
     c.trigger(Action::ToggleSubtitles);
     QVERIFY(engine.t[0].selected);  // S brings the last one back
     QVERIFY(engine.s.subtitlesVisible);
+  }
+
+  void subtitleDelayStepsAndClamps() {
+    PlaybackController c(engine, window);
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::SubtitlesLater);
+    QCOMPARE(engine.s.subtitleDelay, 0.1);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 0.1 s later"));
+    for (int i = 0; i < 2; ++i) c.trigger(Action::SubtitlesLater);
+    QVERIFY(engine.s.subtitleDelay == 0.3);  // exactly: 0.1 three times adds up to more
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 0.3 s later"));
+    for (int i = 0; i < 3; ++i) c.trigger(Action::SubtitlesEarlier);
+    QVERIFY(engine.s.subtitleDelay == 0);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles: normal timing"));
+    for (int i = 0; i < 12; ++i) c.trigger(Action::SubtitlesEarlier);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 1.2 s earlier"));
+    c.resetSubtitleDelay();
+    QVERIFY(engine.s.subtitleDelay == 0);
+
+    engine.s.subtitleDelay = 59.95;
+    c.trigger(Action::SubtitlesLater);
+    c.trigger(Action::SubtitlesLater);
+    QCOMPARE(engine.s.subtitleDelay, 60.0);
+    engine.s.subtitleDelay = -60;
+    c.trigger(Action::SubtitlesEarlier);
+    QCOMPARE(engine.s.subtitleDelay, -60.0);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 60.0 s earlier"));
+  }
+
+  void subtitleSizeStepsAndClamps() {
+    PlaybackController c(engine, window);
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::SubtitlesBigger);
+    c.trigger(Action::SubtitlesBigger);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 120%"));
+    for (int i = 0; i < 2; ++i) c.trigger(Action::SubtitlesSmaller);
+    QVERIFY(engine.s.subtitleScale == 1);
+    for (int i = 0; i < 30; ++i) c.trigger(Action::SubtitlesBigger);
+    QCOMPARE(engine.s.subtitleScale, 2.0);
+    for (int i = 0; i < 30; ++i) c.trigger(Action::SubtitlesSmaller);
+    QCOMPARE(engine.s.subtitleScale, 0.5);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 50%"));
+    c.resetSubtitleScale();
+    QVERIFY(engine.s.subtitleScale == 1);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 100%"));
+  }
+
+  void subtitleAdjustmentsNeedASubtitleTrack() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true)};
+    for (Action a : {Action::SubtitlesEarlier, Action::SubtitlesLater, Action::SubtitlesBigger,
+                     Action::SubtitlesSmaller}) {
+      window.log.clear();
+      c.trigger(a);
+      QCOMPARE(window.log, (std::vector<std::string>{"msg No subtitles"}));
+    }
+    QCOMPARE(engine.s.subtitleDelay, 0.0);
+    QCOMPARE(engine.s.subtitleScale, 1.0);
   }
 
   void fullscreenMuteOpenQuit() {

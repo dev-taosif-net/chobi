@@ -7,6 +7,9 @@
 #include <QIcon>
 #include <QMenu>
 
+class QLabel;
+class QToolButton;
+
 namespace chobi {
 
 // A popup menu on frosted glass (items are drawn by Style). Entries with a submenu sit together
@@ -72,6 +75,34 @@ class MenuTiles final : public QWidget {
   std::vector<Tile> tiles_;
   int current_ = -1;
   int pressed_ = -1;
+};
+
+// A menu row for a value changed in steps: − value +, and a button back to normal. The menu stays
+// open. By keyboard: left and right step, Enter goes back to normal.
+class MenuStepper final : public QWidget {
+  Q_OBJECT
+
+ public:
+  // `widest` is the longest value to make room for, so the row never changes its width.
+  MenuStepper(const QString& label, const QString& lessTip, const QString& moreTip,
+              const QString& widest, QWidget* parent = nullptr);
+
+  void setValue(const QString& text, bool normal);
+  QString value() const;
+
+ signals:
+  void stepped(int direction);  // -1 or +1
+  void resetRequested();
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+  void focusInEvent(QFocusEvent* event) override;
+  void focusOutEvent(QFocusEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
+
+ private:
+  QLabel* value_;
+  QToolButton* reset_;
 };
 
 }  // namespace chobi

@@ -11,13 +11,13 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | Suite | What it proves |
 |---|---|
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
-| `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle |
+| `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle, subtitle delay and size steps and limits |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
 | `test_language`, `test_track_label` | Language-tag parsing, labels with missing metadata |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
-| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), settings file round trip, settings dialog |
+| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), subtitle delay and size keys, subtitle size remembered, settings file round trip, settings dialog |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
-| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
+| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, subtitle delay reset on the next file, subtitle size kept (ASS signs unscaled, large text lifted above the controls), broken files, partial download, 100-switch memory growth |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
 
@@ -53,6 +53,13 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Folder with `Movie.srt`, `Movie.en.srt`, `Movie.bn.srt`, `Other.srt`: three listed, `Other` not
 - [ ] Bangla subtitle renders with correct conjuncts (e.g. "বাংলা", "ক্ষ")
 - [ ] Subtitles → Off, then S: subtitles come back
+- [ ] X and Z move the subtitles by 0.1 s, holding repeats; open another video: the delay is gone
+- [ ] + and - change the size on your keyboard layout (with and without Shift, and on the numpad);
+      restart Chobi: the size is kept
+- [ ] Subtitles menu: −, + and the round arrow change delay and size with the menu staying open, by
+      mouse (also held down) and by keyboard (left, right, Enter)
+- [ ] At 200% with the control bar shown, two-line subtitles stay above it
+- [ ] ASS subtitles with signs over the picture: at 150% the dialogue grows, the signs don't move
 
 **Robustness**
 - [ ] Random/garbage file: clear error, player still usable

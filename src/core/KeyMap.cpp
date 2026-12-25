@@ -4,6 +4,7 @@
 namespace chobi::core {
 
 Action actionForKey(Key key, KeyModifiers m) {
+  if (key == Key::Plus || key == Key::Minus) m.shift = false;
   const bool none = !m.ctrl && !m.shift && !m.alt && !m.meta;
   const bool ctrlOnly = m.ctrl && !m.shift && !m.alt && !m.meta;
 
@@ -28,6 +29,10 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::Enter: return Action::ToggleFullscreen;
     case Key::M: return Action::ToggleMute;
     case Key::S: return Action::ToggleSubtitles;
+    case Key::Z: return Action::SubtitlesEarlier;
+    case Key::X: return Action::SubtitlesLater;
+    case Key::Plus: return Action::SubtitlesBigger;
+    case Key::Minus: return Action::SubtitlesSmaller;
     case Key::A: return Action::CycleAudioTrack;
     case Key::O: return Action::OpenFile;
     case Key::Q:
@@ -48,6 +53,10 @@ const char* actionName(Action action) {
     case Action::ToggleFullscreen: return "ToggleFullscreen";
     case Action::ToggleMute: return "ToggleMute";
     case Action::ToggleSubtitles: return "ToggleSubtitles";
+    case Action::SubtitlesEarlier: return "SubtitlesEarlier";
+    case Action::SubtitlesLater: return "SubtitlesLater";
+    case Action::SubtitlesBigger: return "SubtitlesBigger";
+    case Action::SubtitlesSmaller: return "SubtitlesSmaller";
     case Action::CycleAudioTrack: return "CycleAudioTrack";
     case Action::OpenFile: return "OpenFile";
     case Action::Quit: return "Quit";
