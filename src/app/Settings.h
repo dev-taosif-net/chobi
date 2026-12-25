@@ -9,10 +9,15 @@ namespace chobi {
 
 struct AppSettings {
   bool resumePlayback = true;  // continue each video where it was stopped
+  bool autoPlayNext = true;    // at the end of an episode, continue with the next one
   bool rememberVolume = true;  // start new videos and sessions at the last volume
   double volume = 100;         // last volume (0..100), used when rememberVolume is on
+  double subtitleScale = 1;     // last subtitle size, 1 is normal; no control in the dialog
   bool checkForUpdates = true;  // look for a new release at most once a day
   qint64 lastUpdateCheck = 0;   // Unix seconds of the last completed check
+  // Language of the audio track the user picked last (core::languageKey), "": never picked one.
+  // save() leaves it alone, so another open window can't undo a choice; see saveAudioLanguage().
+  QString audioLanguage;
 
   // Volume the engine should start with.
   double startupVolume() const;
@@ -27,6 +32,7 @@ class SettingsStore {
 
   AppSettings load() const;
   void save(const AppSettings& settings);
+  void saveAudioLanguage(const QString& language);
   QString filePath() const { return path_; }
 
  private:

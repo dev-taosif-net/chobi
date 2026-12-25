@@ -23,6 +23,7 @@
 #include "app/SingleInstance.h"
 #include "app/Theme.h"
 #include "app/Updater.h"
+#include "app/WakeLock.h"
 #include "core/Language.h"
 #include "engine/MpvEngine.h"
 #include "engine/MpvVideoWidget.h"
@@ -153,6 +154,7 @@ int main(int argc, char* argv[]) {
 
   chobi::MpvEngine::Options options;
   options.initialVolume = settings.startupVolume();
+  options.initialSubtitleScale = settings.subtitleScale;
   options.fontsDir = bundledFontsDir();
   // Bengali and Latin in one face; other scripts fall back to the system's fonts.
   if (QFile::exists(options.fontsDir + QStringLiteral("/AnekBangla-SemiBold.ttf"))) {
@@ -176,13 +178,14 @@ int main(int argc, char* argv[]) {
   QThreadPool::globalInstance()->start([resume] { resume->pruneDeletedVideos(); });
 
   chobi::Updater updater(chobi::Updater::defaultConfig());
+  const std::unique_ptr<chobi::WakeLock> wakeLock = chobi::WakeLock::create();
 
   int rc = 0;
   {
     auto* video = new chobi::MpvVideoWidget(engine.get());
     chobi::MainWindow window(engine.get(), video,
                              {resume, settingsStore, settings, languages, &updater,
-                              instance.isListening() ? &instance : nullptr});
+                              instance.isListening() ? &instance : nullptr, wakeLock.get()});
 
     if (chobi::bench::enabled()) {
       // Startup timeline for bench/run_bench.py.

@@ -23,6 +23,7 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
  signals:
   void fileStarted();
   void fileLoaded();
+  void fileEnded();  // closed for any reason: stopped, failed or replaced by the next file
   void fileFailed(const QString& message);
   void playbackRestarted();  // first frame after a load or seek is ready
   void positionChanged(double seconds);
@@ -32,6 +33,8 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void mutedChanged(bool muted);
   void speedChanged(double speed);
   void subtitlesVisibleChanged(bool visible);
+  void subtitleDelayChanged(double seconds);
+  void subtitleScaleChanged(double scale);
   void eofReachedChanged(bool eof);
   void bufferingChanged(bool buffering);
   void tracksChanged();

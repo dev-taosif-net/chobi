@@ -42,7 +42,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git ca-certificates \
-            qt6-base-dev libmpv-dev ffmpeg fonts-noto-core
+            qt6-base-dev libmpv-dev ffmpeg fonts-noto-core dbus-daemon
       - uses: actions/checkout@v5
       - name: Configure
         run: >

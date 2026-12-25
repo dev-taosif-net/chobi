@@ -155,6 +155,20 @@ void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
       usePen(p, color, 2.25);
       p->drawPolyline(QPolygonF{{5, 12.5}, {10, 17.5}, {19, 7}});
       break;
+    case Glyph::Next:
+    case Glyph::Previous: {  // a triangle against a bar; mirrored for Previous
+      const bool next = glyph == Glyph::Next;
+      const auto x = [next](qreal v) { return next ? v : kGrid - v; };
+      p->drawPolygon(QPolygonF{{x(6.5), 6.5}, {x(14.5), 12}, {x(6.5), 17.5}});
+      p->drawLine(QPointF(x(17.75), 6.5), QPointF(x(17.75), 17.5));
+      break;
+    }
+    case Glyph::Plus: drawLines(p, {{12, 5.5, 12, 18.5}, {5.5, 12, 18.5, 12}}); break;
+    case Glyph::Minus: drawLines(p, {{5.5, 12, 18.5, 12}}); break;
+    case Glyph::Reset:  // an arrow turning back
+      p->drawArc(QRectF(5, 5.5, 14, 14), -130 * 16, 270 * 16);
+      p->drawPolyline(QPolygonF{{5.2, 4.2}, {5.9, 8.7}, {10.4, 8}});
+      break;
     case Glyph::Chevron: p->drawPolyline(QPolygonF{{9.5, 6}, {15.5, 12}, {9.5, 18}}); break;
   }
 }

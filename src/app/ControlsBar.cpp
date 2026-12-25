@@ -264,4 +264,6 @@ bool ControlsBar::isInteracting() const {
   return seekSlider_->isSliderDown() || volumeSlider_->isSliderDown();
 }
 
+bool ControlsBar::isSeeking() const { return seekSlider_->isSliderDown(); }
+
 }  // namespace chobi

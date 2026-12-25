@@ -21,6 +21,7 @@ class ControlsBar final : public GlassPanel {
   explicit ControlsBar(QWidget* parent = nullptr);
 
   int preferredHeight(int width) const;
+  SeekSlider* seekSlider() const { return seekSlider_; }
 
   void setMenus(GlassMenu* audio, GlassMenu* subtitles, GlassMenu* speed);
   void setPaused(bool paused);
@@ -31,6 +32,7 @@ class ControlsBar final : public GlassPanel {
   void setSpeed(double speed);
   void setFullscreen(bool fullscreen);
   bool isInteracting() const;
+  bool isSeeking() const;  // the seek bar is held
 
  signals:
   void playPauseClicked();

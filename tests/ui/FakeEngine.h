@@ -22,12 +22,17 @@ class FakeEngine final : public chobi::PlayerEngine {
   std::vector<Opened> opened;
   std::vector<double> seeks;
   int subtitleFloor = 100;
+  std::string audioLanguage;
 
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
     opened.push_back({location, start, std::move(subs)});
+    setSubtitleDelay(0);
   }
-  void stop() override {}
+  void stop() override {
+    s.loaded = false;
+    emit fileEnded();
+  }
   void setPaused(bool p) override {
     s.paused = p;
     emit pausedChanged(p);
@@ -56,6 +61,7 @@ class FakeEngine final : public chobi::PlayerEngine {
     }
     emit tracksChanged();
   }
+  void setAudioLanguage(const std::string& language) override { audioLanguage = language; }
   void selectSubtitleTrack(std::int64_t id) override {
     for (auto& x : t) {
       if (x.type == chobi::core::TrackType::Subtitle) x.selected = x.id == id;
@@ -65,6 +71,14 @@ class FakeEngine final : public chobi::PlayerEngine {
   void setSubtitlesVisible(bool v) override {
     s.subtitlesVisible = v;
     emit subtitlesVisibleChanged(v);
+  }
+  void setSubtitleDelay(double v) override {
+    s.subtitleDelay = v;
+    emit subtitleDelayChanged(v);
+  }
+  void setSubtitleScale(double v) override {
+    s.subtitleScale = v;
+    emit subtitleScaleChanged(v);
   }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }

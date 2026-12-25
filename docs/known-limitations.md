@@ -16,8 +16,14 @@
   workspace, video frames are skipped instead of drawn (audio and seeking carry on normally).
   Qt only notices a covered window after about 100 ms, so the first frame or seek right after
   covering it can take up to 200 ms.
-- One file at a time; there is no playlist. A video opened while Chobi is running replaces the
-  current one in the same window (`--new-window` opens another window).
+- **Keeping the screen on, Linux:** Chobi asks the desktop over D-Bus (GNOME, KDE Plasma, Cinnamon,
+  MATE, Xfce, or the desktop portal). Bare compositors such as Sway offer none of these services,
+  so there an idle daemon (e.g. swayidle) can still turn the screen off during a video.
+- **Keeping the screen on, Windows:** the display and the computer stay on, but Windows doesn't
+  promise that this also stops a screen saver, if you have set one.
+- One file at a time; there is no playlist, only the next and previous video of the same folder.
+  A video opened while Chobi is running replaces the current one in the same window
+  (`--new-window` opens another window).
 - **Dragging from a maximized file manager:** clicking in the file manager brings it in front of
   Chobi, so there may be nothing of Chobi left to drop onto, and on GNOME Wayland an app can't
   keep itself on top. Double-click the video instead (it plays in the open Chobi window), or drag
@@ -38,6 +44,14 @@
   partial MKV/TS files play up to the downloaded part.
 - No youtube-dl/yt-dlp integration (by design: no helper processes).
 
+## Audio language
+
+- Chobi remembers one audio language, the last one picked, for all videos.
+- Commentary tracks are recognized by their title ("Commentary", "Commentaire"…), because mpv
+  doesn't report the container's commentary flag. An untitled one counts as normal audio.
+- Audio tracks without a language tag can't be matched. A picked one stays selected only for
+  following files with the same tracks, and until Chobi is closed.
+
 ## Subtitles
 
 - Auto-discovery only looks in the video's own folder (no `Subs/` subfolder scan yet).
@@ -45,8 +59,20 @@
 - Language tags in filenames must be ISO 639-1/639-2 codes or common English names
   (`Movie.en.srt`, `Movie.ben.srt`, `Movie.Bangla.srt`). Other tags are deliberately rejected so an
   unrelated file is never picked.
+- Subtitle size in styled (ASS/SSA) files applies to dialogue only. mpv guesses which lines are signs
+  placed over the picture (they have a position or move), so an unusual script can be guessed wrong.
+- Picture subtitles (Blu-ray PGS, DVD) grow from their middle, so at large sizes they can reach the
+  edge of the picture or the control bar, and look soft.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
   package grants host read access.
+
+## Next episode
+
+- Only the video's own folder is searched: seasons in separate folders don't follow each other.
+- Names that say too little, such as `03.mkv`, `Show 3.mkv` or `Show Part 3.mkv`, never play by
+  themselves, because films are named like that too. N and P still work.
+- If an episode is missing in the folder, nothing plays by itself; N opens the next file there is.
+- An unfinished download that ends early is not followed by the next episode.
 
 ## Packages and updates
 

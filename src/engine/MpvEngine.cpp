@@ -15,6 +15,9 @@
 #include <QByteArray>
 #include <QMetaObject>
 
+#include "core/AudioChoice.h"
+#include "core/Language.h"
+
 namespace chobi {
 namespace {
 
@@ -32,6 +35,8 @@ enum PropertyId : std::uint64_t {
   kMediaTitle,
   kHwdecCurrent,
   kOsdDimensions,
+  kSubDelay,
+  kSubScale,
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
@@ -127,12 +132,17 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
         t.selected = flag;
       } else if (key == "hearing-impaired") {
         t.hearingImpaired = flag;
+      } else if (key == "albumart") {
+        t.albumArt = flag;
       }
     }
     if (typeKnown && t.id > 0) out.push_back(std::move(t));
   }
   return out;
 }
+
+// mpv keeps some options as float: 1.1 comes back as 1.10000002384.
+double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
 
 // Shape of the picture inside the black around it, from mpv's osd-dimensions; 0 if unknown.
 double shownAspect(const mpv_node& dimensions) {
@@ -204,6 +214,11 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   if (!options.preferredLanguages.isEmpty()) {
     set("slang", options.preferredLanguages.join(QLatin1Char(',')).toUtf8());
   }
+  state_.subtitleScale = options.initialSubtitleScale;
+  set("sub-scale", QByteArray::number(state_.subtitleScale, 'f', 3));
+  // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
+  // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
+  set("sub-ass-override", "scale");
   if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
   if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
 
@@ -218,6 +233,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
+  mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kEofReached, "eof-reached", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kPausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kMediaTitle, "media-title", MPV_FORMAT_STRING);
@@ -270,13 +287,25 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // Entries older than the one starting now were replaced before they ever played.
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
       state_.loaded = false;
+      switchingFile_ = false;
       lastLogError_.clear();
       emit fileStarted();
       break;
     case MPV_EVENT_FILE_LOADED:
       state_.loaded = true;
       attachSubtitles(currentEntry_);
+      if (!audioLanguage_.empty()) {
+        // See avoidCommentary(). Asked for, because tracks_ may still be the previous file's.
+        mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
+                               MPV_FORMAT_NODE);
+      }
       emit fileLoaded();
+      break;
+    case MPV_EVENT_GET_PROPERTY_REPLY:
+      if (event.error >= 0 && state_.loaded &&
+          event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
+        avoidCommentary(*static_cast<const mpv_event_property*>(event.data));
+      }
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
       emit playbackRestarted();
@@ -284,6 +313,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
     case MPV_EVENT_END_FILE: {
       const auto* end = static_cast<const mpv_event_end_file*>(event.data);
       state_.loaded = false;
+      emit fileEnded();
       if (end->reason == MPV_END_FILE_REASON_ERROR) {
         emit fileFailed(describeLoadError(end->error, lastLogError_));
       }
@@ -369,6 +399,18 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       if (flag != state_.subtitlesVisible) {
         state_.subtitlesVisible = flag;
         emit subtitlesVisibleChanged(flag);
+      }
+      break;
+    case kSubDelay:
+      if (const double v = withoutFloatNoise(d); hasDouble && v != state_.subtitleDelay) {
+        state_.subtitleDelay = v;
+        emit subtitleDelayChanged(v);
+      }
+      break;
+    case kSubScale:
+      if (const double v = withoutFloatNoise(d); hasDouble && v != state_.subtitleScale) {
+        state_.subtitleScale = v;
+        emit subtitleScaleChanged(v);
       }
       break;
     case kEofReached:
@@ -462,6 +504,17 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   cmd.format = MPV_FORMAT_NODE_MAP;
   cmd.u.list = &args;
   mpv_command_node_async(mpv_, kReplyLoadBase + serial, &cmd);  // copies everything
+  // mpv keeps "pause" across files, and keep-open sets it at the end of each one, so the next
+  // video would open paused. After loadfile: before it, a file at its end would pause again.
+  setPaused(false);
+  switchingFile_ = true;
+  if (dropAudioPick_) {
+    // Also after loadfile, or the old file would be heard switching back.
+    setString("aid", "auto");
+    dropAudioPick_ = false;
+  }
+  // It keeps "sub-delay" too, which corrected the previous video's subtitles.
+  setSubtitleDelay(0);
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -540,7 +593,33 @@ void MpvEngine::setMuted(bool muted) {
 
 void MpvEngine::setSpeed(double speed) { setDouble("speed", speed); }
 
+void MpvEngine::setAudioLanguage(const std::string& language) {
+  audioLanguage_ = language;
+  QByteArray codes;
+  for (const std::string& code : core::languageCodes(language)) {
+    if (!codes.isEmpty()) codes += ',';
+    codes += code.c_str();
+  }
+  setString("alang", codes.constData());
+}
+
+// Runs once per loaded file. mpv's "alang" can't tell a commentary from the film's own audio.
+void MpvEngine::avoidCommentary(const mpv_event_property& trackList) {
+  if (dropAudioPick_ || trackList.format != MPV_FORMAT_NODE) return;  // or: just picked by the user
+  const std::int64_t id = core::replacementForCommentary(
+      parseTrackList(*static_cast<const mpv_node*>(trackList.data)), audioLanguage_);
+  if (id > 0) setString("aid", QByteArray::number(static_cast<qlonglong>(id)).constData());
+}
+
 void MpvEngine::selectAudioTrack(std::int64_t id) {
+  // mpv applies "aid" to the next file too, and only drops it for a different track layout if
+  // it really switched tracks. So a pick that changes nothing, or one meant for the file being
+  // replaced, could start the next file with the wrong track or without sound.
+  if (switchingFile_ || !state_.loaded) return;
+  for (const core::Track& t : tracks_) {
+    if (t.type == core::TrackType::Audio && t.id == id && t.selected) return;
+  }
+  dropAudioPick_ = !core::pickMayCarryOver(tracks_, id, audioLanguage_);
   const QByteArray value = QByteArray::number(static_cast<qlonglong>(id));
   setString("aid", value.constData());
   for (core::Track& t : tracks_) {
@@ -550,6 +629,13 @@ void MpvEngine::selectAudioTrack(std::int64_t id) {
 }
 
 void MpvEngine::selectSubtitleTrack(std::int64_t id) {
+  if (id > 0) {
+    // As in selectAudioTrack(): such a pick would only take subtitles away from the next file.
+    if (switchingFile_ || !state_.loaded) return;
+    for (const core::Track& t : tracks_) {
+      if (t.type == core::TrackType::Subtitle && t.id == id && t.selected) return;
+    }
+  }
   const QByteArray value = id > 0 ? QByteArray::number(static_cast<qlonglong>(id)) : "no";
   setString("sid", value.constData());
   for (core::Track& t : tracks_) {
@@ -564,6 +650,22 @@ void MpvEngine::setSubtitlesVisible(bool visible) {
     emit subtitlesVisibleChanged(visible);
   }
   setFlag("sub-visibility", visible);
+}
+
+void MpvEngine::setSubtitleDelay(double seconds) {
+  if (seconds != state_.subtitleDelay) {
+    state_.subtitleDelay = seconds;
+    emit subtitleDelayChanged(seconds);
+  }
+  setDouble("sub-delay", seconds);
+}
+
+void MpvEngine::setSubtitleScale(double scale) {
+  if (scale != state_.subtitleScale) {
+    state_.subtitleScale = scale;
+    emit subtitleScaleChanged(scale);
+  }
+  setDouble("sub-scale", scale);
 }
 
 void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std::string& title,

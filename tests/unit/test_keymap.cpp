@@ -27,8 +27,18 @@ class KeyMapTest : public QObject {
     QTest::newRow("Enter") << Key::Enter << false << Action::ToggleFullscreen;
     QTest::newRow("M") << Key::M << false << Action::ToggleMute;
     QTest::newRow("S") << Key::S << false << Action::ToggleSubtitles;
+    QTest::newRow("Z") << Key::Z << false << Action::SubtitlesEarlier;
+    QTest::newRow("X") << Key::X << false << Action::SubtitlesLater;
+    QTest::newRow("+") << Key::Plus << false << Action::SubtitlesBigger;
+    QTest::newRow("-") << Key::Minus << false << Action::SubtitlesSmaller;
+    QTest::newRow("Ctrl++") << Key::Plus << true << Action::None;
+    QTest::newRow("Ctrl+Z") << Key::Z << true << Action::None;
     QTest::newRow("A") << Key::A << false << Action::CycleAudioTrack;
     QTest::newRow("O") << Key::O << false << Action::OpenFile;
+    QTest::newRow("N") << Key::N << false << Action::NextFile;
+    QTest::newRow("PageDown") << Key::PageDown << false << Action::NextFile;
+    QTest::newRow("P") << Key::P << false << Action::PreviousFile;
+    QTest::newRow("PageUp") << Key::PageUp << false << Action::PreviousFile;
     QTest::newRow("Ctrl+O") << Key::O << true << Action::OpenFile;
     QTest::newRow("Ctrl+Q") << Key::Q << true << Action::Quit;
   }
@@ -52,6 +62,15 @@ class KeyMapTest : public QObject {
   }
 
   void plainQDoesNothing() { QCOMPARE(actionForKey(Key::Q, {}), Action::None); }
+
+  void shiftOnlyMattersForTypingPlusAndMinus() {
+    const KeyModifiers shift{false, true, false, false};
+    QCOMPARE(actionForKey(Key::Plus, shift), Action::SubtitlesBigger);  // US layout: Shift+=
+    QCOMPARE(actionForKey(Key::Minus, shift), Action::SubtitlesSmaller);
+    QCOMPARE(actionForKey(Key::Plus, {false, true, true, false}), Action::None);  // Alt+Shift
+    QCOMPARE(actionForKey(Key::Z, shift), Action::None);
+    QCOMPARE(actionForKey(Key::X, shift), Action::None);
+  }
 
   void unlistedModifiersDoNothing() {
     QCOMPARE(actionForKey(Key::F, {false, true, false, false}), Action::None);   // Shift+F

@@ -17,6 +17,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 - **Automatic subtitle discovery** with strict matching: `Movie.mkv` picks up `Movie.srt`,
   `Movie.en.srt`, `Movie.en-US.srt`, `Movie.bn.srt`, `Movie.ass`… and never an unrelated file.
   SRT, ASS/SSA and WebVTT, Unicode (Bangla and English), automatic encoding detection.
+- **Subtitle delay and size**: correct subtitles that are out of sync, and make them as large as
+  you like. The delay is for the current video only; the size is remembered.
 - Multiple audio tracks with language, codec and channel layout; switching keeps the position.
 - Drag and drop, "Open With", command-line files, paths with spaces and Unicode.
 - **One window:** a video you open while Chobi is running (double-click in the file manager,
@@ -25,10 +27,17 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 - **Resume where you stopped** (on by default): every video continues from where you left it.
   A saved position is kept for 7 days after you last watched that video, and is removed as
   soon as the video file is deleted.
+- **Plays the next episode** (on by default): when `Show S01E03.mkv` ends, `Show S01E04.mkv` from
+  the same folder follows after a 5-second countdown you can cancel. N and P open the next and
+  previous video of the folder at any time.
 - **Remembers your volume** (on by default): set 86 in one video, close the app, and the next
   video starts at 86.
+- **Remembers your audio language:** pick Hindi, English or Bangla once, and later videos start with
+  an audio track in that language if they have one.
 - **Updates itself**: a daily check for new releases (signed, can be turned off); the AppImage and
   the Windows installer version install updates with one click.
+- **The screen stays on while a video plays**, and only then: paused or at the end, it may turn off
+  as usual. With audio files the screen may turn off, but the computer doesn't go to sleep.
 - Event-driven: 0% CPU when paused or idle, no polling, no telemetry. The only network access is
   the daily update check and URLs you open yourself.
 
@@ -44,16 +53,20 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | F, Enter | Toggle fullscreen (double-click also works) |
 | M | Mute |
 | S | Subtitles on / off |
-| A | Next audio track |
+| A | Next audio track; its language is remembered for later videos |
+| N, Page Down | Next video in the folder |
+| P, Page Up | Previous video in the folder |
+| Z / X | Subtitles 0.1 s earlier / later |
+| + / − | Subtitles bigger / smaller (= works like +) |
 | O, Ctrl+O | Open a file |
 | Ctrl+Q | Quit |
 
 The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
-subtitles, speed, settings).
+subtitles, speed, next and previous video, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the
-right (`−1:19:38 / 1:32:12`).
+right (`−1:19:38 / 1:32:12`). Point at the seek bar to see the time a click there jumps to.
 
 ## Settings
 
@@ -62,11 +75,16 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 | Option | Default | Effect |
 |---|---|---|
 | Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, **7 days after you last watched it**, or **when the video file is deleted** (checked at every start). "Forget saved positions" clears them all. |
+| Play the next episode automatically | on | At the end of an episode, the next one in the same folder starts after 5 seconds. Only when both names show the same series and consecutive episodes, such as `S01E03`, `1x03`, `Episode 3`, `পর্ব ৩` or `Show - 03`; after the last episode of a season, the next season's first. |
 | Remember volume level for the next video | on | The last volume is restored for the next video and the next session. |
 | Check for updates automatically | on | At most once a day; "Check now" checks immediately. Shown only in builds that can update. |
 
+The language of the audio track you picked last is kept here too (`audio/language`), without an
+option of its own.
+
 Settings live in `~/.config/Chobi/settings.ini` (Windows: `%LOCALAPPDATA%\Chobi\settings.ini`);
-positions in `~/.local/share/Chobi/resume.tsv` (Windows: `%APPDATA%\Chobi\resume.tsv`).
+the last subtitle size is kept there too. Saved positions are in `~/.local/share/Chobi/resume.tsv`
+(Windows: `%APPDATA%\Chobi\resume.tsv`).
 
 ## Install
 

@@ -9,14 +9,19 @@
 #include <QPushButton>
 #include <QToolButton>
 
+#include <algorithm>
 #include <functional>
 
 #include "FakeEngine.h"
 #include "app/ControlsBar.h"
 #include "app/GlassMenu.h"
 #include "app/MainWindow.h"
+#include "app/SeekHint.h"
+#include "app/SeekSlider.h"
+#include "app/NextEpisodeBar.h"
 #include "app/SettingsDialog.h"
 #include "app/Theme.h"
+#include "app/TitleBar.h"
 #include "app/UpdateBar.h"
 #include "engine/IVideoSurface.h"
 
@@ -30,6 +35,7 @@ using chobi::AppSettings;
 using chobi::ControlsBar;
 using chobi::GlassMenu;
 using chobi::MainWindow;
+using chobi::NextEpisodeBar;
 using chobi::UpdateBar;
 
 namespace {
@@ -96,6 +102,13 @@ class LookTest : public QObject {
       if (b->toolTip() == tip) return b;
     }
     return nullptr;
+  }
+
+  // Opens the subtitle menu from the control bar; the rows are delay, then size.
+  QList<chobi::MenuStepper*> openSubtitleMenu() {
+    QTest::mousePress(button(QStringLiteral("Subtitles (S)")), Qt::LeftButton);
+    QWidget* menu = QApplication::activePopupWidget();
+    return menu ? menu->findChildren<chobi::MenuStepper*>() : QList<chobi::MenuStepper*>();
   }
 
   // Runs `check` while the context menu is open, then closes it.
@@ -194,6 +207,41 @@ class LookTest : public QObject {
     }
   }
 
+  void nextEpisodeBarFitsEveryWidth() {
+    NextEpisodeBar bar;
+    for (const char* name : {"E2", "Show S01E02",
+                             "A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB"}) {
+      bar.start(name);
+      for (int width = 336; width <= 1400; width += 19) {
+        const QSize size = bar.preferredSize(width);
+        QVERIFY(size.width() <= width);
+        bar.resize(size);
+        const QString problem = layoutProblem(&bar);
+        QVERIFY2(problem.isEmpty(), qPrintable(QStringLiteral("%1 px: %2").arg(width).arg(problem)));
+      }
+    }
+  }
+
+  void nextEpisodeBarStaysClearOfTheControls() {
+    play();
+    auto* bar = window->findChild<NextEpisodeBar*>();
+    const auto* controls = window->findChild<ControlsBar*>();
+    bar->start("A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB");
+    const auto check = [&] {
+      QVERIFY(window->rect().contains(bar->geometry()));
+      QVERIFY(!bar->geometry().intersects(controls->geometry()));
+      QCOMPARE(bar->geometry().right(), controls->geometry().right());
+    };
+    for (const QSize& size : {window->minimumSize(), QSize(700, 400), QSize(1400, 800)}) {
+      window->resize(size);
+      check();
+    }
+    QTest::keyClick(window, Qt::Key_F);
+    QTRY_VERIFY(window->isFullscreen());
+    check();
+    QVERIFY(!bar->geometry().intersects(window->findChild<chobi::TitleBar*>()->geometry()));
+  }
+
   void smallestWindowStillShowsTheControls() {
     play();
     window->resize(window->minimumSize());
@@ -217,6 +265,24 @@ class LookTest : public QObject {
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
       QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
+    });
+  }
+
+  void contextMenuOffersTheNeighboursOfAFile() {
+    QSignalSpy probed(window, &MainWindow::probeFinished);
+    window->openLocation(QCoreApplication::applicationFilePath());
+    QVERIFY(probed.wait(5000));
+    play();
+    withContextMenu([&](GlassMenu* menu) {
+      QStringList texts;
+      for (QAction* a : menu->actions()) texts << a->text();
+      const qsizetype next = texts.indexOf("Next video\tN");
+      QVERIFY(next > 0);
+      QCOMPARE(texts.at(next + 1), QStringLiteral("Previous video\tP"));
+    });
+    window->openLocation("https://example.com/video.mp4");  // no folder, no neighbours
+    withContextMenu([&](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) QVERIFY(!a->text().startsWith("Next video"));
     });
   }
 
@@ -257,6 +323,58 @@ class LookTest : public QObject {
     QTest::qWait(120);
     QTest::mousePress(audio, Qt::LeftButton);
     QVERIFY(QApplication::activePopupWidget());
+    QApplication::activePopupWidget()->close();
+  }
+
+  void subtitleMenuAdjustsDelayAndSizeAndStaysOpen() {
+    play();
+    engine->s.subtitleDelay = 0.4;
+    const auto rows = openSubtitleMenu();
+    QCOMPARE(rows.size(), 2);
+    chobi::MenuStepper *delay = rows[0], *size = rows[1];
+    const auto click = [](chobi::MenuStepper* row, const char* tip) {
+      for (QToolButton* b : row->findChildren<QToolButton*>()) {
+        if (b->toolTip() != QString::fromUtf8(tip)) continue;
+        // Through the window system, as the menu grabs the mouse.
+        QTest::mouseClick(row->window()->windowHandle(), Qt::LeftButton, {},
+                          b->mapTo(row->window(), b->rect().center()));
+      }
+    };
+    QCOMPARE(delay->value(), QStringLiteral("0.4 s later"));
+    QCOMPARE(size->value(), QStringLiteral("100%"));
+    QCOMPARE(layoutProblem(delay), QString());
+    click(delay, "Earlier (Z)");
+    QCOMPARE(delay->value(), QStringLiteral("0.3 s later"));
+    click(delay, "Back to normal");
+    QCOMPARE(delay->value(), QStringLiteral("Normal"));
+    QCOMPARE(engine->s.subtitleDelay, 0.0);
+    click(size, "Bigger (+)");
+    click(size, "Bigger (+)");
+    QCOMPARE(size->value(), QStringLiteral("120%"));
+    QCOMPARE(engine->s.subtitleScale, 1.2);
+
+    QWidget* menu = QApplication::activePopupWidget();
+    QCOMPARE(menu, size->window());  // still open
+    while (!delay->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(delay, Qt::Key_Right);
+    QCOMPARE(delay->value(), QStringLiteral("0.1 s later"));
+    QTest::keyClick(delay, Qt::Key_Down);
+    QVERIFY(size->hasFocus());
+    QTest::keyClick(size, Qt::Key_Left);
+    QCOMPARE(size->value(), QStringLiteral("110%"));
+    QTest::keyClick(size, Qt::Key_Return);
+    QCOMPARE(size->value(), QStringLiteral("100%"));
+    QCOMPARE(QApplication::activePopupWidget(), menu);
+    QTest::keyClick(size, Qt::Key_Escape);
+    QVERIFY(!QApplication::activePopupWidget());
+  }
+
+  void subtitleMenuWithoutSubtitlesHasNothingToAdjust() {
+    play();
+    engine->t.pop_back();
+    const auto rows = openSubtitleMenu();
+    QCOMPARE(rows.size(), 2);
+    QVERIFY(!rows[0]->isEnabled() && !rows[1]->isEnabled());
     QApplication::activePopupWidget()->close();
   }
 
@@ -314,6 +432,13 @@ class LookTest : public QObject {
     withContextMenu([&](GlassMenu*) { QCOMPARE(surface->regions.size(), std::size_t{3}); });
     window->resize(700, 500);
     QTRY_COMPARE(surface->regions[0].rect, QRectF(bar->geometry()));
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    QTest::mouseMove(window->windowHandle(), slider->mapTo(window, slider->rect().center()));
+    const QWidget* hint = window->findChild<chobi::SeekHint*>();
+    QTRY_VERIFY(hint->isVisible());
+    QTRY_VERIFY(std::any_of(surface->regions.begin(), surface->regions.end(), [&](const auto& r) {
+      return r.rect == QRectF(hint->geometry()) && r.radius == hint->height() / 2.0;
+    }));
     emit engine->fileFailed("gone");
     QTRY_VERIFY(surface->regions.empty());
   }

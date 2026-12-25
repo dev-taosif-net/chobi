@@ -1,8 +1,9 @@
 # Building Chobi
 
 Requirements: a C++17 compiler, CMake ≥ 3.21, Ninja (recommended), pkg-config, Qt ≥ 6.5
-(Core, Gui, Widgets, OpenGL, OpenGLWidgets, Test), libmpv ≥ 0.38 (client API 2.x). `ffmpeg` and
-`bash` are needed only to generate test media.
+(Core, Gui, Widgets, OpenGL, OpenGLWidgets, Network, Test; on Linux also DBus, which is part of
+qtbase), libmpv ≥ 0.38 (client API 2.x). `ffmpeg` and `bash` are needed only to generate test media,
+`dbus-run-session` only for one Linux test, which is skipped without it.
 
 ## Linux
 

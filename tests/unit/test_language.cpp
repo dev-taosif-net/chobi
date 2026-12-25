@@ -46,6 +46,37 @@ class LanguageTest : public QObject {
     }
   }
 
+  void languageKeys() {
+    for (const char* hindi : {"hi", "hin", "HIN", "Hindi"}) {
+      QCOMPARE(languageKey(hindi), std::string("hi"));
+    }
+    QCOMPARE(languageKey("hin-IN"), std::string("hi-IN"));
+    QCOMPARE(languageKey("hi_IN"), std::string("hi-IN"));
+    QCOMPARE(languageKey("ben"), std::string("bn"));
+    QCOMPARE(languageKey("en-US-x-foo"), std::string("en"));  // subtags we don't parse
+    QCOMPARE(languageKey("bho"), std::string("bho"));         // not in our tables
+    for (const char* unknown : {"", "und", "UND", "mis", "mul", "zxx", "und-IN", "12", "track"}) {
+      QVERIFY2(languageKey(unknown).empty(), unknown);
+    }
+  }
+
+  void sameLanguageInAnySpelling() {
+    QVERIFY(sameLanguage("hi", "hin"));
+    QVERIFY(sameLanguage("hi-IN", "hin"));
+    QVERIFY(sameLanguage("bn", "ben"));
+    QVERIFY(sameLanguage("tl", "fil"));
+    QVERIFY(!sameLanguage("hi", "bn"));
+    QVERIFY(!sameLanguage("und", "und"));
+    QVERIFY(!sameLanguage("", ""));
+  }
+
+  void languageCodesForTheEngine() {
+    QCOMPARE(languageCodes("hi-IN"), (std::vector<std::string>{"hi-IN", "hin"}));
+    QCOMPARE(languageCodes("tl"), (std::vector<std::string>{"tl", "fil", "tgl"}));
+    QCOMPARE(languageCodes("bho"), (std::vector<std::string>{"bho"}));
+    QVERIFY(languageCodes("").empty());
+  }
+
   void displayNames() {
     QCOMPARE(languageDisplayName("bn"), std::string("Bangla"));
     QCOMPARE(languageDisplayName("eng"), std::string("English"));

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "core/AudioChoice.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -20,6 +21,9 @@ std::vector<const Track*> tracksOfType(const std::vector<Track>& tracks, TrackTy
   return out;
 }
 
+// To the nearest tenth, so that steps of 0.1 come back to exactly 0 or 1.
+double roundToTenth(double v) { return std::round(v * 10) / 10; }
+
 }  // namespace
 
 double clampSeekTarget(double current, double delta, double duration) {
@@ -32,6 +36,16 @@ double clampSeekTarget(double current, double delta, double duration) {
 double clampVolume(double volume) {
   if (!std::isfinite(volume)) return 0;
   return std::clamp(volume, 0.0, 100.0);
+}
+
+double clampSubtitleDelay(double seconds) {
+  if (!std::isfinite(seconds)) return 0;
+  return std::clamp(seconds, -kMaxSubtitleDelay, kMaxSubtitleDelay);
+}
+
+double clampSubtitleScale(double scale) {
+  if (!std::isfinite(scale)) return 1;
+  return std::clamp(scale, kMinSubtitleScale, kMaxSubtitleScale);
 }
 
 PlaybackController::PlaybackController(IPlayerEngine& engine, IWindowController& window)
@@ -48,8 +62,14 @@ void PlaybackController::trigger(Action action) {
     case Action::ToggleFullscreen: toggleFullscreen(); break;
     case Action::ToggleMute: toggleMute(); break;
     case Action::ToggleSubtitles: toggleSubtitles(); break;
+    case Action::SubtitlesEarlier: changeSubtitleDelay(-kSubtitleDelayStep); break;
+    case Action::SubtitlesLater: changeSubtitleDelay(kSubtitleDelayStep); break;
+    case Action::SubtitlesBigger: changeSubtitleScale(kSubtitleScaleStep); break;
+    case Action::SubtitlesSmaller: changeSubtitleScale(-kSubtitleScaleStep); break;
     case Action::CycleAudioTrack: cycleAudioTrack(); break;
     case Action::OpenFile: window_.requestOpenFile(); break;
+    case Action::NextFile: window_.requestAdjacentFile(true); break;
+    case Action::PreviousFile: window_.requestAdjacentFile(false); break;
     case Action::Quit: window_.requestQuit(); break;
     case Action::None: break;
   }
@@ -103,10 +123,7 @@ void PlaybackController::toggleMute() {
 
 void PlaybackController::toggleSubtitles() {
   const auto subs = tracksOfType(engine_.tracks(), TrackType::Subtitle);
-  if (subs.empty()) {
-    window_.showMessage("No subtitles");
-    return;
-  }
+  if (!hasSubtitles()) return;
   const auto selected = std::find_if(subs.begin(), subs.end(),
                                      [](const Track* t) { return t->selected; });
   if (selected != subs.end()) {
@@ -125,6 +142,44 @@ void PlaybackController::toggleSubtitles() {
   window_.showMessage("Subtitles: " + trackLabel(*pick));
 }
 
+bool PlaybackController::hasSubtitles() {
+  if (!tracksOfType(engine_.tracks(), TrackType::Subtitle).empty()) return true;
+  window_.showMessage("No subtitles");
+  return false;
+}
+
+void PlaybackController::changeSubtitleDelay(double delta) {
+  setSubtitleDelay(engine_.state().subtitleDelay + delta);
+}
+
+void PlaybackController::resetSubtitleDelay() { setSubtitleDelay(0); }
+
+void PlaybackController::setSubtitleDelay(double seconds) {
+  if (!hasSubtitles()) return;
+  const double delay = clampSubtitleDelay(roundToTenth(seconds));
+  engine_.setSubtitleDelay(delay);
+  const long tenths = std::lround(std::fabs(delay) * 10);
+  if (tenths == 0) {
+    window_.showMessage("Subtitles: normal timing");
+    return;
+  }
+  window_.showMessage("Subtitles " + std::to_string(tenths / 10) + "." +
+                      std::to_string(tenths % 10) + (delay < 0 ? " s earlier" : " s later"));
+}
+
+void PlaybackController::changeSubtitleScale(double delta) {
+  setSubtitleScale(engine_.state().subtitleScale + delta);
+}
+
+void PlaybackController::resetSubtitleScale() { setSubtitleScale(1); }
+
+void PlaybackController::setSubtitleScale(double value) {
+  if (!hasSubtitles()) return;
+  const double scale = clampSubtitleScale(roundToTenth(value));
+  engine_.setSubtitleScale(scale);
+  window_.showMessage("Subtitle size " + std::to_string(std::lround(scale * 100)) + "%");
+}
+
 void PlaybackController::cycleAudioTrack() {
   const auto audio = tracksOfType(engine_.tracks(), TrackType::Audio);
   if (audio.empty()) {
@@ -140,8 +195,22 @@ void PlaybackController::cycleAudioTrack() {
     if (audio[i]->selected) current = i;
   }
   const Track* next = audio[(current + 1) % audio.size()];
-  engine_.selectAudioTrack(next->id);
-  window_.showMessage("Audio: " + trackLabel(*next));
+  const std::string label = trackLabel(*next);
+  chooseAudioTrack(next->id);
+  window_.showMessage("Audio: " + label);
+}
+
+void PlaybackController::chooseAudioTrack(std::int64_t id) {
+  for (const Track* t : tracksOfType(engine_.tracks(), TrackType::Audio)) {
+    if (t->id != id) continue;
+    // Before selecting: the engine decides with it whether the pick may carry over.
+    if (const std::string language = languageToRemember(*t); !language.empty()) {
+      engine_.setAudioLanguage(language);
+      window_.rememberAudioLanguage(language);
+    }
+    engine_.selectAudioTrack(id);
+    return;
+  }
 }
 
 void PlaybackController::pauseAndMinimize() {

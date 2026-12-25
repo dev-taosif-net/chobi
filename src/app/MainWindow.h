@@ -23,6 +23,7 @@ class GlassLabel;
 class GlassMenu;
 class GlassTracker;
 class InstanceServer;
+class NextEpisodeBar;
 class PlayerEngine;
 class ResumeService;
 class SettingsStore;
@@ -30,6 +31,7 @@ class StageView;
 class TitleBar;
 class UpdateBar;
 class Updater;
+class WakeLock;
 
 class MainWindow final : public QWidget, public core::IWindowController {
   Q_OBJECT
@@ -42,6 +44,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
     std::vector<std::string> preferredLanguages;   // subtitle preference, ISO 639-1
     Updater* updater = nullptr;                    // null or disabled: no update UI
     InstanceServer* instance = nullptr;            // null: other launches open their own window
+    WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
+    int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
   };
 
   // `videoSurface` becomes a child of the window.
@@ -65,9 +69,11 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void setFullscreen(bool fullscreen) override;
   void minimize() override;
   void requestOpenFile() override;
+  void requestAdjacentFile(bool next) override;
   void requestQuit() override;
   void showMessage(const std::string& text) override;
   void showPosition() override;
+  void rememberAudioLanguage(const std::string& language) override;
 
   // Introspection for tests.
   QString currentLocation() const { return currentLocation_; }
@@ -76,9 +82,11 @@ class MainWindow final : public QWidget, public core::IWindowController {
   bool controlsVisible() const;
   bool titleBarVisible() const;
   QString updateBarText() const;  // "" when hidden
+  QString nextEpisodeText() const;  // "" when hidden
 
  signals:
   void probeFinished();
+  void folderListed();
 
  protected:
   void keyPressEvent(QKeyEvent* event) override;
@@ -102,15 +110,22 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void connectEngine();
   void rebuildAudioMenu();
   void rebuildSubtitleMenu();
+  void addSubtitleSteppers(bool enabled);  // delay and size
   void rebuildSpeedMenu();
   void onProbeFinished(quint64 generation, const ProbeResult& result);
+  void listCurrentFolder();
+  void onFolderListed(quint64 generation, const FolderListing& listing);
+  bool canOfferNextEpisode() const;
+  void lookForNextEpisode();
+  void stopNextEpisode();
+  void layoutNextEpisode();
   void onFileLoaded();
   void onFileFailed(const QString& message);
   void openFileDialog();
   void openSubtitleDialog();
   void loadSubtitleFile(const QString& path);
   void saveResumePosition();
-  void saveSession();  // resume position + remembered volume, written off the UI thread
+  void saveSession();  // resume position, volume and subtitle size, written off the UI thread
   void persistSettings();
   void showControls();
   void maybeHideControls();
@@ -142,6 +157,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   Updater* updater_;
   InstanceServer* instance_;
   UpdateBar* updateBar_ = nullptr;
+  NextEpisodeBar* nextBar_;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
@@ -164,6 +180,14 @@ class MainWindow final : public QWidget, public core::IWindowController {
 
   quint64 generation_ = 0;
   QString currentLocation_;
+  bool currentIsFile_ = false;  // not a URL
+  enum class Load { None, Probing, Opening, Loaded };
+  Load load_ = Load::None;  // of the current location; the engine may still have the one before
+  // One listing of the current video's folder at a time; these say what it is for.
+  quint64 listingGeneration_ = 0;  // generation_ while one is under way
+  int pendingSteps_ = 0;           // next (+) and previous (-) presses waiting for it
+  bool offerPending_ = false;      // the video ended: offer the next episode
+  QString nextEpisodePath_;
   QString displayName_;
   std::string resumeKey_;
   QString resumePath_;

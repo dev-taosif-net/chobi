@@ -6,6 +6,43 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **See the time before you click.** Point at the seek bar, or drag along it, and a small label
+  above it shows the time at that spot.
+- **Remembers your audio language.** Pick Hindi, English or Bangla once (A or the audio menu), and
+  later videos start in that language when they have it, also after a restart. Videos without it
+  start with their own default track. Picking a commentary or a track without a language changes
+  nothing for later videos.
+- **The screen stays on while a video plays,** and the computer doesn't go to sleep. Paused, at the
+  end or without a video, both may turn off as usual. With music only the computer stays awake.
+- **The next episode plays by itself.** At the end of an episode a small notice shows its name and
+  counts down 5 seconds, with Play now and Cancel. It only happens when the file names show the
+  same series and the next episode (`S01E03`, `1x03`, `Episode 3`, `পর্ব ৩`, `Show - 03`), never
+  with unrelated films. Seeking back or Space stays with the current video. Settings can turn it
+  off.
+- **N or Page Down opens the next video in the folder, P or Page Up the previous one.** "Ep 2" comes
+  before "Ep 10". Both are in the right-click menu too.
+- **Fix subtitles that are out of sync:** Z shows them 0.1 s earlier, X 0.1 s later (up to a
+  minute; hold the key to go faster). The next video starts at normal timing again.
+- **Subtitle size:** + makes subtitles bigger, - smaller, from 50% to 200%. Chobi remembers the
+  size. In styled (ASS) subtitles the dialogue changes size; signs placed over the picture stay as
+  they are.
+- Both are in the Subtitles menu too, with a button back to normal. The menu stays open while you
+  adjust.
+
+### Fixed
+- **The next video always starts playing.** It opened paused when the previous one had ended or was
+  paused, for example with Backspace.
+- Opening a folder or a missing file stops the video that was playing. It used to keep playing
+  behind the "Cannot play" message.
+- The mouse wheel changes the volume over the seek bar too.
+- The Windows installer offers "Open with → Chobi" for `.h264`, `.hevc`, `.ivf` and `.y4m` too.
+- Clicking the audio track that is already playing can no longer make the next video start with the
+  wrong track or without sound.
+- An audio commentary you picked no longer carries over to the next video.
+- Clicking the subtitle that is already shown can no longer leave the next video without its
+  subtitles.
+
 ## [0.5.0] - 2026-12-25
 
 ### Changed

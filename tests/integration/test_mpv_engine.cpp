@@ -3,6 +3,8 @@
 // audio-track switching, exact seeking, external subtitles, broken files, rapid switching.
 #include <QtTest>
 
+#include <mpv/client.h>
+
 #include <clocale>
 #include <cmath>
 #include <memory>
@@ -10,11 +12,15 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
+#include <QTemporaryDir>
 
+#include "core/Awake.h"
 #include "engine/MpvEngine.h"
 
 using chobi::MpvEngine;
 using chobi::PlayerEngine;
+using chobi::core::Awake;
 using chobi::core::SubtitleFile;
 using chobi::core::Track;
 using chobi::core::TrackType;
@@ -63,6 +69,35 @@ class MpvEngineTest : public QObject {
     while (loaded.isEmpty() && failed.isEmpty() && t.elapsed() < 15000) QTest::qWait(5);
     if (!failed.isEmpty() && error) *error = failed.first().first().toString();
     return !loaded.isEmpty();
+  }
+
+  // Opens a file and returns the audio track mpv settled on; 0: no sound, -1: didn't open.
+  std::int64_t audioAfterOpening(const QString& name) {
+    if (!load(fixture(name))) return -1;
+    return settledAudio();
+  }
+  std::int64_t settledAudio() {
+    QTest::qWait(300);
+    const Track* t = selectedOf(engine->tracks(), TrackType::Audio);
+    return t ? t->id : 0;
+  }
+
+  // What mpv itself has, not the engine's copy.
+  double mpvValue(const char* name) const {
+    double v = -1;
+    mpv_get_property(engine->handle(), name, MPV_FORMAT_DOUBLE, &v);
+    return v;
+  }
+
+  // The current frame at the video's own size, with or without its subtitles.
+  QImage picture(bool subtitles) const {
+    int visible = subtitles ? 1 : 0;
+    mpv_set_property(engine->handle(), "sub-visibility", MPV_FORMAT_FLAG, &visible);
+    QTemporaryDir dir;
+    const QByteArray file = dir.filePath(QStringLiteral("shot.png")).toUtf8();
+    const char* args[] = {"screenshot-to-file", file.constData(), "subtitles", nullptr};
+    if (mpv_command(engine->handle(), args) < 0) return {};
+    return QImage(QString::fromUtf8(file)).convertToFormat(QImage::Format_RGB32);
   }
 
  private slots:
@@ -161,6 +196,75 @@ class MpvEngineTest : public QObject {
     QVERIFY(engine->state().position >= before);     // position kept
   }
 
+  void startsInTheRememberedLanguage_data() {
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("file");
+    QTest::addColumn<int>("track");
+    QTest::newRow("bn finds ben") << "bn" << "multi_audio.mkv" << 2;
+    QTest::newRow("hi finds hi-IN") << "hi" << "dub_region.mkv" << 2;
+    QTest::newRow("hi-IN finds hin") << "hi-IN" << "dubs.mkv" << 3;
+    QTest::newRow("first of several, not the commentary") << "hi" << "dubs.mkv" << 3;
+    QTest::newRow("only a commentary: default") << "hi" << "commentary_only.mkv" << 1;
+    QTest::newRow("language missing: default") << "hi" << "multi_audio.mkv" << 1;
+    QTest::newRow("nothing remembered: default") << "" << "dubs.mkv" << 1;
+  }
+
+  void startsInTheRememberedLanguage() {
+    QFETCH(QString, language);
+    QFETCH(QString, file);
+    QFETCH(int, track);
+    REQUIRE_FIXTURE(file);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    if (!language.isEmpty()) engine->setAudioLanguage(language.toStdString());
+    QCOMPARE(audioAfterOpening(file), std::int64_t{track});
+    QCOMPARE(audioAfterOpening("h264_aac.mp4"), std::int64_t{1});
+    QCOMPARE(audioAfterOpening(file), std::int64_t{track});
+  }
+
+  // mpv applies a picked track number to the next file when the track layout is the same.
+  void pickedTrackCarriesOverOnlyWhenItShould() {
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("dubs.mkv");
+    // Nothing remembered, untagged track: the next episode keeps it.
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{1});
+    engine->selectAudioTrack(3);
+    QCOMPARE(settledAudio(), std::int64_t{3});
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{3});
+
+    // A remembered language wins over the untagged track picked last.
+    engine->setAudioLanguage("bn");
+    engine->selectAudioTrack(1);
+    engine->selectAudioTrack(3);
+    QCOMPARE(settledAudio(), std::int64_t{3});
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+
+    // Surround in the remembered language is kept, a commentary never is.
+    engine->setAudioLanguage("hi");
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{3});
+    engine->selectAudioTrack(4);
+    QCOMPARE(settledAudio(), std::int64_t{4});
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{4});
+    engine->selectAudioTrack(2);
+    QCOMPARE(settledAudio(), std::int64_t{2});  // still the user's choice for this file
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{3});
+  }
+
+  void fileSwitchNeverLeavesAudioOff() {
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    engine->setAudioLanguage("bn");
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+    engine->selectAudioTrack(2);  // the track that is already playing
+    QCOMPARE(audioAfterOpening("h264_aac.mp4"), std::int64_t{1});
+
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+    engine->open(fixture("h264_aac.mp4").toStdString(), 0, {});
+    engine->selectAudioTrack(3);  // the old file's track, picked while the next one opens
+    QTRY_COMPARE_WITH_TIMEOUT(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1},
+                              5000);
+    QCOMPARE(settledAudio(), std::int64_t{1});
+  }
+
   void exactSeekLandsOnTarget() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     QVERIFY(load(fixture("h264_aac.mp4")));
@@ -217,6 +321,64 @@ class MpvEngineTest : public QObject {
     QVERIFY(engine->state().loaded);  // keep-open: still loaded at the end
   }
 
+  // What keeps the screen on follows these: nothing else tells that a stopped file is gone.
+  void stoppingReportsTheEnd() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_VERIFY(awakeNeeded(engine->state(), engine->tracks()) == Awake::Display);
+    QSignalSpy ended(engine.get(), &PlayerEngine::fileEnded);
+    engine->stop();
+    QTRY_COMPARE(ended.size(), 1);
+    QVERIFY(!engine->state().loaded);
+  }
+
+  void albumCoverIsNoVideo() {
+    REQUIRE_FIXTURE("cover.mp3");
+    QVERIFY(load(fixture("cover.mp3")));
+    QTRY_VERIFY(!engine->tracks().empty());
+    QCOMPARE(tracksOf(engine->tracks(), TrackType::Video).size(), std::size_t(1));
+    QTRY_VERIFY(awakeNeeded(engine->state(), engine->tracks()) == Awake::System);
+  }
+
+  // mpv keeps "pause" across files, and keep-open pauses at the end of each one.
+  void openingTheNextVideoPlaysIt() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().duration > 0, 5000);
+    engine->seekAbsolute(engine->state().duration, true);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTest::qWait(200);  // a late "paused" from the previous file would arrive here
+    QVERIFY(!engine->state().paused);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+
+    engine->setPaused(true);  // paused by the user, e.g. with Backspace
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTest::qWait(200);
+    QVERIFY(!engine->state().paused);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+  }
+
+  // Picking the subtitle that is already shown must not switch subtitles off in the next file.
+  void fileSwitchKeepsEmbeddedSubtitles() {
+    REQUIRE_FIXTURE("two_subs.mkv");
+    REQUIRE_FIXTURE("one_sub.mkv");
+    const auto subtitleIn = [this](const char* name) {
+      return load(fixture(name)) &&
+                     QTest::qWaitFor([this] { return selectedOf(engine->tracks(), TrackType::Subtitle); }, 2000)
+                 ? selectedOf(engine->tracks(), TrackType::Subtitle)->id
+                 : std::int64_t{0};
+    };
+    QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});  // Bangla
+    QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+    QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});
+    engine->selectSubtitleTrack(2);
+    QTest::qWait(200);
+    QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+  }
+
   void startOptionResumes() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     QVERIFY(load(fixture("h264_aac.mp4"), 6.0));
@@ -255,6 +417,87 @@ class MpvEngineTest : public QObject {
     QVERIFY(loaded.wait(10000));
     QTest::qWait(300);
     QVERIFY(tracksOf(engine->tracks(), TrackType::Subtitle).empty());
+  }
+
+  void subtitleDelayBelongsToOneVideoAndSizeToAll() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setSubtitleDelay(-1.3);
+    engine->setSubtitleScale(1.4);
+    QTRY_VERIFY(std::fabs(mpvValue("sub-delay") + 1.3) < 1e-4);
+    QTRY_VERIFY(std::fabs(mpvValue("sub-scale") - 1.4) < 1e-4);
+    QTest::qWait(100);  // mpv's own report must not disturb the value
+    QCOMPARE(engine->state().subtitleDelay, -1.3);
+    QCOMPARE(engine->state().subtitleScale, 1.4);
+
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTest::qWait(200);  // a late report about the previous file would arrive here
+    QCOMPARE(mpvValue("sub-delay"), 0.0);
+    QCOMPARE(engine->state().subtitleDelay, 0.0);
+    QCOMPARE(engine->state().subtitleScale, 1.4);
+
+    engine.reset();
+    MpvEngine::Options o;
+    o.headless = true;
+    o.initialSubtitleScale = 1.7;  // the remembered size from the last session
+    engine = std::make_unique<MpvEngine>(o);
+    QCOMPARE(engine->state().subtitleScale, 1.7);
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTest::qWait(100);
+    QCOMPARE(engine->state().subtitleScale, 1.7);
+  }
+
+  void subtitleSizeKeepsSignsInPlace() {
+    // A styled file with ordinary dialogue at the bottom and a sign placed at the top left.
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile ass(dir.filePath("signs.ass"));
+    QVERIFY(ass.open(QIODevice::WriteOnly));
+    ass.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
+              "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+              "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, "
+              "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, "
+              "Encoding\nStyle: Default,sans-serif,16,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
+              "0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1\n"
+              "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, "
+              "Text\nDialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Hello\n"
+              "Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\\an7\\pos(20,20)}EXIT\n");
+    ass.close();
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setPaused(true);
+    engine->addSubtitleFile(ass.fileName().toStdString(), true, "signs", "");
+    QTRY_VERIFY_WITH_TIMEOUT(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr, 5000);
+
+    // Where the text is, in the top or the bottom half. Both pictures are taken anew each time:
+    // the video may still have been starting at the previous ones.
+    const auto textRect = [this](bool top) {
+      const QImage plain = picture(false), shot = picture(true);
+      QRect r;
+      if (plain.size() != shot.size()) return r;
+      for (int y = top ? 0 : shot.height() / 2; y < (top ? shot.height() / 2 : shot.height()); ++y) {
+        for (int x = 0; x < shot.width(); ++x) {
+          if (shot.pixel(x, y) != plain.pixel(x, y)) r |= QRect(x, y, 1, 1);
+        }
+      }
+      return r;
+    };
+    QTRY_VERIFY(!textRect(true).isEmpty() && textRect(true).height() < 40);
+    const QRect sign = textRect(true), dialogue = textRect(false);
+    QVERIFY(!dialogue.isEmpty() && dialogue.height() < 40);
+    engine->setSubtitleScale(1.5);
+    // By width: in the few pixels of height, the outline that differs between mpv versions counts
+    // too much.
+    QTRY_VERIFY(textRect(false).width() > dialogue.width() * 1.25);
+    QCOMPARE(textRect(true), sign);
+
+    // Lifted above the control bar, as big as it gets.
+    engine->setSubtitleScale(2);
+    QTRY_VERIFY(textRect(false).width() > dialogue.width() * 1.5);
+    const int bottom = textRect(false).bottom();
+    engine->setSubtitleFloor(85);
+    QTRY_VERIFY(textRect(false).bottom() <= bottom - 20);  // 15 % of the 170 above the margin, in steps of 2
+    QVERIFY(textRect(false).width() > dialogue.width() * 1.5);
   }
 
   void manualSubtitleWithLegacyEncoding() {

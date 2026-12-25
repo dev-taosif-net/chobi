@@ -29,6 +29,7 @@ class MpvEngine final : public PlayerEngine {
     QStringList preferredLanguages;  // ISO 639-1, best first; drives subtitle selection
     bool verboseLog = false;         // forward mpv log lines to stderr
     double initialVolume = 100;      // 0..100, e.g. the remembered volume
+    double initialSubtitleScale = 1;  // the remembered subtitle size
   };
 
   explicit MpvEngine(const Options& options, QObject* parent = nullptr);
@@ -52,8 +53,11 @@ class MpvEngine final : public PlayerEngine {
   void setMuted(bool muted) override;
   void setSpeed(double speed) override;
   void selectAudioTrack(std::int64_t id) override;
+  void setAudioLanguage(const std::string& language) override;
   void selectSubtitleTrack(std::int64_t id) override;
   void setSubtitlesVisible(bool visible) override;
+  void setSubtitleDelay(double seconds) override;
+  void setSubtitleScale(double scale) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
   void setSubtitleFloor(int percent) override;
@@ -70,6 +74,7 @@ class MpvEngine final : public PlayerEngine {
   void setString(const char* name, const char* value);
   void onLoadReply(std::uint64_t serial, int error, const mpv_node& result);
   void attachSubtitles(std::int64_t entryId);
+  void avoidCommentary(const mpv_event_property& trackList);
 
   mpv_handle* mpv_ = nullptr;
   QString initError_;
@@ -86,6 +91,9 @@ class MpvEngine final : public PlayerEngine {
   std::map<std::int64_t, std::vector<core::SubtitleFile>> pendingByEntry_;
   std::int64_t currentEntry_ = -1;
   int subtitleFloor_ = 100;
+  std::string audioLanguage_;   // remembered language, see core/AudioChoice.h
+  bool dropAudioPick_ = false;  // the picked track must not carry over to the next file
+  bool switchingFile_ = false;  // between open() and the new file's start
 };
 
 }  // namespace chobi

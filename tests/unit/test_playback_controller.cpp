@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 
+#include <cmath>
+
 #include "core/PlaybackController.h"
 
 using namespace chobi::core;
@@ -34,12 +36,15 @@ struct RecordingEngine : IPlayerEngine {
       if (x.type == TrackType::Audio) x.selected = x.id == id;
     }
   }
+  void setAudioLanguage(const std::string& l) override { log.push_back("alang " + l); }
   void selectSubtitleTrack(std::int64_t id) override {
     for (Track& x : t) {
       if (x.type == TrackType::Subtitle) x.selected = x.id == id;
     }
   }
   void setSubtitlesVisible(bool v) override { s.subtitlesVisible = v; }
+  void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
+  void setSubtitleScale(double v) override { s.subtitleScale = v; }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
   const PlaybackState& state() const override { return s; }
   const std::vector<Track>& tracks() const override { return t; }
@@ -55,9 +60,11 @@ struct RecordingWindow : IWindowController {
   }
   void minimize() override { log.push_back("minimize"); }
   void requestOpenFile() override { log.push_back("open-dialog"); }
+  void requestAdjacentFile(bool next) override { log.push_back(next ? "next" : "previous"); }
   void requestQuit() override { log.push_back("quit"); }
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
+  void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
 };
 
 Track audio(std::int64_t id, bool selected, std::string lang = {}) {
@@ -66,6 +73,14 @@ Track audio(std::int64_t id, bool selected, std::string lang = {}) {
   t.type = TrackType::Audio;
   t.selected = selected;
   t.language = std::move(lang);
+  return t;
+}
+
+Track subtitle(std::int64_t id, bool selected) {
+  Track t;
+  t.id = id;
+  t.type = TrackType::Subtitle;
+  t.selected = selected;
   return t;
 }
 
@@ -93,6 +108,11 @@ class PlaybackControllerTest : public QObject {
     QCOMPARE(clampSeekTarget(98, 5, 0), 103.0);  // unknown duration: only lower bound
     QCOMPARE(clampVolume(103), 100.0);
     QCOMPARE(clampVolume(-2), 0.0);
+    QCOMPARE(clampSubtitleDelay(-75), -60.0);
+    QCOMPARE(clampSubtitleDelay(75), 60.0);
+    QCOMPARE(clampSubtitleScale(0.1), 0.5);
+    QCOMPARE(clampSubtitleScale(9), 2.0);
+    QCOMPARE(clampSubtitleScale(std::nan("")), 1.0);
   }
 
   void seekFiveSecondsBothWays() {
@@ -104,6 +124,14 @@ class PlaybackControllerTest : public QObject {
     engine.s.position = 55;
     c.trigger(Action::SeekBackward);
     QCOMPARE(engine.log.back(), std::string("seek -5.000000 relative"));
+  }
+
+  void nextAndPreviousFileGoToTheWindow() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::NextFile);
+    c.trigger(Action::PreviousFile);
+    QCOMPARE(window.log, (std::vector<std::string>{"next", "previous"}));
+    QVERIFY(engine.log.empty());  // the current video keeps playing until the other one is found
   }
 
   void arrowKeysNeverSendAnExactSeek() {
@@ -219,6 +247,21 @@ class PlaybackControllerTest : public QObject {
     QVERIFY(engine.t[0].selected);
   }
 
+  void choosingAudioRemembersItsLanguage() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true, "eng"), audio(2, false, "hin"), audio(3, false, "und"),
+                audio(4, false, "eng")};
+    engine.t[3].title = "Director's Commentary";
+    c.trigger(Action::CycleAudioTrack);
+    QCOMPARE(engine.log, std::vector<std::string>{"alang hi"});
+    QCOMPARE(window.log, (std::vector<std::string>{"remember hi", "msg Audio: Hindi"}));
+    c.chooseAudioTrack(3);  // no language
+    c.chooseAudioTrack(4);  // a commentary
+    QVERIFY(engine.t[3].selected);
+    QCOMPARE(engine.log.size(), std::size_t{1});
+    QCOMPARE(window.log.size(), std::size_t{2});
+  }
+
   void cycleAudioSingleOrNone() {
     PlaybackController c(engine, window);
     c.trigger(Action::CycleAudioTrack);
@@ -249,6 +292,64 @@ class PlaybackControllerTest : public QObject {
     c.trigger(Action::ToggleSubtitles);
     QVERIFY(engine.t[0].selected);  // S brings the last one back
     QVERIFY(engine.s.subtitlesVisible);
+  }
+
+  void subtitleDelayStepsAndClamps() {
+    PlaybackController c(engine, window);
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::SubtitlesLater);
+    QCOMPARE(engine.s.subtitleDelay, 0.1);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 0.1 s later"));
+    for (int i = 0; i < 2; ++i) c.trigger(Action::SubtitlesLater);
+    QVERIFY(engine.s.subtitleDelay == 0.3);  // exactly: 0.1 three times adds up to more
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 0.3 s later"));
+    for (int i = 0; i < 3; ++i) c.trigger(Action::SubtitlesEarlier);
+    QVERIFY(engine.s.subtitleDelay == 0);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles: normal timing"));
+    for (int i = 0; i < 12; ++i) c.trigger(Action::SubtitlesEarlier);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 1.2 s earlier"));
+    c.resetSubtitleDelay();
+    QVERIFY(engine.s.subtitleDelay == 0);
+
+    engine.s.subtitleDelay = 59.95;
+    c.trigger(Action::SubtitlesLater);
+    c.trigger(Action::SubtitlesLater);
+    QCOMPARE(engine.s.subtitleDelay, 60.0);
+    engine.s.subtitleDelay = -60;
+    c.trigger(Action::SubtitlesEarlier);
+    QCOMPARE(engine.s.subtitleDelay, -60.0);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles 60.0 s earlier"));
+  }
+
+  void subtitleSizeStepsAndClamps() {
+    PlaybackController c(engine, window);
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::SubtitlesBigger);
+    c.trigger(Action::SubtitlesBigger);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 120%"));
+    for (int i = 0; i < 2; ++i) c.trigger(Action::SubtitlesSmaller);
+    QVERIFY(engine.s.subtitleScale == 1);
+    for (int i = 0; i < 30; ++i) c.trigger(Action::SubtitlesBigger);
+    QCOMPARE(engine.s.subtitleScale, 2.0);
+    for (int i = 0; i < 30; ++i) c.trigger(Action::SubtitlesSmaller);
+    QCOMPARE(engine.s.subtitleScale, 0.5);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 50%"));
+    c.resetSubtitleScale();
+    QVERIFY(engine.s.subtitleScale == 1);
+    QCOMPARE(window.log.back(), std::string("msg Subtitle size 100%"));
+  }
+
+  void subtitleAdjustmentsNeedASubtitleTrack() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true)};
+    for (Action a : {Action::SubtitlesEarlier, Action::SubtitlesLater, Action::SubtitlesBigger,
+                     Action::SubtitlesSmaller}) {
+      window.log.clear();
+      c.trigger(a);
+      QCOMPARE(window.log, (std::vector<std::string>{"msg No subtitles"}));
+    }
+    QCOMPARE(engine.s.subtitleDelay, 0.0);
+    QCOMPARE(engine.s.subtitleScale, 1.0);
   }
 
   void fullscreenMuteOpenQuit() {

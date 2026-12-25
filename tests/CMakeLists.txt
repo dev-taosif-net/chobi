@@ -4,19 +4,19 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 set(CHOBI_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 
 function(chobi_add_test name)
-  cmake_parse_arguments(T "" "" "SOURCES;LIBS;LABELS" ${ARGN})
+  cmake_parse_arguments(T "" "" "SOURCES;LIBS;LABELS;WRAPPER" ${ARGN})
   add_executable(${name} ${T_SOURCES})
   target_link_libraries(${name} PRIVATE ${T_LIBS} Qt6::Test)
   target_compile_definitions(${name} PRIVATE CHOBI_FIXTURE_DIR="${CHOBI_FIXTURE_DIR}")
-  add_test(NAME ${name} COMMAND ${name})
+  add_test(NAME ${name} COMMAND ${T_WRAPPER} $<TARGET_FILE:${name}>)
   set_tests_properties(${name} PROPERTIES
     LABELS "${T_LABELS}"
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")  # or Windows CI shows no output
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t language subtitle_finder keymap playback_controller resume_store time_format track_label
-          version)
+foreach(t awake audio_choice episodes language subtitle_finder keymap playback_controller resume_store
+          time_format track_label version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
 
@@ -40,6 +40,15 @@ chobi_add_test(test_updater SOURCES ui/test_updater.cpp ui/FakeEngine.h
 chobi_add_test(test_single_instance SOURCES ui/test_single_instance.cpp
   LIBS chobi_app Qt6::Network LABELS ui)
 
+# Fake desktop services need a session bus of their own; without one the test skips itself.
+set(private_bus "")
+find_program(CHOBI_DBUS_RUN_SESSION dbus-run-session)
+if(CHOBI_DBUS_RUN_SESSION AND NOT WIN32)
+  set(private_bus ${CHOBI_DBUS_RUN_SESSION} -- ${CMAKE_COMMAND} -E env CHOBI_PRIVATE_BUS=1)
+endif()
+chobi_add_test(test_wake_lock SOURCES ui/test_wake_lock.cpp LIBS chobi_app LABELS ui
+  WRAPPER ${private_bus})
+
 # Integration tests: real libmpv (headless) on generated media.
 find_program(CHOBI_BASH bash)
 find_program(CHOBI_FFMPEG ffmpeg)
@@ -51,6 +60,10 @@ if(CHOBI_BASH AND CHOBI_FFMPEG)
   chobi_add_test(test_mpv_engine SOURCES integration/test_mpv_engine.cpp
     LIBS chobi_app LABELS integration)
   set_tests_properties(test_mpv_engine PROPERTIES FIXTURES_REQUIRED media TIMEOUT 300)
+
+  chobi_add_test(test_next_episode SOURCES integration/test_next_episode.cpp
+    LIBS chobi_app LABELS integration)
+  set_tests_properties(test_next_episode PROPERTIES FIXTURES_REQUIRED media TIMEOUT 120)
 else()
   message(STATUS "bash/ffmpeg not found: integration tests disabled")
 endif()

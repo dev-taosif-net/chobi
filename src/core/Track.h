@@ -22,6 +22,7 @@ struct Track {
   bool external = false;
   bool selected = false;
   bool hearingImpaired = false;
+  bool albumArt = false;  // video only: a cover picture, not a film
 };
 
 }  // namespace chobi::core

@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v3"
+stamp=".generated-v6"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -49,6 +49,22 @@ try multi_audio.mkv "${SRC_V[@]}" \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=ben -metadata:s:a:1 "title=Bangla dub" \
   -shortest multi_audio.mkv
 
+# --- Remembered audio language: English first and default, Hindi in different roles -----------
+dub() {  # dub NAME "LANGUAGE|TITLE|CHANNELS"...: a short clip with these audio tracks
+  local name="$1" args=() maps=(-map 0:v) meta=() i=0 language title channels spec; shift
+  for spec in "$@"; do
+    IFS='|' read -r language title channels <<<"$spec"
+    args+=("${SRC_A[@]}"); maps+=(-map "$((i + 1)):a")
+    meta+=("-metadata:s:a:$i" "language=$language" "-metadata:s:a:$i" "title=$title" "-ac:a:$i" "$channels")
+    i=$((i + 1))
+  done
+  try "$name" "${SMALL_V[@]}" "${args[@]}" -t 4 "${maps[@]}" -c:v libx264 -preset veryfast \
+    -pix_fmt yuv420p -c:a aac "${meta[@]}" -shortest "$name"
+}
+dub dubs.mkv "eng||2" "hin|Director's Commentary|2" "hin|Stereo|2" "hin|Surround|6"
+dub dub_region.mkv "eng||2" "hi-IN||2"
+dub commentary_only.mkv "eng||2" "hin|Commentary|2"
+
 # --- Format coverage (one small clip per container/codec family) ---------------------------
 try hevc.mkv "${SMALL_V[@]}" -t 2 -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p hevc.mkv
 try hevc10.mkv "${SMALL_V[@]}" -t 2 -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le hevc10.mkv
@@ -65,6 +81,11 @@ try h263.3gp -f lavfi -i "testsrc2=size=176x144:rate=15" "${SRC_A[@]}" -t 2 -c:v
 try mjpeg.avi "${SMALL_V[@]}" -t 2 -c:v mjpeg mjpeg.avi
 try ffv1.nut "${SMALL_V[@]}" -t 2 -c:v ffv1 ffv1.nut
 try dnxhd.mxf -f lavfi -i "testsrc2=size=1920x1080:rate=25" -t 1 -c:v dnxhd -b:v 36M -pix_fmt yuv422p dnxhd.mxf
+
+# --- Sound only: a song with its album cover, which FFmpeg presents as a video track ----------
+try cover.jpg "${SMALL_V[@]}" -frames:v 1 -update 1 -pix_fmt yuvj420p cover.jpg
+try cover.mp3 "${SRC_A[@]}" -i cover.jpg -map 0:a -map 1:v -t 4 -c:a libmp3lame -c:v copy \
+  -disposition:v attached_pic cover.mp3
 
 # --- Subtitles next to a video with a Unicode + spaces name ---------------------------------
 base="ছবি টেস্ট ✓ Movie"
@@ -88,6 +109,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.50,0:00:04.00,Default,,0,0,0,,{\b1}বাংলা{\b0} and English
 EOF
 printf 'WEBVTT\n\n00:00.500 --> 00:04.000\nHello\n' > "$base.vtt"
+# Embedded subtitles.
+if [[ -f h264_aac.mp4 ]]; then
+  try two_subs.mkv -i h264_aac.mp4 -i "$base.en.srt" -i "$base.bn.srt" -map 0 -map 1 -map 2 -c copy -c:s srt \
+    -metadata:s:s:0 language=eng -metadata:s:s:1 language=ben two_subs.mkv
+  try one_sub.mkv -i h264_aac.mp4 -i "$base.bn.srt" -map 0 -map 1 -c copy -c:s srt \
+    -metadata:s:s:0 language=ben one_sub.mkv
+fi
+
 printf '1\n00:00:00,500 --> 00:00:04,000\nunrelated\n' > "Unrelated.srt"
 printf '1\n00:00:00,500 --> 00:00:04,000\nunrelated\n' > "$base Part2.srt"
 # Legacy encoding: Windows-1252 "Café" (0xE9).
