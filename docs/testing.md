@@ -16,6 +16,8 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_language`, `test_track_label` | Language-tag parsing, labels with missing metadata |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
 | `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), settings file round trip, settings dialog |
+| `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
+| `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
 | `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
 
@@ -59,6 +61,17 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Partially downloaded MKV: plays the available part
 - [ ] Unplug/replug a monitor, or move the window between monitors with different DPI
 - [ ] Suspend and resume while paused, then continue playback
+
+**Screen stays on** (set the display to turn off after 1 minute, and sleep after 2 if possible)
+- [ ] A video plays for 3 minutes without input: the display stays on. Pause it: the display turns
+      off after a minute. Same at the end of a video, and after closing or killing Chobi
+- [ ] An audio file plays for 3 minutes: the display turns off, the music goes on
+- [ ] Windows: `powercfg /requests` (as administrator) lists `chobi.exe` under DISPLAY and SYSTEM
+      only while a video plays; also try it with a screen saver switched on
+- [ ] KDE Plasma: the battery icon's popup says Chobi blocks sleep and screen locking only while a
+      video plays. GNOME: `gdbus call --session --dest org.gnome.SessionManager --object-path
+      /org/gnome/SessionManager --method org.gnome.SessionManager.IsInhibited 8` is true only then
+      (for an audio file, ask for 4)
 
 **Settings** (⚙ button or right-click → Settings…)
 - [ ] Watch a video past 30 s, close the app, reopen the same video: continues from there

@@ -31,6 +31,7 @@
 #include "app/GlassPanel.h"
 #include "app/Icons.h"
 #include "app/MediaPath.h"
+#include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
@@ -219,6 +220,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   controls_->setVolume(engine_->state().volume);  // e.g. the remembered volume
 
   connectEngine();
+  if (services.wakeLock) new PlaybackAwake(engine_, services.wakeLock, this);
   connectUpdater();
   if (instance_) {
     connect(instance_, &InstanceServer::openRequested, this, [this](const OpenRequest& r) {

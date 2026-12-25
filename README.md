@@ -29,6 +29,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   video starts at 86.
 - **Updates itself**: a daily check for new releases (signed, can be turned off); the AppImage and
   the Windows installer version install updates with one click.
+- **The screen stays on while a video plays**, and only then: paused or at the end, it may turn off
+  as usual. With audio files the screen may turn off, but the computer doesn't go to sleep.
 - Event-driven: 0% CPU when paused or idle, no polling, no telemetry. The only network access is
   the daily update check and URLs you open yourself.
 

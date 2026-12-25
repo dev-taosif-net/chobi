@@ -11,10 +11,12 @@
 #include <QElapsedTimer>
 #include <QFile>
 
+#include "core/Awake.h"
 #include "engine/MpvEngine.h"
 
 using chobi::MpvEngine;
 using chobi::PlayerEngine;
+using chobi::core::Awake;
 using chobi::core::SubtitleFile;
 using chobi::core::Track;
 using chobi::core::TrackType;
@@ -215,6 +217,25 @@ class MpvEngineTest : public QObject {
     engine->seekAbsolute(engine->state().duration, true);
     QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached, 5000);
     QVERIFY(engine->state().loaded);  // keep-open: still loaded at the end
+  }
+
+  // What keeps the screen on follows these: nothing else tells that a stopped file is gone.
+  void stoppingReportsTheEnd() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_VERIFY(awakeNeeded(engine->state(), engine->tracks()) == Awake::Display);
+    QSignalSpy ended(engine.get(), &PlayerEngine::fileEnded);
+    engine->stop();
+    QTRY_COMPARE(ended.size(), 1);
+    QVERIFY(!engine->state().loaded);
+  }
+
+  void albumCoverIsNoVideo() {
+    REQUIRE_FIXTURE("cover.mp3");
+    QVERIFY(load(fixture("cover.mp3")));
+    QTRY_VERIFY(!engine->tracks().empty());
+    QCOMPARE(tracksOf(engine->tracks(), TrackType::Video).size(), std::size_t(1));
+    QTRY_VERIFY(awakeNeeded(engine->state(), engine->tracks()) == Awake::System);
   }
 
   // mpv keeps "pause" across files, and keep-open pauses at the end of each one.

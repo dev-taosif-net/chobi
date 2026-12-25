@@ -16,6 +16,11 @@
   workspace, video frames are skipped instead of drawn (audio and seeking carry on normally).
   Qt only notices a covered window after about 100 ms, so the first frame or seek right after
   covering it can take up to 200 ms.
+- **Keeping the screen on, Linux:** Chobi asks the desktop over D-Bus (GNOME, KDE Plasma, Cinnamon,
+  MATE, Xfce, or the desktop portal). Bare compositors such as Sway offer none of these services,
+  so there an idle daemon (e.g. swayidle) can still turn the screen off during a video.
+- **Keeping the screen on, Windows:** the display and the computer stay on, but Windows doesn't
+  promise that this also stops a screen saver, if you have set one.
 - One file at a time; there is no playlist. A video opened while Chobi is running replaces the
   current one in the same window (`--new-window` opens another window).
 - **Dragging from a maximized file manager:** clicking in the file manager brings it in front of

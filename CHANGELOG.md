@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **The screen stays on while a video plays,** and the computer doesn't go to sleep. Paused, at the
+  end or without a video, both may turn off as usual. With music only the computer stays awake.
+
 ### Fixed
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
   paused, for example with Backspace.

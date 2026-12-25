@@ -27,7 +27,10 @@ class FakeEngine final : public chobi::PlayerEngine {
             std::vector<chobi::core::SubtitleFile> subs) override {
     opened.push_back({location, start, std::move(subs)});
   }
-  void stop() override { s.loaded = false; }
+  void stop() override {
+    s.loaded = false;
+    emit fileEnded();
+  }
   void setPaused(bool p) override {
     s.paused = p;
     emit pausedChanged(p);

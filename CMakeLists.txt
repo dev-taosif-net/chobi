@@ -37,6 +37,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network)
+if(NOT WIN32)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)  # keeps the screen on
+endif()
 find_package(Libmpv 2.3 REQUIRED)  # client API 2.3 = mpv 0.38 (loadfile index argument)
 
 qt_standard_project_setup()
