@@ -603,6 +603,13 @@ void MpvEngine::selectAudioTrack(std::int64_t id) {
 }
 
 void MpvEngine::selectSubtitleTrack(std::int64_t id) {
+  if (id > 0) {
+    // As in selectAudioTrack(): such a pick would only take subtitles away from the next file.
+    if (switchingFile_ || !state_.loaded) return;
+    for (const core::Track& t : tracks_) {
+      if (t.type == core::TrackType::Subtitle && t.id == id && t.selected) return;
+    }
+  }
   const QByteArray value = id > 0 ? QByteArray::number(static_cast<qlonglong>(id)) : "no";
   setString("sid", value.constData());
   for (core::Track& t : tracks_) {

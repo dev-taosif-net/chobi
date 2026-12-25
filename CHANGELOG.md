@@ -33,6 +33,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - Clicking the audio track that is already playing can no longer make the next video start with the
   wrong track or without sound.
 - An audio commentary you picked no longer carries over to the next video.
+- Clicking the subtitle that is already shown can no longer leave the next video without its
+  subtitles.
 
 ## [0.5.0] - 2026-12-25
 

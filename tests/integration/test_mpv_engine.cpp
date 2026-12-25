@@ -339,6 +339,24 @@ class MpvEngineTest : public QObject {
     QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
   }
 
+  // Picking the subtitle that is already shown must not switch subtitles off in the next file.
+  void fileSwitchKeepsEmbeddedSubtitles() {
+    REQUIRE_FIXTURE("two_subs.mkv");
+    REQUIRE_FIXTURE("one_sub.mkv");
+    const auto subtitleIn = [this](const char* name) {
+      return load(fixture(name)) &&
+                     QTest::qWaitFor([this] { return selectedOf(engine->tracks(), TrackType::Subtitle); }, 2000)
+                 ? selectedOf(engine->tracks(), TrackType::Subtitle)->id
+                 : std::int64_t{0};
+    };
+    QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});  // Bangla
+    QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+    QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});
+    engine->selectSubtitleTrack(2);
+    QTest::qWait(200);
+    QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+  }
+
   void startOptionResumes() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     QVERIFY(load(fixture("h264_aac.mp4"), 6.0));

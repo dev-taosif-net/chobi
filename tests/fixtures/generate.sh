@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v5"
+stamp=".generated-v6"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -109,6 +109,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.50,0:00:04.00,Default,,0,0,0,,{\b1}বাংলা{\b0} and English
 EOF
 printf 'WEBVTT\n\n00:00.500 --> 00:04.000\nHello\n' > "$base.vtt"
+# Embedded subtitles.
+if [[ -f h264_aac.mp4 ]]; then
+  try two_subs.mkv -i h264_aac.mp4 -i "$base.en.srt" -i "$base.bn.srt" -map 0 -map 1 -map 2 -c copy -c:s srt \
+    -metadata:s:s:0 language=eng -metadata:s:s:1 language=ben two_subs.mkv
+  try one_sub.mkv -i h264_aac.mp4 -i "$base.bn.srt" -map 0 -map 1 -c copy -c:s srt \
+    -metadata:s:s:0 language=ben one_sub.mkv
+fi
+
 printf '1\n00:00:00,500 --> 00:00:04,000\nunrelated\n' > "Unrelated.srt"
 printf '1\n00:00:00,500 --> 00:00:04,000\nunrelated\n' > "$base Part2.srt"
 # Legacy encoding: Windows-1252 "Café" (0xE9).
