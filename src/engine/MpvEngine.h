@@ -4,6 +4,7 @@
 #include <atomic>
 #include <map>
 
+#include <QByteArray>
 #include <QStringList>
 
 #include "engine/PlayerEngine.h"
@@ -30,6 +31,7 @@ class MpvEngine final : public PlayerEngine {
     bool verboseLog = false;         // forward mpv log lines to stderr
     double initialVolume = 100;      // 0..100, e.g. the remembered volume
     double initialSubtitleScale = 1;  // the remembered subtitle size
+    QByteArray nightModeFilter;       // tests: instead of the real one, e.g. one that is missing
   };
 
   explicit MpvEngine(const Options& options, QObject* parent = nullptr);
@@ -83,6 +85,8 @@ class MpvEngine final : public PlayerEngine {
   void onLoadReply(std::uint64_t serial, int error, const mpv_node& result);
   void attachSubtitles(std::int64_t entryId);
   void avoidCommentary(const mpv_event_property& trackList);
+  void applyNightMode();
+  void nightModeFailed();
 
   mpv_handle* mpv_ = nullptr;
   QString initError_;
@@ -102,6 +106,7 @@ class MpvEngine final : public PlayerEngine {
   std::map<std::int64_t, std::vector<core::SubtitleFile>> pendingByEntry_;
   std::int64_t currentEntry_ = -1;
   int subtitleFloor_ = 100;
+  QByteArray nightModeFilter_;
   std::string audioLanguage_;   // remembered language, see core/AudioChoice.h
   bool dropAudioPick_ = false;  // the picked track must not carry over to the next file
   bool switchingFile_ = false;  // between open() and the new file's start

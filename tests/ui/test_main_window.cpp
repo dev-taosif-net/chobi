@@ -206,6 +206,25 @@ class MainWindowTest : public QObject {
     QCOMPARE(window->osdText(), QStringLiteral("Subtitle size 120%"));
   }
 
+  void speedAndNightModeKeys() {
+    QTest::keyClick(window, Qt::Key_BracketRight);
+    QCOMPARE(engine->s.speed, 1.25);
+    QCOMPARE(window->osdText(), QString::fromUtf8(u8"Speed 1.25×"));
+    QTest::keyClick(window, Qt::Key_BracketLeft);
+    QTest::keyClick(window, Qt::Key_BracketLeft);
+    QCOMPARE(engine->s.speed, 0.75);
+    QTest::keyClick(window, Qt::Key_Backslash);
+    QCOMPARE(engine->s.speed, 1.0);
+    QTest::keyClick(window, Qt::Key_D);
+    QVERIFY(engine->s.nightMode);
+    QCOMPARE(window->osdText(), QStringLiteral("Night mode on"));
+    engine->setNightMode(false);  // the engine couldn't
+    emit engine->warningRaised(QStringLiteral("Night mode doesn't work"));
+    QCOMPARE(window->osdText(), QStringLiteral("Night mode doesn't work"));
+    QTest::keyClick(window, Qt::Key_D);
+    QVERIFY(engine->s.nightMode);
+  }
+
   void wheelChangesVolumeOverTheSeekBarToo() {
     const QString video = dir.filePath("clip.mp4");
     touch(video);
@@ -509,6 +528,67 @@ class MainWindowTest : public QObject {
     QVERIFY(subs[0].select);
     QCOMPARE(subs[0].language, std::string("bn"));
     QVERIFY(!subs[1].select);
+  }
+
+  // The subtitles of the video opened last, as paths from `folder`.
+  QStringList subtitlesIn(const QString& folder) const {
+    QStringList out;
+    for (const auto& s : engine->opened.back().subtitles) {
+      out << QDir(dir.filePath(folder)).relativeFilePath(QString::fromStdString(s.path));
+    }
+    return out;
+  }
+
+  void findsSubtitlesInASubfolder() {
+    // One film: its subtitles may be named by language alone.
+    const QString film = makeFolder("film", {"Film.mkv", "Film.nfo", "English.srt"}).front();
+    makeFolder("film/SUBS", {"2_English.srt", "3_English (SDH).srt", "Bangla.srt", "Film.fr.srt",
+                             "Other Film.srt"});
+    makeFolder("film/SUBS/Deeper", {"German.srt"});
+    QDir(dir.path()).mkpath("film/SUBS/Italian.srt");  // a folder, not a file
+    openAndLoad(film);
+    QCOMPARE(subtitlesIn("film"), (QStringList{"SUBS/Bangla.srt", "SUBS/2_English.srt",
+                                               "SUBS/3_English (SDH).srt", "SUBS/Film.fr.srt"}));
+    const auto& subs = engine->opened.back().subtitles;
+    QVERIFY(subs[0].select);
+    QCOMPARE(subs[1].title, std::string("English"));
+    QCOMPARE(subs[1].language, std::string("en"));
+    QCOMPARE(subs[2].title, std::string("SDH"));
+
+    // Languages the user doesn't read are there to choose from, but don't start by themselves.
+    const QString foreign = makeFolder("foreign", {"Film.mkv"}).front();
+    makeFolder("foreign/Subs", {"2_Arabic.srt", "3_Chinese.srt"});
+    openAndLoad(foreign);
+    QCOMPARE(engine->opened.back().subtitles.size(), std::size_t{2});
+    QVERIFY(!engine->opened.back().subtitles[0].select);
+
+    // A season: only what carries the episode's name.
+    const QString episode =
+        makeFolder("season", {"Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E01.en.srt"}).front();
+    makeFolder("season/Subs", {"English.srt", "Show.S01E01.en.srt", "Show.S01E02.en.srt"});
+    makeFolder("season/Subs/Show.S01E01", {"2_English.srt", "bn.srt"});
+    makeFolder("season/Subs/Show.S01E02", {"2_English.srt", "bn.srt"});
+    openAndLoad(episode);
+    QCOMPARE(subtitlesIn("season"),
+             (QStringList{"Subs/Show.S01E01/bn.srt", "Show.S01E01.en.srt",
+                          "Subs/Show.S01E01.en.srt", "Subs/Show.S01E01/2_English.srt"}));
+  }
+
+  void subtitleFoldersThatLeadBackAreHarmless() {
+#ifdef Q_OS_WIN
+    QSKIP("symbolic links need special rights on Windows");
+#endif
+    const QString film = makeFolder("circle", {"Film.mkv", "Film.en.srt"}).front();
+    QVERIFY(QFile::link(dir.filePath("circle"), dir.filePath("circle/Subs")));
+    QVERIFY(QFile::link("Subtitles", dir.filePath("circle/Subtitles")));  // to itself
+    openAndLoad(film);
+    QCOMPARE(subtitlesIn("circle"), QStringList{"Film.en.srt"});
+
+    const QString other = makeFolder("circle2", {"Film.mkv"}).front();
+    makeFolder("circle2/Subs", {"English.srt"});
+    QVERIFY(QFile::link(dir.filePath("circle2/Subs"), dir.filePath("circle2/Subs/Film")));
+    openAndLoad(other);
+    QCOMPARE(subtitlesIn("circle2"), QStringList{"Subs/English.srt"});
   }
 
   void dropSwitchesCleanlyWhilePlaying() {
@@ -1065,6 +1145,30 @@ class MainWindowTest : public QObject {
     window->close();
     waitForBackground();
     QCOMPARE(store->load().subtitleScale, 1.5);
+  }
+
+  void nightModeRememberedAcrossSessions() {
+    AppSettings s;
+    s.rememberVolume = false;
+    createWindow(s);
+    QVERIFY(!engine->s.nightMode);
+    engine->setNightMode(true);
+    engine->setVolumeBoost(6);
+    window->applySettings(s);  // e.g. OK in the settings dialog, opened before the change
+    window->close();
+    waitForBackground();
+    QVERIFY(store->load().nightMode);
+
+    delete engine;
+    engine = new FakeEngine;
+    delete std::exchange(window, nullptr);
+    createWindow(store->load());
+    QVERIFY(engine->s.nightMode);
+    QCOMPARE(engine->s.volumeBoost, 0.0);  // only until Chobi is closed
+    engine->setNightMode(false);
+    window->close();
+    waitForBackground();
+    QVERIFY(!store->load().nightMode);
   }
 
   void settingsPersistAndClamp() {

@@ -10,6 +10,7 @@ add_library(chobi_core STATIC
   core/Language.cpp
   core/MediaFormats.cpp
   core/PlaybackController.cpp
+  core/PlaybackSpeed.cpp
   core/ResumeStore.cpp
   core/SubtitleFinder.cpp
   core/TimeFormat.cpp

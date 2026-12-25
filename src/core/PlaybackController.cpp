@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/AudioChoice.h"
+#include "core/PlaybackSpeed.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -48,6 +49,11 @@ double clampSubtitleScale(double scale) {
   return std::clamp(scale, kMinSubtitleScale, kMaxSubtitleScale);
 }
 
+double clampVolumeBoost(double decibels) {
+  if (!std::isfinite(decibels)) return 0;
+  return std::clamp(decibels, 0.0, kMaxVolumeBoost);
+}
+
 PlaybackController::PlaybackController(IPlayerEngine& engine, IWindowController& window)
     : engine_(engine), window_(window) {}
 
@@ -76,10 +82,10 @@ void PlaybackController::trigger(Action action) {
     case Action::PreviousChapter: break;
     case Action::LoopSection: break;
     // speed and sound
-    case Action::Slower: break;
-    case Action::Faster: break;
-    case Action::NormalSpeed: break;
-    case Action::ToggleNightMode: break;
+    case Action::Slower: setSpeed(slowerSpeed(engine_.state().speed)); break;
+    case Action::Faster: setSpeed(fasterSpeed(engine_.state().speed)); break;
+    case Action::NormalSpeed: setSpeed(1); break;
+    case Action::ToggleNightMode: toggleNightMode(); break;
     // picture and window
     case Action::ToggleFillScreen: break;
     case Action::TakeScreenshot: break;
@@ -192,6 +198,31 @@ void PlaybackController::setSubtitleScale(double value) {
   const double scale = clampSubtitleScale(roundToTenth(value));
   engine_.setSubtitleScale(scale);
   window_.showMessage("Subtitle size " + std::to_string(std::lround(scale * 100)) + "%");
+}
+
+void PlaybackController::setSpeed(double speed) {
+  engine_.setSpeed(speed);
+  window_.showMessage("Speed " + speedText(speed));
+}
+
+void PlaybackController::changeVolumeBoost(double delta) {
+  setVolumeBoost(engine_.state().volumeBoost + delta);
+}
+
+void PlaybackController::resetVolumeBoost() { setVolumeBoost(0); }
+
+void PlaybackController::setVolumeBoost(double decibels) {
+  const double boost = clampVolumeBoost(decibels);
+  engine_.setVolumeBoost(boost);
+  window_.showMessage(boost > 0 ? "Volume boost +" + std::to_string(std::lround(boost)) + " dB"
+                                : "Volume boost off");
+}
+
+void PlaybackController::toggleNightMode() {
+  const bool on = !engine_.state().nightMode;
+  // First the message: the engine may answer that this can't be done.
+  window_.showMessage(on ? "Night mode on" : "Night mode off");
+  engine_.setNightMode(on);
 }
 
 void PlaybackController::cycleAudioTrack() {

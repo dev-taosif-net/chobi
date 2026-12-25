@@ -112,6 +112,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildAudioMenu();
   void rebuildSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
+  void addSoundControls();  // volume boost and night mode
   void rebuildSpeedMenu();
   void lookUp(std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
@@ -127,7 +128,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void openSubtitleDialog();
   void loadSubtitleFile(const QString& path);
   void saveResumePosition();
-  void saveSession();  // resume position, volume and subtitle size, written off the UI thread
+  void saveSession();  // resume position, volume, subtitle size and night mode, written off the UI thread
   void persistSettings();
   void showControls();
   void maybeHideControls();
