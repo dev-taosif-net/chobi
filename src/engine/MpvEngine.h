@@ -41,9 +41,6 @@ class MpvEngine final : public PlayerEngine {
   QString initError() const { return initError_; }
   mpv_handle* handle() const { return mpv_; }
 
-  // Width / height of the picture as shown, without black bars; 0: nothing shown yet.
-  double videoAspect() const { return videoAspect_; }
-
   // core::IPlayerEngine
   void open(const std::string& pathOrUrl, double startSeconds,
             std::vector<core::SubtitleFile> subtitles) override;
@@ -70,9 +67,17 @@ class MpvEngine final : public PlayerEngine {
   void setNightMode(bool on) override;
   void takeScreenshot(const std::string& path) override;
   void setSubtitleFloor(int percent) override;
+  double videoAspect() const override { return picture_.aspect; }
   const core::PlaybackState& state() const override { return state_; }
   const std::vector<core::Track>& tracks() const override { return tracks_; }
   const std::vector<core::Chapter>& chapters() const override { return chapters_; }
+
+  // The picture inside the window, from mpv's osd-dimensions.
+  struct Picture {
+    double aspect = 0;       // of all of it, also what is cut off; 0: unknown
+    double windowShare = 1;  // the window's height / the picture's
+    double cutBottom = 0;    // how much of its height is cut off below
+  };
 
  private:
   void processEvents();
@@ -84,6 +89,8 @@ class MpvEngine final : public PlayerEngine {
   void setString(const char* name, const char* value);
   void onLoadReply(std::uint64_t serial, int error, const mpv_node& result);
   void attachSubtitles(std::int64_t entryId);
+  void placePicture();
+  void placeSubtitles();
   void avoidCommentary(const mpv_event_property& trackList);
   void applyNightMode();
   void nightModeFailed();
@@ -93,7 +100,9 @@ class MpvEngine final : public PlayerEngine {
   QString initError_;
   bool verboseLog_ = false;
   std::atomic<bool> wakeupPending_{false};
-  double videoAspect_ = 0;
+  Picture picture_;
+  bool coverShown_ = false;  // an album cover instead of a video
+  QByteArray fileAspect_;  // mpv's word for "as the file says"
   core::PlaybackState state_;
   std::vector<core::Track> tracks_;
   std::vector<core::Chapter> chapters_;
@@ -110,6 +119,7 @@ class MpvEngine final : public PlayerEngine {
   std::int64_t currentEntry_ = -1;
   int subtitleFloor_ = 100;
   QByteArray nightModeFilter_;
+  QByteArray subtitlePosition_ = "100.00";  // what mpv has for sub-pos
   std::string audioLanguage_;   // remembered language, see core/AudioChoice.h
   bool dropAudioPick_ = false;  // the picked track must not carry over to the next file
   bool switchingFile_ = false;  // between open() and the new file's start

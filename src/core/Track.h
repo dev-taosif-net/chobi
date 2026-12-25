@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace chobi::core {
 
@@ -24,5 +26,12 @@ struct Track {
   bool hearingImpaired = false;
   bool albumArt = false;  // video only: a cover picture, not a film
 };
+
+// Whether there is a film to look at: not with music, even if it has a cover.
+inline bool showsVideo(const std::vector<Track>& tracks) {
+  return std::any_of(tracks.begin(), tracks.end(), [](const Track& t) {
+    return t.type == TrackType::Video && t.selected && !t.albumArt;
+  });
+}
 
 }  // namespace chobi::core

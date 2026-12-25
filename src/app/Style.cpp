@@ -80,7 +80,8 @@ void drawMenuItem(const QStyleOptionMenuItem* o, QPainter* p) {
     }
     QRect icon(0, 0, kMenuIcon, kMenuIcon);
     icon.moveCenter(chip.center());
-    o->icon.paint(p, icon, Qt::AlignCenter, selected ? QIcon::Selected : QIcon::Normal);
+    o->icon.paint(p, icon, Qt::AlignCenter,
+                  selected ? QIcon::Selected : enabled ? QIcon::Normal : QIcon::Disabled);
     content.setLeft(chip.right() + 12);
     const QRect chevron(content.right() - 15, r.center().y() - 7, 16, 16);
     glyphIcon(Glyph::Chevron, theme::kDimText).paint(p, chevron);

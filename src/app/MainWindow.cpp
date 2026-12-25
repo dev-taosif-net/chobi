@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
+#include <QScreen>
 #include <QThreadPool>
 #include <QWheelEvent>
 #include <QWidgetAction>
@@ -43,11 +44,13 @@
 #include "app/NextEpisodeBar.h"
 #include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
+#include "app/Screenshots.h"
 #include "app/SeekHint.h"
 #include "app/SeekSlider.h"
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
 #include "app/StageView.h"
+#include "app/StayOnTop.h"
 #include "app/Theme.h"
 #include "app/TitleBar.h"
 #include "app/UnfinishedVideos.h"
@@ -56,6 +59,8 @@
 #include "core/Chapter.h"
 #include "core/Language.h"
 #include "core/MediaFormats.h"
+#include "core/MiniPlayer.h"
+#include "core/PictureFit.h"
 #include "core/PlaybackSpeed.h"
 #include "core/ResumeStore.h"
 #include "core/SubtitleFinder.h"
@@ -193,6 +198,12 @@ QAction* addChoice(QMenu* menu, QActionGroup* group, const QString& text, bool c
   return action;
 }
 
+core::Box toBox(const QRect& r) { return {r.x(), r.y(), r.width(), r.height()}; }
+
+QRect toRect(const core::Box& b) { return {b.x, b.y, b.width, b.height}; }
+
+constexpr QSize kMinimumSize(360, 220);
+
 // Dims the window behind an open dialog.
 class Veil final : public QWidget {
  public:
@@ -226,12 +237,13 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       controller_(*engine, *this),
       updater_(services.updater),
       instance_(services.instance),
-      mediaControls_(services.mediaControls) {
+      mediaControls_(services.mediaControls),
+      screenshotFolder_(std::move(services.screenshotFolder)) {
   setWindowTitle(QStringLiteral("Chobi"));
   setAcceptDrops(true);
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
-  setMinimumSize(360, 220);
+  setMinimumSize(kMinimumSize);
   setAutoFillBackground(true);
   QPalette pal = palette();
   pal.setColor(QPalette::Window, Qt::black);
@@ -401,6 +413,8 @@ void MainWindow::connectEngine() {
       stage_->hide();
     }
   });
+  connect(engine_, &PlayerEngine::videoAspectChanged, this, &MainWindow::fitMiniPlayer);
+  connect(engine_, &PlayerEngine::screenshotFinished, this, &MainWindow::onScreenshotFinished);
   connect(engine_, &PlayerEngine::warningRaised, this,
           [this](const QString& text) { showMessage(text.toStdString()); });
 }
@@ -527,11 +541,13 @@ void MainWindow::buildMenus() {
   subtitleMenu_ = new GlassMenu(tr("Subtitles"), this);
   speedMenu_ = new GlassMenu(tr("Speed"), this);
   chapterMenu_ = new GlassMenu(tr("Chapters"), this);
+  pictureMenu_ = new GlassMenu(tr("Picture"), this);
   connect(audioMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildAudioMenu);
   connect(subtitleMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSubtitleMenu);
   connect(speedMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSpeedMenu);
   connect(chapterMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildChapterMenu);
-  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_, chapterMenu_}) {
+  connect(pictureMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildPictureMenu);
+  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_, chapterMenu_, pictureMenu_}) {
     glass_->track(m, GlassMenu::kRadius);
     connect(m, &QMenu::aboutToHide, this, [this] { hideTimer_.start(); });
   }
@@ -701,6 +717,38 @@ void MainWindow::onChaptersChanged() {
   // An open menu may be about the previous video by now.
   if (chapterMenu_->isVisible()) chapterMenu_->close();
   chapterMenu_->menuAction()->setVisible(!engine_->chapters().empty());
+}
+
+void MainWindow::rebuildPictureMenu() {
+  QActionGroup* group = startOver(pictureMenu_);
+  const core::PlaybackState& state = engine_->state();
+  QAction* fill = pictureMenu_->addAction(tr("Fill screen\tW"));
+  fill->setCheckable(true);
+  fill->setChecked(state.fillScreen);
+  connect(fill, &QAction::triggered, this, [this] { controller_.toggleFillScreen(); });
+  pictureMenu_->addSeparator();
+
+  for (const core::AspectRatio& ratio : core::kAspectRatios) {
+    const QString text =
+        ratio.value > 0 ? QString::fromLatin1(ratio.name) : tr("Aspect ratio as in the file");
+    QAction* a = addChoice(pictureMenu_, group, text, ratio.value == state.aspectRatio);
+    connect(a, &QAction::triggered, this,
+            [this, value = ratio.value] { controller_.setAspectRatio(value); });
+  }
+  pictureMenu_->addSeparator();
+
+  auto* zoom = new MenuStepper(tr("Zoom"), tr("Smaller"), tr("Bigger"), QStringLiteral("100%"));
+  const auto showZoom = [zoom](double value) {
+    zoom->setValue(QString::number(std::lround(value * 100)) + QLatin1Char('%'), value == 1);
+  };
+  showZoom(state.zoom);
+  connect(engine_, &PlayerEngine::zoomChanged, zoom, showZoom);
+  connect(zoom, &MenuStepper::stepped, this,
+          [this](int direction) { controller_.changeZoom(direction * core::kZoomStep); });
+  connect(zoom, &MenuStepper::resetRequested, this, [this] { controller_.resetZoom(); });
+  auto* row = new QWidgetAction(pictureMenu_);
+  row->setDefaultWidget(zoom);
+  pictureMenu_->addAction(row);
 }
 
 void MainWindow::openLocation(const QString& location) {
@@ -1052,6 +1100,7 @@ void MainWindow::setFullscreen(bool fullscreen) {
   if (fullscreen == isFullscreen()) return;
   if (fullscreen) {
     if (!isFullScreen()) wasMaximized_ = isMaximized();
+    rememberFrame();
     fullscreenTransition_->enter([this] {
       showFullScreen();
       glass_->flush();
@@ -1063,6 +1112,112 @@ void MainWindow::setFullscreen(bool fullscreen) {
     });
   }
   updateFullscreenControls();
+}
+
+bool MainWindow::canStayOnTop() const { return chobi::canStayOnTop(); }
+
+void MainWindow::setAlwaysOnTop(bool onTop) {
+  if (onTop == onTop_ || !canStayOnTop()) return;
+  onTop_ = onTop;
+  setStaysOnTop(this, onTop);
+}
+
+void MainWindow::setMiniPlayer(bool mini) {
+  if (mini == mini_ || isMinimized()) return;
+  mini ? enterMiniPlayer() : leaveMiniPlayer();
+  controls_->setMini(mini_);
+  updateFullscreenControls();
+  layoutOverlays();
+  if (!mini_ && std::exchange(updateBarWaits_, false)) updateBar_->show();
+}
+
+QRect MainWindow::miniPlayerArea() {
+  rememberFrame();
+  return screen()->availableGeometry().marginsRemoved(frame_);
+}
+
+// Fullscreen has none, and on X11 it only comes back a while after leaving that.
+void MainWindow::rememberFrame() {
+  if (!isFullScreen() && windowHandle()) frame_ = windowHandle()->frameMargins();
+}
+
+void MainWindow::enterMiniPlayer() {
+  fullscreenTransition_->finishNow();
+  const bool normal = !isMaximized() && !isFullScreen();
+  beforeMini_ = {normal || !normalGeometry().isValid() ? geometry() : normalGeometry(),
+                 isFullScreen() ? wasMaximized_ : isMaximized(), isFullScreen(), onTop_};
+  const QRect area = miniPlayerArea();  // of the screen it is on now
+  mini_ = true;
+  setMinimumSize(core::kMiniMinWidth, core::kMiniMinHeight);
+  if (!normal) showNormal();
+  miniAspect_ = engine_->videoAspect();
+  setGeometry(toRect(core::miniPlayerPlace(toBox(area), miniAspect_)));
+  // Wayland answers the change to a normal window later, and then Qt goes back to its size.
+  const bool wayland = QGuiApplication::platformName() == QLatin1String("wayland");
+  miniSize_ = !normal && wayland ? size() : QSize();
+  setAlwaysOnTop(true);
+}
+
+void MainWindow::leaveMiniPlayer() {
+  mini_ = false;
+  miniSize_ = QSize();
+  if (isMaximized() || isFullScreen()) showNormal();
+  QRect home = beforeMini_.geometry;
+  // The monitor it was on may be gone.
+  if (!QGuiApplication::screenAt(home.center())) {
+    home = toRect(core::movedInto(toBox(home), toBox(miniPlayerArea())));
+  }
+  setGeometry(home);
+  setMinimumSize(kMinimumSize);
+  setAlwaysOnTop(beforeMini_.onTop);
+  // At once, not as FullscreenTransition does it: that would start from the mini player.
+  if (beforeMini_.fullscreen) {
+    wasMaximized_ = beforeMini_.maximized;
+    showFullScreen();
+  } else if (beforeMini_.maximized) {
+    showMaximized();
+  }
+}
+
+void MainWindow::fitMiniPlayer() {
+  const double aspect = engine_->videoAspect();
+  // Whole pixels change the shape a little with every size of the window. That isn't a new video.
+  if (!mini_ || isMinimized() || aspect <= 0 || std::fabs(aspect - miniAspect_) < aspect * 0.02) {
+    return;
+  }
+  miniAspect_ = aspect;
+  const QRect place =
+      toRect(core::miniPlayerReshaped(toBox(geometry()), toBox(miniPlayerArea()), aspect));
+  if (!miniSize_.isEmpty()) miniSize_ = place.size();
+  setGeometry(place);
+}
+
+void MainWindow::takeScreenshot() {
+  if (load_ != Load::Loaded) return;  // still the picture of the video before, under a new name
+  const core::PlaybackState& s = engine_->state();
+  std::string title = screenshotTitle(currentLocation_, currentIsFile_,
+                                      QString::fromStdString(s.mediaTitle));
+  lookUp([this, generation = generation_, folder = screenshotFolder_, title = std::move(title),
+          seconds = s.position] {
+    const QString path = createScreenshotFile(folder, title, seconds);
+    return [this, generation, path] {
+      if (!path.isEmpty() && generation == generation_) {
+        engine_->takeScreenshot(path.toStdString());
+      } else {
+        onScreenshotFinished(path, false);
+      }
+    };
+  });
+}
+
+void MainWindow::onScreenshotFinished(const QString& path, bool saved) {
+  if (saved) {
+    showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)).toStdString());
+    return;
+  }
+  showMessage(tr("Could not save the screenshot").toStdString());
+  if (path.isEmpty()) return;
+  background::saves().start([path] { QFile::remove(path); });  // still empty
 }
 
 void MainWindow::minimize() {
@@ -1166,7 +1321,9 @@ QRect MainWindow::contentRect() const {
   return contentSize_.isValid() ? QRect(QPoint(0, 0), contentSize_) : rect();
 }
 
-int MainWindow::edgeInset() const { return contentRect().width() < 560 ? 12 : 18; }
+int MainWindow::edgeInset() const {
+  return mini_ ? 8 : contentRect().width() < 560 ? 12 : 18;
+}
 
 void MainWindow::layoutOverlays() {
   const QRect content = contentRect();
@@ -1181,6 +1338,11 @@ void MainWindow::layoutOverlays() {
   stage_->setGeometry(content);
 
   int top = inset;
+  // It would cover half of the mini player. It comes back afterwards.
+  if (updateBar_ && mini_ && !updateBar_->isHidden()) {
+    updateBarWaits_ = true;
+    updateBar_->hide();
+  }
   if (updateBar_ && !updateBar_->isHidden()) {
     const int updateHeight = updateBar_->preferredHeight(barWidth);
     updateBar_->setGeometry(inset, top, barWidth, updateHeight);
@@ -1355,7 +1517,10 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   auto* tiles = new MenuTiles(
       {{glyphIcon(Glyph::Folder, theme::kAccentText), tr("Open…"), QStringLiteral("Ctrl+O")},
        {glyphIcon(isFullscreen() ? Glyph::ExitFullscreen : Glyph::Fullscreen, theme::kAccentText),
-        isFullscreen() ? tr("Exit fullscreen") : tr("Fullscreen"), QStringLiteral("F")}});
+        mini_            ? tr("Exit mini player")
+        : isFullscreen() ? tr("Exit fullscreen")
+                         : tr("Fullscreen"),
+        QStringLiteral("F")}});
   connect(tiles, &MenuTiles::triggered, this, [this, m](int tile) {
     m->close();
     // Like any other menu entry, act once the menu is gone.
@@ -1389,6 +1554,17 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   if (const auto current = core::chapterAt(chapters, state.position)) {
     chapter = tr("%1 of %2").arg(*current + 1).arg(chapters.size());
   }
+  const bool video = state.loaded && core::showsVideo(engine_->tracks());
+  QString picture;
+  if (video) {
+    if (state.zoom != 1) picture = QString::number(std::lround(state.zoom * 100)) + QLatin1Char('%');
+    for (const core::AspectRatio& ratio : core::kAspectRatios) {
+      if (state.aspectRatio > 0 && ratio.value == state.aspectRatio) {
+        picture = QString::fromLatin1(ratio.name);
+      }
+    }
+    if (state.fillScreen) picture = tr("Fill screen");
+  }
   const struct {
     GlassMenu* menu;
     Glyph glyph;
@@ -1396,13 +1572,15 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   } submenus[] = {{audioMenu_, Glyph::AudioTrack, tr("Audio"), audio},
                   {subtitleMenu_, Glyph::Subtitles, tr("Subtitles"), subtitles},
                   {speedMenu_, Glyph::Speed, tr("Speed"), speedText(state.speed)},
-                  {chapterMenu_, Glyph::Chapters, tr("Chapters"), chapter}};
+                  {chapterMenu_, Glyph::Chapters, tr("Chapters"), chapter},
+                  {pictureMenu_, Glyph::Picture, tr("Picture"), picture}};
   for (const auto& s : submenus) {
     if (s.menu == chapterMenu_ && chapters.empty()) continue;
     s.menu->setIcon(glyphIcon(s.glyph, theme::kAccentText, theme::kOnAccent));
     s.menu->setTitle(s.value.isEmpty() ? s.title : s.title + QLatin1Char('\t') + s.value);
     m->addMenu(s.menu);
   }
+  pictureMenu_->menuAction()->setEnabled(video);
 
   QWidgetAction* gap = new QWidgetAction(m);
   auto* spacer = new QWidget;
@@ -1428,6 +1606,20 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
       ->setEnabled(state.loaded);
   add(Glyph::AddSubtitle, tr("Load subtitle file…"), [this] { openSubtitleDialog(); })
       ->setEnabled(state.loaded);
+  add(Glyph::Screenshot, tr("Screenshot\tC"), [this] { controller_.takeScreenshot(); })
+      ->setEnabled(video);
+  // Checked, a tick takes the place of the icon.
+  const auto addSwitch = [add](Glyph glyph, const QString& text, bool on, auto slot) {
+    QAction* action = add(glyph, text, slot);
+    action->setCheckable(on);
+    action->setChecked(on);
+  };
+  if (canStayOnTop()) {
+    addSwitch(Glyph::OnTop, tr("Always on top\tT"), onTop_,
+              [this] { controller_.toggleAlwaysOnTop(); });
+  }
+  addSwitch(Glyph::MiniPlayer, tr("Mini player\tI"), mini_,
+            [this] { controller_.toggleMiniPlayer(); });
   add(Glyph::Settings, tr("Settings…"), [this] { openSettings(); });
   if (updater_ && updater_->enabled()) {
     add(Glyph::Update, tr("Check for updates…"), [this] { checkForUpdates(true); });
@@ -1445,6 +1637,12 @@ void MainWindow::contextMenuEvent(QContextMenuEvent* event) {
 void MainWindow::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   layoutOverlays();
+  if (!miniSize_.isEmpty() && size() != miniSize_) {
+    const QSize wanted = std::exchange(miniSize_, QSize());
+    QTimer::singleShot(0, this, [this, wanted] {
+      if (mini_) resize(wanted);
+    });
+  }
 }
 
 void MainWindow::showEvent(QShowEvent* event) {
@@ -1456,6 +1654,17 @@ void MainWindow::changeEvent(QEvent* event) {
   if (event->type() == QEvent::WindowStateChange) {
     updateFullscreenControls();
     if (isMinimized()) stopNextEpisode();
+    if (mini_ && isMaximized()) {
+      // From the title bar or with Win+Up: a large window, so no mini player any more.
+      QMetaObject::invokeMethod(this, [this] {
+        if (!mini_ || !isMaximized()) return;
+        beforeMini_.maximized = true;
+        beforeMini_.fullscreen = false;
+        setMiniPlayer(false);
+      }, Qt::QueuedConnection);
+    }
+    // The video may have changed while it was minimized.
+    if (mini_) QTimer::singleShot(0, this, &MainWindow::fitMiniPlayer);
   }
   QWidget::changeEvent(event);
 }

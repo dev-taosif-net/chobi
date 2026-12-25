@@ -14,6 +14,8 @@
 #include <vector>
 
 #include <QByteArray>
+#include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
 
 #include "core/AudioChoice.h"
@@ -205,10 +207,10 @@ QByteArray nightModeFilters(double volumeBoost) {
 // mpv keeps some options as float: 1.1 comes back as 1.10000002384.
 double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
 
-// Shape of the picture inside the black around it, from mpv's osd-dimensions; 0 if unknown.
-double shownAspect(const mpv_node& dimensions) {
-  if (dimensions.format != MPV_FORMAT_NODE_MAP) return 0;
-  double width = 0, height = 0, par = 1;
+// Margins are the black around the picture, or negative for what is cut off there.
+MpvEngine::Picture parsePicture(const mpv_node& dimensions) {
+  if (dimensions.format != MPV_FORMAT_NODE_MAP) return {};
+  double width = 0, height = 0, par = 1, window = 0, bottom = 0;
   for (int i = 0; i < dimensions.u.list->num; ++i) {
     const QByteArray key(dimensions.u.list->keys[i]);
     const mpv_node& v = dimensions.u.list->values[i];
@@ -217,11 +219,23 @@ double shownAspect(const mpv_node& dimensions) {
                                                          : 0;
     if (key == "w") width += value;
     if (key == "ml" || key == "mr") width -= value;
-    if (key == "h") height += value;
+    if (key == "h") {
+      window = value;
+      height += value;
+    }
+    if (key == "mb") bottom = value;
     if (key == "mt" || key == "mb") height -= value;
     if (key == "par" && value > 0) par = value;
   }
-  return width > 0 && height > 0 ? width * par / height : 0;
+  if (width <= 0 || height <= 0) return {};
+  return {width * par / height, window / height, std::max(0.0, -bottom / height)};
+}
+
+// Subtitles that are pictures, not text.
+bool isBitmapSubtitle(const core::Track& t) {
+  return t.type == core::TrackType::Subtitle &&
+         (t.codec == "hdmv_pgs_subtitle" || t.codec == "dvd_subtitle" ||
+          t.codec == "dvb_subtitle" || t.codec == "xsub");
 }
 
 }  // namespace
@@ -290,6 +304,9 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
   // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
   set("sub-ass-override", "scale");
+  // Screenshots of 10-bit video would otherwise be 16-bit PNGs: far larger, slower to write, and
+  // many programs show them wrong.
+  set("screenshot-high-bit-depth", "no");
   if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
   if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
 
@@ -331,14 +348,25 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
     mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
     mpv_terminate_destroy(mpv_);
     mpv_ = nullptr;
+    return;
+  }
+  // "-1" up to mpv 0.39; there "no" means square pixels. From 0.40 on "-2" or "no", and "-1" is
+  // deprecated. The value it starts with is right everywhere.
+  if (char* value = mpv_get_property_string(mpv_, "video-aspect-override")) {
+    fileAspect_ = value;
+    mpv_free(value);
   }
 }
 
 MpvEngine::~MpvEngine() {
   if (!mpv_) return;
   mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
-  mpv_terminate_destroy(mpv_);
+  mpv_terminate_destroy(mpv_);  // finishes writing screenshots
   mpv_ = nullptr;
+  // One taken right before quitting may have come too late for a picture.
+  for (const auto& [serial, path] : pendingScreenshots_) {
+    if (QFileInfo(path).size() == 0) QFile::remove(path);
+  }
 }
 
 void MpvEngine::processEvents() {
@@ -495,6 +523,14 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       tracks_ = p.format == MPV_FORMAT_NODE
                     ? parseTrackList(*static_cast<const mpv_node*>(p.data))
                     : std::vector<core::Track>();
+      if (const bool cover = std::any_of(
+              tracks_.begin(), tracks_.end(),
+              [](const core::Track& t) { return t.selected && t.albumArt; });
+          cover != coverShown_) {
+        coverShown_ = cover;
+        placePicture();
+      }
+      placeSubtitles();
       emit tracksChanged();
       break;
     case kSeekable:
@@ -538,7 +574,10 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       break;
     case kOsdDimensions:
       if (p.format == MPV_FORMAT_NODE) {
-        videoAspect_ = shownAspect(*static_cast<const mpv_node*>(p.data));
+        const double before = picture_.aspect;
+        picture_ = parsePicture(*static_cast<const mpv_node*>(p.data));
+        placeSubtitles();
+        if (picture_.aspect != before) emit videoAspectChanged();
       }
       break;
     case kHwdecCurrent: {
@@ -828,7 +867,15 @@ void MpvEngine::setFillScreen(bool fill) {
     state_.fillScreen = fill;
     emit fillScreenChanged(fill);
   }
-  setDouble("panscan", fill ? 1 : 0);
+  placePicture();
+}
+
+void MpvEngine::placePicture() {
+  setDouble("panscan", state_.fillScreen && !coverShown_ ? 1 : 0);  // no edges off a cover
+  setDouble("video-zoom", std::log2(state_.zoom));
+  // Styled subtitles belong to the picture and would be cut off with it. This keeps the dialogue
+  // inside the window, as plain text always is; signs stay where they are in the picture.
+  setFlag("sub-ass-force-margins", state_.fillScreen || state_.zoom > 1);
 }
 
 void MpvEngine::setAspectRatio(double ratio) {
@@ -837,7 +884,7 @@ void MpvEngine::setAspectRatio(double ratio) {
     emit aspectRatioChanged(ratio);
   }
   setString("video-aspect-override",
-            ratio > 0 ? QByteArray::number(ratio, 'f', 6).constData() : "-1");
+            (ratio > 0 ? QByteArray::number(ratio, 'f', 6) : fileAspect_).constData());
 }
 
 void MpvEngine::setZoom(double zoom) {
@@ -845,7 +892,7 @@ void MpvEngine::setZoom(double zoom) {
     state_.zoom = zoom;
     emit zoomChanged(zoom);
   }
-  setDouble("video-zoom", std::log2(zoom));
+  placePicture();
 }
 
 void MpvEngine::setVolumeBoost(double decibels) {
@@ -889,9 +936,23 @@ void MpvEngine::takeScreenshot(const std::string& path) {
 
 void MpvEngine::setSubtitleFloor(int percent) {
   percent = qBound(0, percent, 100);
-  if (percent == subtitleFloor_) return;
   subtitleFloor_ = percent;
-  setString("sub-pos", QByteArray::number(percent).constData());
+  placeSubtitles();
+}
+
+void MpvEngine::placeSubtitles() {
+  double position = subtitleFloor_;
+  // mpv keeps text inside the window by itself, but not pictures: those move and grow with the
+  // video. For them the position counts in heights of the video, which has its bottom cut off.
+  if (picture_.cutBottom > 0 &&
+      std::any_of(tracks_.begin(), tracks_.end(),
+                  [](const core::Track& t) { return t.selected && isBitmapSubtitle(t); })) {
+    position = 100 - (100 - position) * picture_.windowShare - 100 * picture_.cutBottom;
+  }
+  const QByteArray value = QByteArray::number(std::max(0.0, position), 'f', 2);
+  if (value == subtitlePosition_) return;
+  subtitlePosition_ = value;
+  setString("sub-pos", value.constData());
 }
 
 }  // namespace chobi

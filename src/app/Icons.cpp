@@ -179,6 +179,38 @@ void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
       p->drawArc(QRectF(5, 5.5, 14, 14), -130 * 16, 270 * 16);
       p->drawPolyline(QPolygonF{{5.2, 4.2}, {5.9, 8.7}, {10.4, 8}});
       break;
+    case Glyph::Picture:  // a wide picture on a taller screen
+      p->drawRoundedRect(QRectF(3, 4.5, 18, 15), 3, 3);
+      drawLines(p, {{3.5, 9, 20.5, 9}, {3.5, 15, 20.5, 15}});
+      break;
+    case Glyph::Screenshot: {  // a camera
+      QPainterPath body;
+      body.moveTo(6, 7.5);
+      body.lineTo(8, 7.5);
+      body.lineTo(9.5, 5);
+      body.lineTo(14.5, 5);
+      body.lineTo(16, 7.5);
+      body.lineTo(18, 7.5);
+      body.quadTo(21, 7.5, 21, 10.5);
+      body.lineTo(21, 16);
+      body.quadTo(21, 19, 18, 19);
+      body.lineTo(6, 19);
+      body.quadTo(3, 19, 3, 16);
+      body.lineTo(3, 10.5);
+      body.quadTo(3, 7.5, 6, 7.5);
+      p->drawPath(body);
+      p->drawEllipse(QPointF(12, 13), 3.4, 3.4);
+      break;
+    }
+    case Glyph::OnTop:  // a pin
+      p->drawPolygon(QPolygonF{{8.5, 4}, {15.5, 4}, {14.5, 10}, {17.5, 14}, {6.5, 14}, {9.5, 10}});
+      p->drawLine(QPointF(12, 14), QPointF(12, 20.5));
+      break;
+    case Glyph::MiniPlayer:  // a small window in the corner of a screen
+      p->drawRoundedRect(QRectF(3, 5, 18, 14), 3, 3);
+      p->setBrush(color);
+      p->drawRoundedRect(QRectF(12.5, 12, 5.5, 4), 0.8, 0.8);
+      break;
     case Glyph::Chevron: p->drawPolyline(QPolygonF{{9.5, 6}, {15.5, 12}, {9.5, 18}}); break;
   }
 }

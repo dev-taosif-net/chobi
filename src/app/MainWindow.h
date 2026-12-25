@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QMargins>
 #include <QTimer>
 #include <QWidget>
 
@@ -52,6 +53,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
     int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
     MediaControls* mediaControls = nullptr;  // null: media keys work only with the focus
+    QString screenshotFolder = {};  // "": Chobi in the user's Pictures folder
   };
 
   // `videoSurface` becomes a child of the window.
@@ -80,6 +82,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void showMessage(const std::string& text) override;
   void showPosition() override;
   void rememberAudioLanguage(const std::string& language) override;
+  void takeScreenshot() override;
+  bool canStayOnTop() const override;
+  bool isAlwaysOnTop() const override { return onTop_; }
+  void setAlwaysOnTop(bool onTop) override;
+  bool isMiniPlayer() const override { return mini_; }
+  void setMiniPlayer(bool mini) override;
 
   // Introspection for tests.
   QString currentLocation() const { return currentLocation_; }
@@ -118,9 +126,16 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
   void addSoundControls();  // volume boost and night mode
-  void rebuildSpeedMenu();
   void rebuildChapterMenu();
   void onChaptersChanged();
+  void onScreenshotFinished(const QString& path, bool saved);
+  void enterMiniPlayer();
+  void leaveMiniPlayer();
+  void rememberFrame();
+  QRect miniPlayerArea();        // for the contents: the frame fits around it
+  void fitMiniPlayer();          // to the shape of the video now playing
+  void rebuildSpeedMenu();
+  void rebuildPictureMenu();
   void lookUp(std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
@@ -194,6 +209,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   GlassMenu* subtitleMenu_;
   GlassMenu* speedMenu_;
   GlassMenu* chapterMenu_;  // in the context menu only
+  GlassMenu* pictureMenu_;
   QTimer hideTimer_;
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;
@@ -225,6 +241,17 @@ class MainWindow final : public QWidget, public core::IWindowController {
   FullscreenTransition* fullscreenTransition_;
   QSize contentSize_;  // invalid: the window's
   bool wasMaximized_ = false;
+  bool onTop_ = false;
+  bool mini_ = false;
+  bool updateBarWaits_ = false;  // hidden while mini
+  double miniAspect_ = 0;  // the video's shape the mini player has now
+  QSize miniSize_;  // to go back to once; empty: nothing to do
+  struct {
+    QRect geometry;  // of the contents, neither maximized nor fullscreen
+    bool maximized = false, fullscreen = false, onTop = false;
+  } beforeMini_;
+  QMargins frame_;  // the window's title bar and borders
+  QString screenshotFolder_;
   bool sessionSaved_ = false;
   QString restartPath_;  // updated AppImage waiting for "Restart now"
   bool firstFramePending_ = false;

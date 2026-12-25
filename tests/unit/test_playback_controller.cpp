@@ -78,6 +78,16 @@ struct RecordingWindow : IWindowController {
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
   void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
+  void takeScreenshot() override { log.push_back("screenshot"); }
+  bool wayland = false, onTop = false, mini = false;
+  bool canStayOnTop() const override { return !wayland; }
+  bool isAlwaysOnTop() const override { return onTop; }
+  void setAlwaysOnTop(bool v) override { onTop = v; }
+  bool isMiniPlayer() const override { return mini; }
+  void setMiniPlayer(bool v) override {
+    mini = v;
+    log.push_back(v ? "mini" : "not mini");
+  }
 };
 
 Track audio(std::int64_t id, bool selected, std::string lang = {}) {
@@ -94,6 +104,14 @@ Track subtitle(std::int64_t id, bool selected) {
   t.id = id;
   t.type = TrackType::Subtitle;
   t.selected = selected;
+  return t;
+}
+
+Track video(bool cover = false) {
+  Track t;
+  t.id = 1;
+  t.selected = true;
+  t.albumArt = cover;
   return t;
 }
 
@@ -137,6 +155,71 @@ class PlaybackControllerTest : public QObject {
     engine.s.position = 55;
     c.trigger(Action::SeekBackward);
     QCOMPARE(engine.log.back(), std::string("seek -5.000000 relative"));
+  }
+
+  void pictureKeysNeedAVideo() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true), video(true)};  // music with a cover
+    c.trigger(Action::ToggleFillScreen);
+    c.trigger(Action::TakeScreenshot);
+    c.setAspectRatio(4.0 / 3);
+    c.changeZoom(kZoomStep);
+    QCOMPARE(window.log, std::vector<std::string>(4, "msg No video"));
+    engine.t = {video()};
+    engine.s.loaded = false;
+    c.trigger(Action::ToggleFillScreen);
+    QCOMPARE(window.log.size(), std::size_t{5});
+    QVERIFY(!engine.s.fillScreen && engine.s.aspectRatio == 0 && engine.s.zoom == 1);
+  }
+
+  void pictureActions() {
+    PlaybackController c(engine, window);
+    engine.t = {video()};
+    c.trigger(Action::ToggleFillScreen);
+    QVERIFY(engine.s.fillScreen);
+    c.trigger(Action::ToggleFillScreen);
+    QVERIFY(!engine.s.fillScreen);
+    c.setAspectRatio(4.0 / 3);
+    QCOMPARE(engine.s.aspectRatio, 4.0 / 3);
+    c.setAspectRatio(0);
+    QCOMPARE(engine.s.aspectRatio, 0.0);
+    c.changeZoom(-kZoomStep);
+    QCOMPARE(engine.s.zoom, 1.0);
+    for (int i = 0; i < 25; ++i) c.changeZoom(kZoomStep);
+    QCOMPARE(engine.s.zoom, 3.0);
+    c.resetZoom();
+    QCOMPARE(engine.s.zoom, 1.0);
+    c.trigger(Action::TakeScreenshot);
+    QCOMPARE(window.log.front(), std::string("msg Fill screen on"));
+    QCOMPARE(window.log[1], std::string("msg Fill screen off"));
+    QCOMPARE(window.log[2], std::string("msg Aspect ratio 4:3"));
+    QCOMPARE(window.log[3], std::string("msg Aspect ratio as in the file"));
+    QCOMPARE(window.log[5], std::string("msg Zoom 110%"));
+    QCOMPARE(window.log.back(), std::string("screenshot"));
+    QCOMPARE(clampZoom(std::nan("")), 1.0);
+  }
+
+  void alwaysOnTopSaysWhereItCannot() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(window.onTop);
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(!window.onTop);
+    window.wayland = true;
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(!window.onTop);
+    QVERIFY(window.log.back().find("Wayland") != std::string::npos);
+  }
+
+  void fullscreenKeyLeavesTheMiniPlayer() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleMiniPlayer);
+    c.trigger(Action::ToggleFullscreen);
+    c.trigger(Action::ToggleFullscreen);
+    c.trigger(Action::ToggleMiniPlayer);
+    c.trigger(Action::ToggleMiniPlayer);
+    QCOMPARE(window.log, (std::vector<std::string>{"mini", "not mini", "fullscreen", "mini",
+                                                   "not mini"}));
   }
 
   void nextAndPreviousFileGoToTheWindow() {

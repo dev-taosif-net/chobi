@@ -22,6 +22,7 @@
 #include "app/MainWindow.h"
 #include "app/NextEpisodeBar.h"
 #include "app/ResumeService.h"
+#include "app/Screenshots.h"
 #include "app/SeekHint.h"
 #include "app/SeekSlider.h"
 #include "app/Settings.h"
@@ -1317,6 +1318,189 @@ class MainWindowTest : public QObject {
     window->applySettings(out);
     waitForBackground();
     QVERIFY(!store->load().resumePlayback);
+  }
+
+  // --- Picture, screenshots and window ------------------------------------------------------
+
+  void openVideo(const QString& name) {
+    const QString path = dir.filePath(name);
+    touch(path);
+    chobi::core::Track t;
+    t.id = 1;
+    t.selected = true;
+    engine->t = {t};
+    openAndLoad(path, 7200);
+  }
+
+  void withScreenshots(const QString& folder) {
+    delete window;
+    MainWindow::Services services;
+    services.screenshotFolder = folder;
+    window = new MainWindow(engine, new QWidget, services);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+  }
+
+  void screenshotsAreNamedAndNeverOverwritten() {
+    const QString folder = dir.filePath("Pictures/Chobi");  // doesn't exist yet
+    withScreenshots(folder);
+    openVideo(QString::fromUtf8(u8"ছবি 1.mkv"));
+    engine->s.position = 754.9;
+    for (int i = 0; i < 3; ++i) QTest::keyClick(window, Qt::Key_C);
+    QTRY_COMPARE(engine->screenshots.size(), std::size_t{3});
+    QStringList names;
+    for (const std::string& path : engine->screenshots) {
+      const QFileInfo file(QString::fromStdString(path));
+      QCOMPARE(file.absolutePath(), QFileInfo(folder).absoluteFilePath());
+      QVERIFY(file.exists());  // the name is taken
+      names << file.fileName();
+    }
+    names.sort();
+    const QString base = QString::fromUtf8(u8"ছবি 1 00-12-34");
+    QCOMPARE(names, QStringList({base + " (2).png", base + " (3).png", base + ".png"}));
+
+    const QString saved = QString::fromStdString(engine->screenshots[0]);
+    const QString failed = QString::fromStdString(engine->screenshots[1]);
+    emit engine->screenshotFinished(saved, true);
+    QVERIFY(window->osdText().contains(QDir::toNativeSeparators(saved)));
+    emit engine->screenshotFinished(failed, false);
+    QCOMPARE(window->osdText(), QStringLiteral("Could not save the screenshot"));
+    waitForBackground();
+    QVERIFY(QFile::exists(saved));
+    QVERIFY(!QFile::exists(failed));  // no empty file left behind
+  }
+
+  void screenshotTitles() {
+    using chobi::screenshotTitle;
+    QCOMPARE(screenshotTitle("/films/My.Film.2024.mkv", true, "Other"), std::string("My.Film.2024"));
+    const QString url = "https://me:secret@host.net/a/My%20clip.mp4?token=123";
+    QCOMPARE(screenshotTitle(url, false, "A talk"), std::string("A talk"));
+    // mpv's title for a stream that has none
+    QCOMPARE(screenshotTitle(url, false, "My clip.mp4?token=123"), std::string("My clip"));
+    QCOMPARE(screenshotTitle(url, false, "My%20clip.mp4?token=123"), std::string("My clip"));
+    QCOMPARE(screenshotTitle(url, false, ""), std::string("My clip"));
+    QCOMPARE(screenshotTitle("https://me:secret@host.net/", false, ""), std::string("host.net"));
+  }
+
+  void screenshotSaysWhenTheFolderCannotBeMade() {
+    touch(dir.filePath("a-file"));
+    withScreenshots(dir.filePath("a-file/Chobi"));
+    openVideo("shot.mkv");
+    QTest::keyClick(window, Qt::Key_C);
+    QTRY_COMPARE(window->osdText(), QStringLiteral("Could not save the screenshot"));
+    QVERIFY(engine->screenshots.empty());
+  }
+
+  void alwaysOnTopKeepsTheNativeWindow() {
+    const WId id = window->winId();
+    QTest::keyClick(window, Qt::Key_T);
+    QVERIFY(window->isAlwaysOnTop());
+    QCOMPARE(window->osdText(), QStringLiteral("Always on top"));
+    QVERIFY(window->isVisible());
+    QCOMPARE(window->internalWinId(), id);
+    if (QGuiApplication::platformName() == "offscreen") {
+      QVERIFY(window->windowHandle()->flags().testFlag(Qt::WindowStaysOnTopHint));
+    }
+    QTest::keyClick(window, Qt::Key_T);
+    QVERIFY(!window->isAlwaysOnTop());
+    QVERIFY(!window->windowHandle()->flags().testFlag(Qt::WindowStaysOnTopHint));
+  }
+
+  void miniPlayerComesAndGoes_data() {
+    QTest::addColumn<QString>("before");
+    QTest::addColumn<int>("key");  // 0: double-click
+    QTest::newRow("window, I") << "normal" << int(Qt::Key_I);
+    QTest::newRow("maximized, F") << "maximized" << int(Qt::Key_F);
+    QTest::newRow("fullscreen, double-click") << "fullscreen" << 0;
+    QTest::newRow("fullscreen from maximized, I") << "both" << int(Qt::Key_I);
+  }
+
+  void miniPlayerComesAndGoes() {
+    QFETCH(QString, before);
+    QFETCH(int, key);
+    openVideo("mini.mkv");
+    engine->aspect = 2.0;
+    window->setGeometry(20, 30, 640, 400);
+    const bool maximized = before == "maximized" || before == "both";
+    const bool fullscreen = before == "fullscreen" || before == "both";
+    if (maximized) window->showMaximized();
+    QTRY_COMPARE(window->isMaximized(), maximized);
+    window->setFullscreen(fullscreen);
+    QTRY_COMPARE(window->isFullscreen(), fullscreen);
+    const WId id = window->winId();
+
+    QTest::keyClick(window, Qt::Key_I);
+    QVERIFY(window->isMiniPlayer() && window->isAlwaysOnTop());
+    QTRY_VERIFY(!window->isFullScreen() && !window->isMaximized());
+    const QRect screen = window->screen()->availableGeometry();
+    QTRY_VERIFY(window->width() < screen.width() * 0.6);
+    QVERIFY(qAbs(double(window->width()) / window->height() - 2) < 0.03);
+    QVERIFY(screen.contains(window->frameGeometry()));
+    QVERIFY(screen.right() - window->frameGeometry().right() < 40);
+    QVERIFY(screen.bottom() - window->frameGeometry().bottom() < 40);
+    auto* bar = window->findChild<chobi::ControlsBar*>();
+    QTRY_VERIFY(window->rect().contains(bar->geometry()));
+    QVERIFY(bar->height() < 50);
+    QVERIFY(!window->titleBarVisible());
+
+    if (key) {
+      QTest::keyClick(window, Qt::Key(key));
+    } else {
+      QTest::mouseDClick(window, Qt::LeftButton, {}, QPoint(30, 30));
+    }
+    QVERIFY(!window->isMiniPlayer() && !window->isAlwaysOnTop());
+    QTRY_COMPARE(window->isFullscreen(), fullscreen);
+    QTRY_COMPARE(window->titleBarVisible(), fullscreen);
+    if (fullscreen) window->setFullscreen(false);
+    QTRY_COMPARE(window->isMaximized(), maximized);
+    if (maximized) window->showNormal();
+    QTRY_COMPARE(window->geometry(), QRect(20, 30, 640, 400));
+    QCOMPARE(window->minimumSize(), QSize(360, 220));
+    QCOMPARE(window->internalWinId(), id);
+  }
+
+  void miniPlayerTakesTheShapeOfTheNextVideo() {
+    openVideo("wide.mkv");
+    engine->aspect = 16.0 / 9;
+    window->setAlwaysOnTop(true);
+    window->setMiniPlayer(true);
+    const QRect wide = window->geometry();
+    engine->aspect = 1.78;  // the same, in whole pixels
+    emit engine->videoAspectChanged();
+    QCOMPARE(window->geometry(), wide);
+    engine->aspect = 0;  // between two videos
+    emit engine->videoAspectChanged();
+    QCOMPARE(window->geometry(), wide);
+    engine->aspect = 0.5625;
+    emit engine->videoAspectChanged();
+    QVERIFY(window->height() > window->width());
+    QCOMPARE(window->geometry().right(), wide.right());
+
+    // While minimized it can't change; it does when it comes back.
+    window->minimize();
+    engine->aspect = 16.0 / 9;
+    emit engine->videoAspectChanged();
+    window->openFromAnotherLaunch(QString(), {});
+    QTRY_VERIFY(window->width() > window->height());
+    QVERIFY(window->isMiniPlayer());
+
+    window->setMiniPlayer(false);
+    QVERIFY(window->isAlwaysOnTop());  // as before
+    engine->aspect = 1;
+    const QRect home = window->geometry();
+    emit engine->videoAspectChanged();
+    QCOMPARE(window->geometry(), home);
+  }
+
+  void maximizingTheMiniPlayerLeavesIt() {
+    openVideo("max.mkv");
+    window->setGeometry(20, 30, 640, 400);
+    window->setMiniPlayer(true);
+    window->showMaximized();
+    QTRY_VERIFY(!window->isMiniPlayer());
+    QTRY_VERIFY(window->isMaximized());
+    window->showNormal();
+    QTRY_COMPARE(window->geometry(), QRect(20, 30, 640, 400));
   }
 
   void screenStaysOnUntilTheNextEpisodeStarts() {

@@ -640,6 +640,89 @@ class MpvEngineTest : public QObject {
     QCOMPARE(engine->state().subtitleScale, 1.7);
   }
 
+  void pictureOptionsAndTheNextVideo() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("cover.mp3");
+    const double fromTheFile = mpvValue("video-aspect-override");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setFillScreen(true);
+    engine->setZoom(2);
+    engine->setAspectRatio(4.0 / 3);
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+    QTRY_COMPARE(mpvValue("video-zoom"), 1.0);  // in powers of two
+    QTRY_VERIFY(std::fabs(mpvValue("video-aspect-override") - 4.0 / 3) < 1e-3);
+    engine->setAspectRatio(0);
+    QTRY_COMPARE(mpvValue("video-aspect-override"), fromTheFile);
+    engine->setAspectRatio(2.35);
+    QTRY_VERIFY(std::fabs(mpvValue("video-aspect-override") - 2.35) < 1e-3);
+
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTRY_COMPARE(mpvValue("video-aspect-override"), fromTheFile);
+    QTRY_COMPARE(mpvValue("video-zoom"), 0.0);
+    QCOMPARE(engine->state().aspectRatio, 0.0);
+    QCOMPARE(engine->state().zoom, 1.0);
+    QVERIFY(engine->state().fillScreen);  // for every video of the session
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+
+    QVERIFY(load(fixture("cover.mp3")));
+    QTRY_COMPARE(mpvValue("panscan"), 0.0);  // a cover is shown whole
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+  }
+
+  void screenshots() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO\n");
+    srt.close();
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, {{srt.fileName().toStdString(), "", "", true}}));
+    engine->setPaused(true);
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr);
+    QTRY_VERIFY(!picture(true).isNull() && picture(true) != picture(false));  // both are there
+    engine->setSubtitlesVisible(true);
+
+    QSignalSpy finished(engine.get(), &PlayerEngine::screenshotFinished);
+    const auto take = [&](const QString& name) {
+      const QString path = dir.filePath(name);
+      finished.clear();
+      engine->takeScreenshot(path.toStdString());
+      if (!QTest::qWaitFor([&] { return !finished.isEmpty(); }, 10000)) return QImage();
+      if (finished.first().at(0).toString() != path) return QImage();
+      if (!finished.first().at(1).toBool()) return QImage();
+      return QImage(path).convertToFormat(QImage::Format_RGB32);
+    };
+    // mpv must take the name as it is, not as one of its patterns.
+    const QImage with = take(kUnicodeBase + QStringLiteral(" ${path} %n $$.png"));
+    QVERIFY(!with.isNull());
+    engine->setSubtitlesVisible(false);
+    const QImage without = take(QStringLiteral("without.png"));
+    QCOMPARE(without.size(), with.size());
+    QVERIFY(without != with);
+
+    QVERIFY(take(QStringLiteral("no such folder/x.png")).isNull());
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(1).toBool(), false);
+  }
+
+  void quittingLeavesNoEmptyScreenshot() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    for (int i = 0; i < 5; ++i) {
+      QFile file(dir.filePath(QStringLiteral("%1.png").arg(i)));
+      QVERIFY(file.open(QIODevice::WriteOnly));  // as the app reserves a name
+      file.close();
+      engine->takeScreenshot(file.fileName().toStdString());
+    }
+    engine.reset();
+    for (const QFileInfo& file : QDir(dir.path()).entryInfoList(QDir::Files)) {
+      QVERIFY2(!QImage(file.filePath()).isNull(), qPrintable(file.fileName()));
+    }
+  }
+
   void subtitleSizeKeepsSignsInPlace() {
     // A styled file with ordinary dialogue at the bottom and a sign placed at the top left.
     REQUIRE_FIXTURE("h264_aac.mp4");

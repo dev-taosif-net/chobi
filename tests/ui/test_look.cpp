@@ -190,6 +190,30 @@ class LookTest : public QObject {
     }
   }
 
+  void controlBarOfTheMiniPlayer() {
+    ControlsBar bar;
+    bar.show();
+    const auto shown = [&bar] {
+      int n = 0;
+      for (QWidget* w : bar.findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) n += !w->isHidden();
+      return n;
+    };
+    const int all = shown();
+    bar.setMini(true);
+    for (double duration : {0.0, 5532.0, 36000.0}) {
+      bar.setDuration(duration);
+      for (int width = 224; width <= 1200; width += 13) {
+        bar.resize(width, bar.preferredHeight(width));
+        QCOMPARE(layoutProblem(&bar), QString());
+        QVERIFY2(bar.seekSlider()->width() >= 90, qPrintable(QString::number(width)));
+      }
+    }
+    bar.setMini(false);
+    bar.resize(900, bar.preferredHeight(900));
+    QCOMPARE(layoutProblem(&bar), QString());
+    QCOMPARE(shown(), all);
+  }
+
   void updateBarFitsEveryWidth() {
     UpdateBar bar;
     const std::vector<std::function<void()>> states = {
@@ -212,7 +236,7 @@ class LookTest : public QObject {
     for (const char* name : {"E2", "Show S01E02",
                              "A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB"}) {
       bar.start(name);
-      for (int width = 336; width <= 1400; width += 19) {
+      for (int width = 224; width <= 1400; width += 19) {
         const QSize size = bar.preferredSize(width);
         QVERIFY(size.width() <= width);
         bar.resize(size);
@@ -258,8 +282,9 @@ class LookTest : public QObject {
         if (!a->text().isEmpty()) texts << a->text();
       }
       QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
-                                   QStringLiteral("Speed\t1") + QChar(0x00D7),
+                                   QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture",
                                    "Repeat from here\tL", QStringLiteral("Load subtitle file…"),
+                                   "Screenshot\tC", "Always on top\tT", "Mini player\tI",
                                    QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;
@@ -324,6 +349,41 @@ class LookTest : public QObject {
     QCOMPARE(engine->s.loopEnd, 20.0);
     choose("Stop repeating\tL");
     QVERIFY(engine->s.loopStart < 0);
+  }
+
+  void pictureMenuIsForVideos() {
+    play();
+    const auto pictureAction = [](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) {
+        if (a->text().startsWith("Picture")) return a;
+      }
+      return static_cast<QAction*>(nullptr);
+    };
+    withContextMenu([&](GlassMenu* menu) { QVERIFY(!pictureAction(menu)->isEnabled()); });
+    engine->t.push_back(track(1, chobi::core::TrackType::Video, "", true));
+    engine->setAspectRatio(16.0 / 9);
+    withContextMenu([&](GlassMenu* menu) {
+      QAction* picture = pictureAction(menu);
+      QVERIFY(picture->isEnabled());
+      QCOMPARE(picture->text(), QStringLiteral("Picture\t16:9"));
+      QMenu* sub = picture->menu();
+      emit sub->aboutToShow();
+      const auto before = sub->findChildren<QObject*>().size();
+      emit sub->aboutToShow();
+      QCOMPARE(sub->findChildren<QObject*>().size(), before);
+      QStringList checked;
+      for (QAction* a : sub->actions()) {
+        if (a->isChecked()) checked << a->text();
+      }
+      QCOMPARE(checked, QStringList("16:9"));
+      auto* zoom = sub->findChild<chobi::MenuStepper*>();
+      emit zoom->stepped(1);
+      emit zoom->stepped(1);
+      QCOMPARE(zoom->value(), QStringLiteral("120%"));
+      sub->actions().at(0)->trigger();
+    });
+    QCOMPARE(engine->s.zoom, 1.2);
+    QVERIFY(engine->s.fillScreen);
   }
 
   void contextMenuOffersTheNeighboursOfAFile() {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QList>
+
 #include "app/GlassPanel.h"
 
 class QLabel;
@@ -31,6 +33,7 @@ class ControlsBar final : public GlassPanel {
   void setMuted(bool muted);
   void setSpeed(double speed);
   void setFullscreen(bool fullscreen);
+  void setMini(bool mini);  // one low row with only the most needed: see layoutMini()
   bool isInteracting() const;
   bool isSeeking() const;  // the seek bar is held
 
@@ -48,6 +51,8 @@ class ControlsBar final : public GlassPanel {
  private:
   void layoutRow();
   void layoutTwoRows();
+  void layoutMini();
+  void updateFullscreenButton();
   void updateTimeLabels();
   QString remainingText(double position) const;
 
@@ -64,6 +69,9 @@ class ControlsBar final : public GlassPanel {
   QToolButton* settingsButton_;
   int positionWidth_ = 0;   // of the widest text this video needs
   int remainingWidth_ = 0;
+  bool mini_ = false;
+  bool fullscreen_ = false;
+  QList<QWidget*> notInMini_;  // hidden while mini
   double position_ = 0;
   double duration_ = 0;
   long long shownSecond_ = -1;
