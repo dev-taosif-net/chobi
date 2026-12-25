@@ -33,6 +33,7 @@ class SettingsDialog final : public QDialog {
 
  private:
   QCheckBox* resume_;
+  QCheckBox* autoPlayNext_;
   QCheckBox* rememberVolume_;
   QCheckBox* checkForUpdates_;
 };

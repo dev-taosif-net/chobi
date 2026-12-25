@@ -31,6 +31,7 @@ class ControlsBar final : public GlassPanel {
   void setSpeed(double speed);
   void setFullscreen(bool fullscreen);
   bool isInteracting() const;
+  bool isSeeking() const;  // the seek bar is held
 
  signals:
   void playPauseClicked();

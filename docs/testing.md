@@ -13,10 +13,12 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
 | `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
+| `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_language`, `test_track_label` | Language-tag parsing, labels with missing metadata |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
-| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), settings file round trip, settings dialog |
+| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), settings file round trip, settings dialog, next/previous video, next-episode countdown and everything that stops it |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
+| `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
 | `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
@@ -47,6 +49,15 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] F and Enter toggle fullscreen; M mutes; S toggles subtitles; A cycles audio tracks (OSD shows the name)
 - [ ] Ctrl+Q quits; plain Q does nothing
 - [ ] With the audio or subtitle menu open, arrow keys move in the menu, not the video
+
+**Next episode** (a folder with `Show S01E01.mkv`, `Show S01E02.mkv` and an unrelated video)
+- [ ] N/Page Down and P/Page Up walk through the folder; at either end a message shows and the
+      video keeps playing
+- [ ] Play S01E01 to the end: the notice counts down over the blurred picture, then S01E02 plays,
+      windowed and in fullscreen
+- [ ] Again, with Cancel, ←, Space, a click on the seek bar, and minimizing: S01E02 doesn't start
+- [ ] In the smallest window the notice fits above the controls
+- [ ] On a slow network share, the window stays responsive while N looks for the next video
 
 **Tracks and subtitles**
 - [ ] Multi-audio MKV: menu lists language, codec, channels; switching keeps position

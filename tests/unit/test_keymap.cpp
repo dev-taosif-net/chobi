@@ -29,6 +29,10 @@ class KeyMapTest : public QObject {
     QTest::newRow("S") << Key::S << false << Action::ToggleSubtitles;
     QTest::newRow("A") << Key::A << false << Action::CycleAudioTrack;
     QTest::newRow("O") << Key::O << false << Action::OpenFile;
+    QTest::newRow("N") << Key::N << false << Action::NextFile;
+    QTest::newRow("PageDown") << Key::PageDown << false << Action::NextFile;
+    QTest::newRow("P") << Key::P << false << Action::PreviousFile;
+    QTest::newRow("PageUp") << Key::PageUp << false << Action::PreviousFile;
     QTest::newRow("Ctrl+O") << Key::O << true << Action::OpenFile;
     QTest::newRow("Ctrl+Q") << Key::Q << true << Action::Quit;
   }

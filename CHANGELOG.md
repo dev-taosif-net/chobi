@@ -6,6 +6,15 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **The next episode plays by itself.** At the end of an episode a small notice shows its name and
+  counts down 5 seconds, with Play now and Cancel. It only happens when the file names show the
+  same series and the next episode (`S01E03`, `1x03`, `Episode 3`, `পর্ব ৩`, `Show - 03`), never
+  with unrelated films. Seeking back or Space stays with the current video. Settings can turn it
+  off.
+- **N or Page Down opens the next video in the folder, P or Page Up the previous one.** "Ep 2" comes
+  before "Ep 10". Both are in the right-click menu too.
+
 ### Fixed
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
   paused, for example with Backspace.

@@ -23,6 +23,7 @@ class GlassLabel;
 class GlassMenu;
 class GlassTracker;
 class InstanceServer;
+class NextEpisodeBar;
 class PlayerEngine;
 class ResumeService;
 class SettingsStore;
@@ -65,6 +66,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void setFullscreen(bool fullscreen) override;
   void minimize() override;
   void requestOpenFile() override;
+  void requestAdjacentFile(bool next) override;
   void requestQuit() override;
   void showMessage(const std::string& text) override;
   void showPosition() override;
@@ -76,9 +78,11 @@ class MainWindow final : public QWidget, public core::IWindowController {
   bool controlsVisible() const;
   bool titleBarVisible() const;
   QString updateBarText() const;  // "" when hidden
+  QString nextEpisodeText() const;  // "" when hidden
 
  signals:
   void probeFinished();
+  void folderListed();
 
  protected:
   void keyPressEvent(QKeyEvent* event) override;
@@ -104,6 +108,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildSubtitleMenu();
   void rebuildSpeedMenu();
   void onProbeFinished(quint64 generation, const ProbeResult& result);
+  void listCurrentFolder();
+  void onFolderListed(quint64 generation, const FolderListing& listing);
+  bool canOfferNextEpisode() const;
+  void lookForNextEpisode();
+  void stopNextEpisode();
+  void layoutNextEpisode();
   void onFileLoaded();
   void onFileFailed(const QString& message);
   void openFileDialog();
@@ -142,6 +152,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   Updater* updater_;
   InstanceServer* instance_;
   UpdateBar* updateBar_ = nullptr;
+  NextEpisodeBar* nextBar_;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
@@ -164,6 +175,14 @@ class MainWindow final : public QWidget, public core::IWindowController {
 
   quint64 generation_ = 0;
   QString currentLocation_;
+  bool currentIsFile_ = false;  // not a URL
+  enum class Load { None, Probing, Opening, Loaded };
+  Load load_ = Load::None;  // of the current location; the engine may still have the one before
+  // One listing of the current video's folder at a time; these say what it is for.
+  quint64 listingGeneration_ = 0;  // generation_ while one is under way
+  int pendingSteps_ = 0;           // next (+) and previous (-) presses waiting for it
+  bool offerPending_ = false;      // the video ended: offer the next episode
+  QString nextEpisodePath_;
   QString displayName_;
   std::string resumeKey_;
   QString resumePath_;

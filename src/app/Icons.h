@@ -25,6 +25,8 @@ enum class Glyph {
   Alert,
   Check,
   Chevron,
+  Next,
+  Previous,
 };
 
 // Every icon in the window, drawn with QPainter at whatever size and pixel ratio it is shown at.

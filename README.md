@@ -25,6 +25,9 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 - **Resume where you stopped** (on by default): every video continues from where you left it.
   A saved position is kept for 7 days after you last watched that video, and is removed as
   soon as the video file is deleted.
+- **Plays the next episode** (on by default): when `Show S01E03.mkv` ends, `Show S01E04.mkv` from
+  the same folder follows after a 5-second countdown you can cancel. N and P open the next and
+  previous video of the folder at any time.
 - **Remembers your volume** (on by default): set 86 in one video, close the app, and the next
   video starts at 86.
 - **Updates itself**: a daily check for new releases (signed, can be turned off); the AppImage and
@@ -45,11 +48,13 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | M | Mute |
 | S | Subtitles on / off |
 | A | Next audio track |
+| N, Page Down | Next video in the folder |
+| P, Page Up | Previous video in the folder |
 | O, Ctrl+O | Open a file |
 | Ctrl+Q | Quit |
 
 The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
-subtitles, speed, settings).
+subtitles, speed, next and previous video, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the
@@ -62,6 +67,7 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 | Option | Default | Effect |
 |---|---|---|
 | Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, **7 days after you last watched it**, or **when the video file is deleted** (checked at every start). "Forget saved positions" clears them all. |
+| Play the next episode automatically | on | At the end of an episode, the next one in the same folder starts after 5 seconds. Only when both names show the same series and consecutive episodes, such as `S01E03`, `1x03`, `Episode 3`, `পর্ব ৩` or `Show - 03`; after the last episode of a season, the next season's first. |
 | Remember volume level for the next video | on | The last volume is restored for the next video and the next session. |
 | Check for updates automatically | on | At most once a day; "Check now" checks immediately. Shown only in builds that can update. |
 

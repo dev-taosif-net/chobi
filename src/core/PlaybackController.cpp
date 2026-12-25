@@ -50,6 +50,8 @@ void PlaybackController::trigger(Action action) {
     case Action::ToggleSubtitles: toggleSubtitles(); break;
     case Action::CycleAudioTrack: cycleAudioTrack(); break;
     case Action::OpenFile: window_.requestOpenFile(); break;
+    case Action::NextFile: window_.requestAdjacentFile(true); break;
+    case Action::PreviousFile: window_.requestAdjacentFile(false); break;
     case Action::Quit: window_.requestQuit(); break;
     case Action::None: break;
   }

@@ -94,6 +94,8 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
     forget->setText(tr("Saved positions forgotten"));
   });
 
+  autoPlayNext_ = makeSwitch(this, "autoPlayNext", tr("Play the next episode automatically"),
+                             current.autoPlayNext);
   rememberVolume_ = makeSwitch(this, "rememberVolume",
                                tr("Remember volume level for the next video"),
                                current.rememberVolume);
@@ -146,6 +148,8 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   layout->addSpacing(16);
   layout->addWidget(makeRule(this));
   layout->addSpacing(15);
+  layout->addWidget(autoPlayNext_);
+  layout->addSpacing(14);
   layout->addWidget(rememberVolume_);
   layout->addSpacing(15);
   layout->addWidget(updates);
@@ -168,6 +172,7 @@ void SettingsDialog::mousePressEvent(QMouseEvent* event) {
 
 AppSettings SettingsDialog::settings(AppSettings base) const {
   base.resumePlayback = resume_->isChecked();
+  base.autoPlayNext = autoPlayNext_->isChecked();
   base.rememberVolume = rememberVolume_->isChecked();
   base.checkForUpdates = checkForUpdates_->isChecked();
   return base;

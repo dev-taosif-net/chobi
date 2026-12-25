@@ -19,6 +19,7 @@ const std::vector<std::string_view>& autoSubtitleExtensions();
 // Subtitle formats accepted for manual loading (superset of the auto list).
 const std::vector<std::string_view>& manualSubtitleExtensions();
 
+bool isVideoExtension(std::string_view lowerExtension);
 bool isAutoSubtitleExtension(std::string_view lowerExtension);
 bool isManualSubtitleExtension(std::string_view lowerExtension);
 

@@ -9,6 +9,7 @@ namespace chobi {
 
 struct AppSettings {
   bool resumePlayback = true;  // continue each video where it was stopped
+  bool autoPlayNext = true;    // at the end of an episode, continue with the next one
   bool rememberVolume = true;  // start new videos and sessions at the last volume
   double volume = 100;         // last volume (0..100), used when rememberVolume is on
   bool checkForUpdates = true;  // look for a new release at most once a day

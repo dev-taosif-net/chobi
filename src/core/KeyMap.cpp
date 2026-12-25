@@ -30,6 +30,10 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::S: return Action::ToggleSubtitles;
     case Key::A: return Action::CycleAudioTrack;
     case Key::O: return Action::OpenFile;
+    case Key::N:
+    case Key::PageDown: return Action::NextFile;
+    case Key::P:
+    case Key::PageUp: return Action::PreviousFile;
     case Key::Q:
     case Key::Unknown: return Action::None;
   }
@@ -50,6 +54,8 @@ const char* actionName(Action action) {
     case Action::ToggleSubtitles: return "ToggleSubtitles";
     case Action::CycleAudioTrack: return "CycleAudioTrack";
     case Action::OpenFile: return "OpenFile";
+    case Action::NextFile: return "NextFile";
+    case Action::PreviousFile: return "PreviousFile";
     case Action::Quit: return "Quit";
   }
   return "?";

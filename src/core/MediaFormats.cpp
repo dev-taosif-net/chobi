@@ -25,6 +25,11 @@ const std::vector<std::string_view>& manualSubtitleExtensions() {
   return list;
 }
 
+bool isVideoExtension(std::string_view ext) {
+  const auto& l = videoExtensions();
+  return std::find(l.begin(), l.end(), ext) != l.end();
+}
+
 bool isAutoSubtitleExtension(std::string_view ext) {
   const auto& l = autoSubtitleExtensions();
   return std::find(l.begin(), l.end(), ext) != l.end();

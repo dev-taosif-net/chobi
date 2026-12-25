@@ -16,7 +16,7 @@
   workspace, video frames are skipped instead of drawn (audio and seeking carry on normally).
   Qt only notices a covered window after about 100 ms, so the first frame or seek right after
   covering it can take up to 200 ms.
-- One file at a time; there is no playlist. A video opened while Chobi is running replaces the
+- One file at a time; there is no playlist, only the next and previous video of the same folder. A video opened while Chobi is running replaces the
   current one in the same window (`--new-window` opens another window).
 - **Dragging from a maximized file manager:** clicking in the file manager brings it in front of
   Chobi, so there may be nothing of Chobi left to drop onto, and on GNOME Wayland an app can't
@@ -47,6 +47,14 @@
   unrelated file is never picked.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
   package grants host read access.
+
+## Next episode
+
+- Only the video's own folder is searched: seasons in separate folders don't follow each other.
+- Names that say too little, such as `03.mkv`, `Show 3.mkv` or `Show Part 3.mkv`, never play by
+  themselves, because films are named like that too. N and P still work.
+- If an episode is missing in the folder, nothing plays by itself; N opens the next file there is.
+- An unfinished download that ends early is not followed by the next episode.
 
 ## Packages and updates
 
