@@ -169,6 +169,41 @@ class MainWindowTest : public QObject {
     QCOMPARE(engine->s.volume, 95.0);
   }
 
+  void subtitleDelayAndSizeKeys() {
+    const QString video = dir.filePath("subs.mp4");
+    touch(video);
+    openAndLoad(video);
+    QTest::keyClick(window, Qt::Key_X);
+    QCOMPARE(window->osdText(), QStringLiteral("No subtitles"));
+    QCOMPARE(engine->s.subtitleDelay, 0.0);
+
+    chobi::core::Track track;
+    track.id = 1;
+    track.type = chobi::core::TrackType::Subtitle;
+    track.selected = true;
+    engine->t = {track};
+    QTest::keyClick(window, Qt::Key_X);
+    QCOMPARE(window->osdText(), QStringLiteral("Subtitles 0.1 s later"));
+    QTest::keyClick(window, Qt::Key_Z);
+    QTest::keyClick(window, Qt::Key_Z);
+    QCOMPARE(window->osdText(), QStringLiteral("Subtitles 0.1 s earlier"));
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_Z, Qt::NoModifier, QStringLiteral("z"), true);
+    QApplication::sendEvent(window, &held);
+    QApplication::sendEvent(window, &held);
+    QCOMPARE(engine->s.subtitleDelay, -0.3);
+
+    // However the keyboard layout produces the character.
+    QTest::keyClick(window, Qt::Key_Plus, Qt::ShiftModifier);
+    QCOMPARE(window->osdText(), QStringLiteral("Subtitle size 110%"));
+    QTest::keyClick(window, Qt::Key_Plus);
+    QTest::keyClick(window, Qt::Key_Equal);
+    QTest::keyClick(window, Qt::Key_Plus, Qt::KeypadModifier);
+    QCOMPARE(engine->s.subtitleScale, 1.4);
+    QTest::keyClick(window, Qt::Key_Minus);
+    QTest::keyClick(window, Qt::Key_Minus, Qt::KeypadModifier);
+    QCOMPARE(window->osdText(), QStringLiteral("Subtitle size 120%"));
+  }
+
   void wheelChangesVolumeOverTheSeekBarToo() {
     const QString video = dir.filePath("clip.mp4");
     touch(video);
@@ -946,8 +981,26 @@ class MainWindowTest : public QObject {
     QCOMPARE(store->load().startupVolume(), 100.0);
   }
 
+  void subtitleSizeRememberedAcrossSessions() {
+    AppSettings s;
+    s.rememberVolume = false;  // has nothing to do with it
+    createWindow(s);
+    engine->setSubtitleScale(1.3);
+    window->applySettings(s);  // e.g. OK in the settings dialog, opened before the change
+    window->close();
+    QThreadPool::globalInstance()->waitForDone();
+    QCOMPARE(store->load().subtitleScale, 1.3);
+
+    createWindow(store->load());
+    engine->setSubtitleScale(1.5);
+    window->close();
+    QThreadPool::globalInstance()->waitForDone();
+    QCOMPARE(store->load().subtitleScale, 1.5);
+  }
+
   void settingsPersistAndClamp() {
     AppSettings s;
+    s.subtitleScale = 7;  // out of range
     s.resumePlayback = false;
     s.autoPlayNext = false;
     s.rememberVolume = true;
@@ -959,6 +1012,8 @@ class MainWindowTest : public QObject {
     QVERIFY(SettingsStore(dir.filePath("missing.ini")).load().autoPlayNext);  // on by default
     QVERIFY(loaded.rememberVolume);
     QCOMPARE(loaded.volume, 100.0);
+    QCOMPARE(loaded.subtitleScale, 2.0);
+    QCOMPARE(SettingsStore(dir.filePath("missing.ini")).load().subtitleScale, 1.0);
     QCOMPARE(SettingsStore(dir.filePath("missing.ini")).load().startupVolume(), 100.0);
   }
 

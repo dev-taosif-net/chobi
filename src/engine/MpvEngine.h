@@ -29,6 +29,7 @@ class MpvEngine final : public PlayerEngine {
     QStringList preferredLanguages;  // ISO 639-1, best first; drives subtitle selection
     bool verboseLog = false;         // forward mpv log lines to stderr
     double initialVolume = 100;      // 0..100, e.g. the remembered volume
+    double initialSubtitleScale = 1;  // the remembered subtitle size
   };
 
   explicit MpvEngine(const Options& options, QObject* parent = nullptr);
@@ -55,6 +56,8 @@ class MpvEngine final : public PlayerEngine {
   void setAudioLanguage(const std::string& language) override;
   void selectSubtitleTrack(std::int64_t id) override;
   void setSubtitlesVisible(bool visible) override;
+  void setSubtitleDelay(double seconds) override;
+  void setSubtitleScale(double scale) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
   void setSubtitleFloor(int percent) override;

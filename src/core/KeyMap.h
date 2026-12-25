@@ -13,6 +13,8 @@ enum class Key {
   Enter,
   Escape,
   Backspace,
+  Plus,  // also '=', the same key without Shift on many layouts
+  Minus,
   A,
   F,
   M,
@@ -23,6 +25,8 @@ enum class Key {
   S,
   PageUp,
   PageDown,
+  X,
+  Z,
 };
 
 struct KeyModifiers {
@@ -43,6 +47,10 @@ enum class Action {
   ToggleFullscreen,
   ToggleMute,
   ToggleSubtitles,
+  SubtitlesEarlier,
+  SubtitlesLater,
+  SubtitlesBigger,
+  SubtitlesSmaller,
   CycleAudioTrack,
   OpenFile,
   NextFile,
@@ -51,7 +59,8 @@ enum class Action {
 };
 
 // The shortcut table from the product spec. Unlisted modifier combinations map to None so
-// that e.g. Shift+F or Alt+Left never trigger an action by accident.
+// that e.g. Shift+F or Alt+Left never trigger an action by accident. Shift is ignored for + and -:
+// whether typing them needs it depends on the keyboard layout.
 Action actionForKey(Key key, KeyModifiers modifiers);
 
 const char* actionName(Action action);

@@ -11,17 +11,17 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | Suite | What it proves |
 |---|---|
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
-| `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle |
+| `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle, subtitle delay and size steps and limits |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
 | `test_language`, `test_track_label` | Language-tag parsing and comparison (`hi`, `hin`, `hi-IN`), labels with missing metadata |
 | `test_audio_choice` | Remembered audio language: which picks count, when a pick may carry over to the next file, never a commentary |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
-| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), audio language remembered when picked (key and menu) and kept by untagged tracks, commentaries and other windows, the screen kept on only while playing, settings file round trip, settings dialog, next/previous video, next-episode countdown and everything that stops it |
+| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), audio language remembered when picked (key and menu) and kept by untagged tracks, commentaries and other windows, the screen kept on only while playing, settings file round trip, settings dialog, next/previous video, next-episode countdown and everything that stops it, subtitle delay and size keys and menu, size remembered |
 | `test_seek_slider` | A click seeks exactly once, a drag scrubs by keyframe, the time under the mouse is what a click there seeks to |
 | `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
 | `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
-| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
+| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
 
@@ -70,6 +70,13 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Folder with `Movie.srt`, `Movie.en.srt`, `Movie.bn.srt`, `Other.srt`: three listed, `Other` not
 - [ ] Bangla subtitle renders with correct conjuncts (e.g. "বাংলা", "ক্ষ")
 - [ ] Subtitles → Off, then S: subtitles come back
+- [ ] X and Z move the subtitles by 0.1 s, holding repeats; open another video: the delay is gone
+- [ ] + and - change the size on your keyboard layout (with and without Shift, and on the numpad);
+      restart Chobi: the size is kept
+- [ ] Subtitles menu: −, + and the round arrow change delay and size with the menu staying open, by
+      mouse (also held down) and by keyboard (left, right, Enter)
+- [ ] At 200% with the control bar shown, two-line subtitles stay above it
+- [ ] ASS subtitles with signs over the picture: at 150% the dialogue grows, the signs don't move
 
 **Robustness**
 - [ ] Random/garbage file: clear error, player still usable

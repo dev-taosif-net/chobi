@@ -84,6 +84,11 @@ core::Key toCoreKey(int key) {
     case Qt::Key_S: return core::Key::S;
     case Qt::Key_PageUp: return core::Key::PageUp;
     case Qt::Key_PageDown: return core::Key::PageDown;
+    case Qt::Key_X: return core::Key::X;
+    case Qt::Key_Z: return core::Key::Z;
+    case Qt::Key_Plus:  // main and numpad
+    case Qt::Key_Equal: return core::Key::Plus;
+    case Qt::Key_Minus: return core::Key::Minus;
     default: return core::Key::Unknown;
   }
 }
@@ -104,7 +109,15 @@ bool isSeek(core::Action a) {
 
 // Keys that follow the desktop's key repeat. Seek keys repeat on mpv's timing instead.
 bool repeatable(core::Action a) {
-  return a == core::Action::VolumeUp || a == core::Action::VolumeDown;
+  switch (a) {
+    case core::Action::VolumeUp:
+    case core::Action::VolumeDown:
+    case core::Action::SubtitlesEarlier:
+    case core::Action::SubtitlesLater:
+    case core::Action::SubtitlesBigger:
+    case core::Action::SubtitlesSmaller: return true;
+    default: return false;
+  }
 }
 
 QString extensionFilter(const std::vector<std::string_view>& exts) {
@@ -438,10 +451,49 @@ void MainWindow::rebuildSubtitleMenu() {
     });
   }
   subtitleMenu_->addSeparator();
+  addSubtitleSteppers(!items.empty());
+  subtitleMenu_->addSeparator();
   QAction* load = subtitleMenu_->addAction(glyphIcon(Glyph::AddSubtitle, theme::kDimText),
                                            tr("Load subtitle file…"));
   load->setEnabled(engine_->state().loaded);
   connect(load, &QAction::triggered, this, &MainWindow::openSubtitleDialog);
+}
+
+void MainWindow::addSubtitleSteppers(bool enabled) {
+  const auto addRow = [this, enabled](MenuStepper* row) {
+    auto* action = new QWidgetAction(subtitleMenu_);
+    action->setDefaultWidget(row);
+    action->setEnabled(enabled);
+    subtitleMenu_->addAction(action);
+  };
+  const auto delayText = [](double seconds) {
+    if (seconds == 0) return tr("Normal");
+    const QString amount = QString::number(std::fabs(seconds), 'f', 1);
+    return seconds < 0 ? tr("%1 s earlier").arg(amount) : tr("%1 s later").arg(amount);
+  };
+  auto* delay = new MenuStepper(tr("Delay"), tr("Earlier (Z)"), tr("Later (X)"),
+                                delayText(-core::kMaxSubtitleDelay));
+  const auto showDelay = [delay, delayText](double s) { delay->setValue(delayText(s), s == 0); };
+  showDelay(engine_->state().subtitleDelay);
+  connect(engine_, &PlayerEngine::subtitleDelayChanged, delay, showDelay);
+  connect(delay, &MenuStepper::stepped, this, [this](int direction) {
+    controller_.changeSubtitleDelay(direction * core::kSubtitleDelayStep);
+  });
+  connect(delay, &MenuStepper::resetRequested, this, [this] { controller_.resetSubtitleDelay(); });
+  addRow(delay);
+
+  auto* size = new MenuStepper(tr("Size"), tr("Smaller (−)"), tr("Bigger (+)"),
+                               delayText(-core::kMaxSubtitleDelay));  // both rows line up
+  const auto showSize = [size](double scale) {
+    size->setValue(QString::number(std::lround(scale * 100)) + QLatin1Char('%'), scale == 1);
+  };
+  showSize(engine_->state().subtitleScale);
+  connect(engine_, &PlayerEngine::subtitleScaleChanged, size, showSize);
+  connect(size, &MenuStepper::stepped, this, [this](int direction) {
+    controller_.changeSubtitleScale(direction * core::kSubtitleScaleStep);
+  });
+  connect(size, &MenuStepper::resetRequested, this, [this] { controller_.resetSubtitleScale(); });
+  addRow(size);
 }
 
 void MainWindow::rebuildSpeedMenu() {
@@ -671,10 +723,11 @@ void MainWindow::saveResumePosition() {
 
 void MainWindow::saveSession() {
   saveResumePosition();
-  if (settings_.rememberVolume) {
-    settings_.volume = engine_->state().volume;
-    persistSettings();
-  }
+  const bool sizeChanged =
+      std::exchange(settings_.subtitleScale, engine_->state().subtitleScale) !=
+      engine_->state().subtitleScale;
+  if (settings_.rememberVolume) settings_.volume = engine_->state().volume;
+  if (settings_.rememberVolume || sizeChanged) persistSettings();
 }
 
 void MainWindow::persistSettings() {
@@ -699,6 +752,7 @@ void MainWindow::applySettings(const AppSettings& settings) {
   settings_ = settings;
   settings_.audioLanguage = audioLanguage;
   settings_.volume = engine_->state().volume;
+  settings_.subtitleScale = engine_->state().subtitleScale;
   persistSettings();
   // Turning resume on mid-video: start tracking the current file from now on.
   if (resumeTurnedOn && engine_->state().loaded) {

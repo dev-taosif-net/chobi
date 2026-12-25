@@ -20,6 +20,8 @@ struct PlaybackState {
   double duration = 0;  // seconds, 0 when unknown (live streams, broken files)
   double volume = 100;  // 0..100
   double speed = 1;
+  double subtitleDelay = 0;  // seconds; positive shows subtitles later
+  double subtitleScale = 1;  // 1 is the normal size
   std::string mediaTitle;
   std::string hwdec;  // active hardware decoder, "" for software decoding
 };
@@ -40,7 +42,8 @@ class IPlayerEngine {
   virtual ~IPlayerEngine() = default;
 
   // Subtitles are bound to this particular load, so rapid file switching can never attach
-  // one video's subtitles to another. Playback starts even if the previous video was paused.
+  // one video's subtitles to another. Playback starts even if the previous video was paused,
+  // and the subtitle delay goes back to 0: it corrected the previous video's subtitles.
   virtual void open(const std::string& pathOrUrl, double startSeconds,
                     std::vector<SubtitleFile> subtitles) = 0;
   virtual void stop() = 0;
@@ -59,6 +62,8 @@ class IPlayerEngine {
   virtual void setAudioLanguage(const std::string& language) = 0;
   virtual void selectSubtitleTrack(std::int64_t id) = 0;  // 0 disables subtitles
   virtual void setSubtitlesVisible(bool visible) = 0;
+  virtual void setSubtitleDelay(double seconds) = 0;
+  virtual void setSubtitleScale(double scale) = 0;  // kept across files
   virtual void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                                const std::string& language) = 0;
 

@@ -17,6 +17,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 - **Automatic subtitle discovery** with strict matching: `Movie.mkv` picks up `Movie.srt`,
   `Movie.en.srt`, `Movie.en-US.srt`, `Movie.bn.srt`, `Movie.ass`… and never an unrelated file.
   SRT, ASS/SSA and WebVTT, Unicode (Bangla and English), automatic encoding detection.
+- **Subtitle delay and size**: correct subtitles that are out of sync, and make them as large as
+  you like. The delay is for the current video only; the size is remembered.
 - Multiple audio tracks with language, codec and channel layout; switching keeps the position.
 - Drag and drop, "Open With", command-line files, paths with spaces and Unicode.
 - **One window:** a video you open while Chobi is running (double-click in the file manager,
@@ -54,6 +56,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | A | Next audio track; its language is remembered for later videos |
 | N, Page Down | Next video in the folder |
 | P, Page Up | Previous video in the folder |
+| Z / X | Subtitles 0.1 s earlier / later |
+| + / − | Subtitles bigger / smaller (= works like +) |
 | O, Ctrl+O | Open a file |
 | Ctrl+Q | Quit |
 
@@ -79,7 +83,8 @@ The language of the audio track you picked last is kept here too (`audio/languag
 option of its own.
 
 Settings live in `~/.config/Chobi/settings.ini` (Windows: `%LOCALAPPDATA%\Chobi\settings.ini`);
-positions in `~/.local/share/Chobi/resume.tsv` (Windows: `%APPDATA%\Chobi\resume.tsv`).
+the last subtitle size is kept there too. Saved positions are in `~/.local/share/Chobi/resume.tsv`
+(Windows: `%APPDATA%\Chobi\resume.tsv`).
 
 ## Install
 
