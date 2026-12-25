@@ -6,12 +6,25 @@
 
 #include <QApplication>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QStyleOptionSlider>
 #include <QWheelEvent>
 
+#include "app/Theme.h"
+
 namespace chobi {
+namespace {
+
+constexpr int kMarkWidth = 2;
+constexpr int kMarkHeight = 10;
+constexpr int kMinMarkGap = 8;  // closer together they would only make the bar a comb
+constexpr int kLoopHeight = 16;
+
+int toMs(double seconds) { return static_cast<int>(qBound(0.0, seconds * 1000.0, 2.0e9)); }
+
+}  // namespace
 
 SeekSlider::SeekSlider(QWidget* parent) : QSlider(Qt::Horizontal, parent) {
   setFocusPolicy(Qt::NoFocus);
@@ -50,27 +63,108 @@ void SeekSlider::setPosition(double seconds) {
   setValue(v);
 }
 
+void SeekSlider::setChapters(const std::vector<core::Chapter>& chapters) {
+  chapters_ = chapters;
+  update();
+  updateHover();
+}
+
+void SeekSlider::setLoop(double start, double end) {
+  loopStart_ = start;
+  loopEnd_ = end;
+  update();
+}
+
 int SeekSlider::pixelFor(int v) const {
   return QStyle::sliderPositionFromValue(minimum(), maximum(), v, width());
 }
 
-int SeekSlider::valueAt(int x) const {
+QRect SeekSlider::handleRect() const {
+  QStyleOptionSlider opt;
+  initStyleOption(&opt);
+  return style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, this);
+}
+
+SeekSlider::Scale SeekSlider::scale() const {
   QStyleOptionSlider opt;
   initStyleOption(&opt);
   const QRect groove = style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderGroove, this);
-  const QRect handle = style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, this);
-  const int span = qMax(1, groove.width() - handle.width());
-  const int pos = x - groove.x() - handle.width() / 2;
-  return QStyle::sliderValueFromPosition(minimum(), maximum(), qBound(0, pos, span), span);
+  const int handle = handleRect().width();
+  return {groove.x() + handle / 2, qMax(1, groove.width() - handle)};
+}
+
+int SeekSlider::xFor(double seconds) const {
+  const Scale s = scale();
+  return s.left +
+         QStyle::sliderPositionFromValue(minimum(), maximum(), toMs(seconds), s.span);
+}
+
+int SeekSlider::valueAt(int x) const {
+  const Scale s = scale();
+  // On a mark: that chapter's start. A pixel of a long film is many seconds wide, and its own
+  // time may still belong to the chapter before.
+  for (const core::Chapter& c : chapters_) {
+    const int start = toMs(c.start);
+    if (start <= 0 || start >= maximum()) continue;
+    const int mark = s.left + QStyle::sliderPositionFromValue(minimum(), maximum(), start, s.span);
+    if (mark == x) return start;
+    if (mark > x) break;
+  }
+  return QStyle::sliderValueFromPosition(minimum(), maximum(), qBound(0, x - s.left, s.span),
+                                         s.span);
+}
+
+std::vector<int> SeekSlider::chapterMarks() const {
+  std::vector<int> marks;
+  for (const core::Chapter& c : chapters_) {
+    const int start = toMs(c.start);
+    if (start <= 0 || start >= maximum()) continue;
+    const int x = xFor(c.start);
+    if (marks.empty() || x - marks.back() >= kMinMarkGap) marks.push_back(x);
+  }
+  return marks;
+}
+
+void SeekSlider::paintEvent(QPaintEvent* event) {
+  const QRect handle = handleRect();
+  // Marks and the handle are centred on the left edge of the pixel that seeks there.
+  const auto box = [&](int x, int width, int height) {
+    return QRectF(x - width / 2.0, handle.center().y() + 1 - height / 2.0, width, height);
+  };
+  if (maximum() > 0 && loopStart_ >= 0) {  // under the bar and its handle
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    const int start = xFor(loopStart_);
+    p.setBrush(theme::kAccentText);
+    if (loopEnd_ >= 0) {
+      const int end = qMax(xFor(loopEnd_), start + 2 * kMarkWidth);  // always two marks to see
+      p.drawRect(box(end, kMarkWidth, kLoopHeight));
+      p.drawRect(box(start, kMarkWidth, kLoopHeight));
+      QColor band = theme::kAccentText;
+      band.setAlpha(70);
+      p.setBrush(band);
+      const QRectF left = box(start, kMarkWidth, kLoopHeight);
+      p.drawRect(QRectF(left.topRight(), box(end, kMarkWidth, kLoopHeight).bottomLeft()));
+    } else {
+      p.drawRect(box(start, kMarkWidth, kLoopHeight));
+    }
+  }
+  QSlider::paintEvent(event);
+  if (maximum() <= 0 || chapters_.empty()) return;
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(Qt::NoPen);
+  p.setBrush(theme::kText);
+  for (int x : chapterMarks()) {
+    const QRectF mark = box(x, kMarkWidth, kMarkHeight);
+    if (!mark.intersects(handle)) p.drawRoundedRect(mark, 1, 1);
+  }
 }
 
 // What a press at `pos` seeks to. Nothing on the handle: that only takes hold of it.
 std::optional<int> SeekSlider::clickTarget(const QPointF& pos) const {
-  QStyleOptionSlider opt;
-  initStyleOption(&opt);
-  const QRect handle =
-      style()->subControlRect(QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, this);
-  if (maximum() <= 0 || handle.contains(pos.toPoint())) return std::nullopt;
+  if (maximum() <= 0 || handleRect().contains(pos.toPoint())) return std::nullopt;
   return valueAt(qRound(pos.x()));
 }
 

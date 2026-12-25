@@ -202,6 +202,141 @@ class PlaybackControllerTest : public QObject {
     QVERIFY(engine.log.empty());
   }
 
+  void chapterKeysJumpAndSayWhere() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::NextChapter);
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(window.log, (std::vector<std::string>{"msg No chapters", "msg No chapters"}));
+    QVERIFY(engine.log.empty());
+
+    engine.c = {{0, "Intro"}, {30, ""}, {60, "End"}};
+    engine.s.position = 10;
+    c.trigger(Action::NextChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 30.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg Chapter 2"));
+    c.trigger(Action::NextChapter);  // before the first seek is done
+    QCOMPARE(engine.log.back(), std::string("seek 60.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg End"));
+    const auto seeks = engine.log.size();
+    c.trigger(Action::NextChapter);
+    QCOMPARE(window.log.back(), std::string("msg This is the last chapter"));
+    QCOMPARE(engine.log.size(), seeks);
+    c.trigger(Action::PreviousChapter);
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg Intro"));
+  }
+
+  void previousChapterFirstGoesToTheStartOfThisOne() {
+    PlaybackController c(engine, window);
+    engine.c = {{10, "One"}, {40, "Two"}};
+    engine.s.position = 43;
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 40.000000 exact"));
+    c.onSeekFinished();
+    engine.s.position = 42.9;
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 10.000000 exact"));
+    c.trigger(Action::PreviousChapter);  // nothing before the first one but the start of the video
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("position"));
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+  }
+
+  void aChapterAtTheVeryEndIsNoneToGoTo() {
+    PlaybackController c(engine, window);
+    engine.c = {{0, "Film"}, {99.9, ""}};
+    c.trigger(Action::NextChapter);
+    QCOMPARE(window.log.back(), std::string("msg This is the last chapter"));
+    QVERIFY(engine.log.empty());
+    c.goToChapter(2);  // e.g. from a menu about another file
+    QVERIFY(engine.log.empty());
+    engine.s.loaded = false;
+    c.goToChapter(0);
+    c.trigger(Action::PreviousChapter);
+    QVERIFY(engine.log.empty());
+  }
+
+  void sectionStartEndOff() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 50.0);
+    QVERIFY(engine.s.loopEnd < 0);
+    QCOMPARE(window.log.back(), std::string("msg Repeat from 0:50. Press L again at the end"));
+    engine.s.position = 72.5;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 50.0);
+    QCOMPARE(engine.s.loopEnd, 72.5);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 50.000000 exact"}));
+    QCOMPARE(window.log.back(), std::string(u8"msg Repeating 0:50 \u2013 1:12"));
+    c.trigger(Action::LoopSection);
+    QVERIFY(engine.s.loopStart < 0 && engine.s.loopEnd < 0);
+    QCOMPARE(window.log.back(), std::string("msg Repeat off"));
+  }
+
+  void sectionSetBackwardsIsSwapped() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    engine.s.position = 20;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 20.0);
+    QCOMPARE(engine.s.loopEnd, 50.0);
+    QCOMPARE(engine.log.back(), std::string("seek 20.000000 exact"));
+  }
+
+  void sectionTooShortIsRefused() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    engine.s.position = 50.9;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg Too short to repeat: at least 1 second"));
+    QCOMPARE(engine.s.loopStart, 50.0);  // the start stays: only the end was too early
+    QVERIFY(engine.s.loopEnd < 0);
+    QVERIFY(engine.log.empty());
+    engine.s.position = 51;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 51.0);
+  }
+
+  void sectionUpToTheEndTakesInAllOfIt() {
+    PlaybackController c(engine, window);
+    engine.s.position = 90;
+    c.trigger(Action::LoopSection);
+    engine.s.position = 97;  // the length in the file was a little too much
+    engine.s.eofReached = engine.s.paused = true;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 100.0);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 90.000000 exact", "play"}));
+
+    engine.setLoop(90, -1);
+    engine.log.clear();
+    c.onSeekFinished();
+    engine.s.eofReached = false;  // paused by the user, close to the end
+    engine.s.paused = true;
+    engine.s.position = 99.7;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 100.0);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 90.000000 exact"}));
+  }
+
+  void sectionNeedsAVideoThatCanGoBack() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = false;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't repeat a section"));
+    engine.s.seekable = true;
+    engine.s.duration = 0;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't repeat a section"));
+    engine.s.duration = 100;
+    engine.s.loaded = false;
+    window.log.clear();
+    c.trigger(Action::LoopSection);
+    QVERIFY(window.log.empty());
+    QVERIFY(engine.s.loopStart < 0);
+  }
+
   void volumeStepsAndClamps() {
     PlaybackController c(engine, window);
     engine.s.volume = 50;

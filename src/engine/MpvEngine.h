@@ -87,6 +87,7 @@ class MpvEngine final : public PlayerEngine {
   void avoidCommentary(const mpv_event_property& trackList);
   void applyNightMode();
   void nightModeFailed();
+  void setChapters(std::vector<core::Chapter> chapters);
 
   mpv_handle* mpv_ = nullptr;
   QString initError_;
@@ -96,6 +97,8 @@ class MpvEngine final : public PlayerEngine {
   core::PlaybackState state_;
   std::vector<core::Track> tracks_;
   std::vector<core::Chapter> chapters_;
+  bool seekable_ = false;           // mpv says so also when only
+  bool partiallySeekable_ = false;  // the cached part of a stream is
   std::uint64_t screenshotSerial_ = 0;
   std::map<std::uint64_t, QString> pendingScreenshots_;  // being written, by serial
   QString lastLogError_;

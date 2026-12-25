@@ -17,6 +17,7 @@ struct PlaybackState {
   bool eofReached = false;
   bool subtitlesVisible = true;
   bool buffering = false;
+  bool seekable = true;  // anywhere, not only in the part of a stream that is still in memory
   double position = 0;  // seconds
   double duration = 0;  // seconds, 0 when unknown (live streams, broken files)
   double volume = 100;  // 0..100

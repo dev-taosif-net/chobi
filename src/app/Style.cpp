@@ -21,6 +21,7 @@ constexpr int kMenuRow = 36;
 constexpr int kMenuSubmenuRow = 46;
 constexpr int kMenuSeparator = 13;
 constexpr int kMenuIcon = 18;
+constexpr int kMenuScroller = 24;
 
 bool flag(const QWidget* widget, const char* name) {
   return widget && widget->property(name).toBool();
@@ -103,6 +104,14 @@ void drawMenuItem(const QStyleOptionMenuItem* o, QPainter* p) {
   p->setFont(submenu ? theme::font(14, QFont::Medium) : o->font);
   p->setPen(faded(theme::kText, enabled));
   p->drawText(content, kFlags | Qt::AlignLeft, text);
+}
+
+// The row at the end of a menu taller than the screen, for the items beyond it.
+void drawMenuScroller(const QStyleOptionMenuItem* o, QPainter* p) {
+  const bool down = o->state & QStyle::State_DownArrow;
+  p->translate(QRectF(o->rect).center());
+  p->rotate(down ? 90 : -90);  // the glyph points right
+  glyphIcon(Glyph::Chevron, theme::kDimText).paint(p, QRect(-8, -8, 16, 16));
 }
 
 void drawSwitch(const QStyleOptionButton* o, QPainter* p, const QRect& rect) {
@@ -204,6 +213,7 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption* option,
     case PM_MenuPanelWidth: return 0;
     case PM_MenuHMargin:
     case PM_MenuVMargin: return GlassMenu::kPadding;
+    case PM_MenuScrollerHeight: return kMenuScroller;
     case PM_SubMenuOverlap: return 10;  // a small gap between a menu and its submenu
     case PM_IndicatorWidth: return widget && widget->inherits("QCheckBox")
                                        ? kSwitch.width()
@@ -221,6 +231,7 @@ int Style::styleHint(StyleHint hint, const QStyleOption* option, const QWidget* 
     case SH_EtchDisabledText:
     case SH_DitherDisabledText:
     case SH_UnderlineShortcut: return 0;
+    case SH_Menu_Scrollable: return 1;  // not columns side by side when there are many chapters
     default: return QProxyStyle::styleHint(hint, option, widget, returnData);
   }
 }
@@ -315,6 +326,14 @@ void Style::drawControl(ControlElement element, const QStyleOption* option, QPai
       if (const auto* o = qstyleoption_cast<const QStyleOptionMenuItem*>(option)) {
         painter->save();
         drawMenuItem(o, painter);
+        painter->restore();
+        return;
+      }
+      break;
+    case CE_MenuScroller:
+      if (const auto* o = qstyleoption_cast<const QStyleOptionMenuItem*>(option)) {
+        painter->save();
+        drawMenuScroller(o, painter);
         painter->restore();
         return;
       }

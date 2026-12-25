@@ -23,6 +23,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPainter>
+#include <QPointer>
 #include <QProcess>
 #include <QThreadPool>
 #include <QWheelEvent>
@@ -41,6 +42,7 @@
 #include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
 #include "app/SeekHint.h"
+#include "app/SeekSlider.h"
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
 #include "app/StageView.h"
@@ -49,6 +51,7 @@
 #include "app/UnfinishedVideos.h"
 #include "app/UpdateBar.h"
 #include "app/Updater.h"
+#include "core/Chapter.h"
 #include "core/Language.h"
 #include "core/MediaFormats.h"
 #include "core/PlaybackSpeed.h"
@@ -67,6 +70,7 @@ constexpr int kBarGap = 10;  // between the bars at the top
 constexpr int kLoadingIndicatorDelayMs = 300;
 constexpr int kAutoUpdateCheckDelayMs = 15000;  // well after startup and the first video
 constexpr qint64 kAutoUpdateCheckInterval = 24 * 60 * 60;
+constexpr int kMaxChapterTextWidth = 320;
 
 core::Key toCoreKey(int key) {
   switch (key) {
@@ -356,6 +360,11 @@ void MainWindow::connectEngine() {
     if (ended) lookForNextEpisode();
   });
   connect(engine_, &PlayerEngine::tracksChanged, this, [this] { controller_.onTracksChanged(); });
+  connect(engine_, &PlayerEngine::chaptersChanged, this, &MainWindow::onChaptersChanged);
+  connect(engine_, &PlayerEngine::loopChanged, this, [this](double start, double end) {
+    controls_->seekSlider()->setLoop(start, end);
+    if (start >= 0) stopNextEpisode();  // set at the end of the video: stay with it
+  });
   connect(engine_, &PlayerEngine::playbackRestarted, this, [this] { controller_.onSeekFinished(); });
   connect(engine_, &PlayerEngine::fileStarted, this, [this] { controller_.onFileChanged(); });
   connect(engine_, &PlayerEngine::fileLoaded, this, &MainWindow::onFileLoaded);
@@ -456,10 +465,12 @@ void MainWindow::buildMenus() {
   audioMenu_ = new GlassMenu(tr("Audio"), this);
   subtitleMenu_ = new GlassMenu(tr("Subtitles"), this);
   speedMenu_ = new GlassMenu(tr("Speed"), this);
+  chapterMenu_ = new GlassMenu(tr("Chapters"), this);
   connect(audioMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildAudioMenu);
   connect(subtitleMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSubtitleMenu);
   connect(speedMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSpeedMenu);
-  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_}) {
+  connect(chapterMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildChapterMenu);
+  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_, chapterMenu_}) {
     glass_->track(m, GlassMenu::kRadius);
     connect(m, &QMenu::aboutToHide, this, [this] { hideTimer_.start(); });
   }
@@ -593,6 +604,42 @@ void MainWindow::rebuildSpeedMenu() {
     QAction* a = addChoice(speedMenu_, group, text, current);
     connect(a, &QAction::triggered, this, [this, speed] { engine_->setSpeed(speed); });
   }
+}
+
+void MainWindow::rebuildChapterMenu() {
+  QActionGroup* group = startOver(chapterMenu_);
+  const std::vector<core::Chapter>& chapters = engine_->chapters();
+  const core::PlaybackState& state = engine_->state();
+  const std::optional<std::size_t> current = core::chapterAt(chapters, state.position);
+  const QFontMetrics metrics(chapterMenu_->font());
+  QPointer<QAction> currentAction;
+  for (std::size_t i = 0; i < chapters.size(); ++i) {
+    std::string name = core::chapterName(chapters, i);
+    const std::string number = std::to_string(i + 1);
+    if (name != "Chapter " + number) name = number + ". " + name;  // the number once is enough
+    const QString text =
+        metrics.elidedText(QString::fromStdString(name), Qt::ElideRight, kMaxChapterTextWidth);
+    const QString time =
+        QString::fromStdString(core::formatTime(chapters[i].start, state.duration >= 3600));
+    QAction* a = addChoice(chapterMenu_, group,
+                           menuText(text.toStdString()) + QLatin1Char('\t') + time, i == current);
+    if (i == current) currentAction = a;
+    connect(a, &QAction::triggered, this, [this, i] {
+      stopNextEpisode();
+      controller_.goToChapter(i);
+    });
+  }
+  // Once the menu is open: a long one scrolls to where playback is.
+  QTimer::singleShot(0, chapterMenu_, [this, currentAction] {
+    if (currentAction && chapterMenu_->isVisible()) chapterMenu_->setActiveAction(currentAction);
+  });
+}
+
+void MainWindow::onChaptersChanged() {
+  controls_->seekSlider()->setChapters(engine_->chapters());
+  // An open menu may be about the previous video by now.
+  if (chapterMenu_->isVisible()) chapterMenu_->close();
+  chapterMenu_->menuAction()->setVisible(!engine_->chapters().empty());
 }
 
 void MainWindow::openLocation(const QString& location) {
@@ -1120,7 +1167,9 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
     return;
   }
   stopSeekRepeat();  // like mpv, any other key press ends the repeat
-  if (action == core::Action::SeekBackward) stopNextEpisode();
+  if (action == core::Action::SeekBackward || action == core::Action::PreviousChapter) {
+    stopNextEpisode();
+  }
   controller_.trigger(action);
   if (isSeek(action)) {
     seekRepeatAction_ = action;
@@ -1268,14 +1317,21 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
     if (t.type == core::TrackType::Audio) audio = name;
     if (t.type == core::TrackType::Subtitle && state.subtitlesVisible) subtitles = name;
   }
+  const std::vector<core::Chapter>& chapters = engine_->chapters();
+  QString chapter;
+  if (const auto current = core::chapterAt(chapters, state.position)) {
+    chapter = tr("%1 of %2").arg(*current + 1).arg(chapters.size());
+  }
   const struct {
     GlassMenu* menu;
     Glyph glyph;
     QString title, value;
   } submenus[] = {{audioMenu_, Glyph::AudioTrack, tr("Audio"), audio},
                   {subtitleMenu_, Glyph::Subtitles, tr("Subtitles"), subtitles},
-                  {speedMenu_, Glyph::Speed, tr("Speed"), speedText(state.speed)}};
+                  {speedMenu_, Glyph::Speed, tr("Speed"), speedText(state.speed)},
+                  {chapterMenu_, Glyph::Chapters, tr("Chapters"), chapter}};
   for (const auto& s : submenus) {
+    if (s.menu == chapterMenu_ && chapters.empty()) continue;
     s.menu->setIcon(glyphIcon(s.glyph, theme::kAccentText, theme::kOnAccent));
     s.menu->setTitle(s.value.isEmpty() ? s.title : s.title + QLatin1Char('\t') + s.value);
     m->addMenu(s.menu);
@@ -1297,6 +1353,12 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
     add(Glyph::Next, tr("Next video\tN"), [this] { requestAdjacentFile(true); });
     add(Glyph::Previous, tr("Previous video\tP"), [this] { requestAdjacentFile(false); });
   }
+  add(Glyph::Repeat,
+      state.loopStart < 0 ? tr("Repeat from here\tL")
+      : state.loopEnd < 0 ? tr("Repeat up to here\tL")
+                          : tr("Stop repeating\tL"),
+      [this] { controller_.cycleLoop(); })
+      ->setEnabled(state.loaded);
   add(Glyph::AddSubtitle, tr("Load subtitle file…"), [this] { openSubtitleDialog(); })
       ->setEnabled(state.loaded);
   add(Glyph::Settings, tr("Settings…"), [this] { openSettings(); });

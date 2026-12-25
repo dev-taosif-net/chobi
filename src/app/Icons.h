@@ -13,6 +13,8 @@ enum class Glyph {
   Muted,
   AudioTrack,
   Subtitles,
+  Chapters,
+  Repeat,
   Fullscreen,
   ExitFullscreen,
   Settings,
