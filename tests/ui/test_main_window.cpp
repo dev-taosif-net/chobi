@@ -474,6 +474,30 @@ class MainWindowTest : public QObject {
     QTRY_VERIFY(!window->isVisible());
   }
 
+  // Paused in fullscreen, the bars go too, and a mouse move or leaving fullscreen brings them back.
+  // In a window they stay while paused.
+  void barsHideWhilePausedInFullscreenOnly() {
+    openAndLoad(makeFolder("paused", {"clip.mkv"}).first());
+    engine->setPaused(true);
+    window->setFullscreen(true);
+    QTRY_VERIFY(window->titleBarVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 10000);
+    QVERIFY(!window->titleBarVisible());
+
+    const QPointF middle = window->rect().center();
+    QMouseEvent move(QEvent::MouseMove, middle, window->mapToGlobal(middle), Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(window, &move);
+    QVERIFY(window->controlsVisible());
+    QVERIFY(window->titleBarVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 10000);
+
+    window->setFullscreen(false);
+    QTRY_VERIFY(window->controlsVisible());
+    QTest::qWait(3000);  // longer than the bars take to hide
+    QVERIFY(window->controlsVisible());
+  }
+
   // A title comes out of the file. "<img src=//server/x>" in it must stay text.
   void titleIsNeverRichText() {
     const QString title = QStringLiteral("<img src='file:///x.png'> Tom & Jerry");

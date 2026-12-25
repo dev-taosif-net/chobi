@@ -131,6 +131,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void persistSettings();
   void showControls();
   void maybeHideControls();
+  bool controlsMayHide() const;
   void updateFullscreenControls();
   void setTitleBarVisible(bool visible);
   void setOsdText(const QString& text);

@@ -322,8 +322,8 @@ void MainWindow::connectEngine() {
   connect(engine_, &PlayerEngine::pausedChanged, this, [this](bool paused) {
     controls_->setPaused(paused);
     if (paused) {
-      showControls();
       hideTimer_.stop();
+      showControls();
       lookForNextEpisode();
     } else {
       stopNextEpisode();  // replayed
@@ -907,13 +907,19 @@ void MainWindow::showControls() {
   updateSubtitleFloor();
   video_->unsetCursor();
   unsetCursor();
-  if (!engine_->state().paused && engine_->state().loaded) hideTimer_.start();
+  if (controlsMayHide()) hideTimer_.start();
+}
+
+// In fullscreen also while paused, so the whole picture can be seen.
+bool MainWindow::controlsMayHide() const {
+  const core::PlaybackState& s = engine_->state();
+  return s.loaded && (!s.paused || isFullscreen());
 }
 
 void MainWindow::maybeHideControls() {
-  const core::PlaybackState& s = engine_->state();
-  if (!s.loaded || s.paused) return;
-  if (controls_->underMouse() || titleBar_->underMouse() || controls_->isInteracting() ||
+  if (!controlsMayHide()) return;
+  if (!nextBar_->isHidden() ||  // it sits on top of the control bar
+      controls_->underMouse() || titleBar_->underMouse() || controls_->isInteracting() ||
       QApplication::activePopupWidget()) {
     hideTimer_.start();
     return;
@@ -927,6 +933,8 @@ void MainWindow::maybeHideControls() {
 
 void MainWindow::updateFullscreenControls() {
   controls_->setFullscreen(isFullscreen());
+  if (controls_->isHidden() && !controlsMayHide()) showControls();  // left fullscreen while paused
+  if (!controls_->isHidden() && controlsMayHide()) hideTimer_.start();
   setTitleBarVisible(isFullscreen() && controls_->isVisible());
 }
 
