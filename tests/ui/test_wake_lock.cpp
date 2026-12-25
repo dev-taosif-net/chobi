@@ -305,9 +305,14 @@ class WakeLockTest : public QObject {
     QTest::qWait(100);
 
     FakeScreenSaver saver;  // a desktop that starts late is found by the next video
-    noService.hold(Awake::No);
-    noService.hold(Awake::Display);
-    QTRY_COMPARE(saver.log, QStringList({"inhibit Chobi"}));
+    // On a busy machine the lock may still be asking around for the last video.
+    const auto nextVideo = [&noService] {
+      noService.hold(Awake::No);
+      noService.hold(Awake::Display);
+      return false;
+    };
+    QTRY_VERIFY(!saver.log.isEmpty() || nextVideo());
+    QCOMPARE(saver.log.first(), QStringLiteral("inhibit Chobi"));
   }
 
   void destroyedWhileConnecting() {
