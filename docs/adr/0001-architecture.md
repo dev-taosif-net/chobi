@@ -52,8 +52,9 @@ disputed facts were then checked against upstream source and documentation:
   initialization only the render-thread-safe client API is used (`*_async`, `observe_property`,
   `wait_event(0)`). Rendering never blocks (`BLOCK_FOR_TARGET_TIME=0` with
   `video-timing-offset=0`). State comes from observed properties; there are no polling timers.
-- **Subtitles:** mpv's `sub-auto` is off. `SubtitleFinder` runs on a worker thread with one
-  non-recursive directory listing. Matches are bound to the exact `loadfile` (via its playlist
+- **Subtitles:** mpv's `sub-auto` is off. `SubtitleFinder` runs on a worker thread and lists
+  the video's folder, a `Subs`/`Subtitles`/`Sub` folder in it, and the one in there that has the
+  video's name; nothing deeper. Matches are bound to the exact `loadfile` (via its playlist
   entry id), so rapid file switching can never attach one video's subtitles to another.
 - **License:** GPL-3.0-or-later (compatible with GPL libmpv builds and LGPL Qt).
 

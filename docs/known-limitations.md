@@ -57,7 +57,10 @@
 
 ## Subtitles
 
-- Auto-discovery only looks in the video's own folder (no `Subs/` subfolder scan yet).
+- Besides the video's own folder, only a `Subs`, `Subtitles` or `Sub` folder in it is searched, and a
+  folder with the video's name inside that one.
+- Subtitles named only by their language (`English.srt`) are used when the folder holds a single
+  video, or when they are in a folder with the video's name.
 - Bijoy/SutonnyMJ "ASCII" Bangla subtitles are not Unicode and render as Latin gibberish.
 - Language tags in filenames must be ISO 639-1/639-2 codes or common English names
   (`Movie.en.srt`, `Movie.ben.srt`, `Movie.Bangla.srt`). Other tags are deliberately rejected so an
@@ -68,6 +71,26 @@
   edge of the picture or the control bar, and look soft.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
   package grants host read access.
+
+## Sound
+
+- Volume boost without night mode can distort loud scenes.
+- Night mode also raises background noise in quiet scenes.
+
+## Chapters and repeating a section
+
+- With very many chapters the seek bar shows only some of the marks. The Chapters menu lists all.
+- A section can't be repeated in streams that can't seek freely, such as live streams. It is at least
+  1 second long and is forgotten when another file opens.
+
+## Media keys and controls
+
+- If another player is active as well, the system decides which one gets the media keys.
+- Windows may show "Unknown app" next to the media controls for the portable version, which has no
+  Start menu entry.
+- On Wayland, bringing Chobi forward from the desktop's media controls may only mark its window as
+  wanting attention.
+- Media keys have not been tried with real keyboards and headphones on every platform yet.
 
 ## Next episode
 
@@ -94,6 +117,10 @@
 - Saved positions last 7 days after the video was last watched, then they are removed.
 - Deleted videos are detected at the next start: moving or renaming a video looks the same as
   deleting it, so its position is forgotten too.
+- The start screen lists only videos that are there right now. One on an unplugged drive shows up
+  again the next time Chobi starts with the drive connected.
+- Videos last watched with 0.6 or older show no progress until they are played again: their length
+  wasn't saved.
 - If a video's whole folder is missing at start (unplugged USB drive, offline network share),
   its position is kept (it may come back) and only the 7-day expiry applies.
 
