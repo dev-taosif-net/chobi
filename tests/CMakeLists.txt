@@ -11,7 +11,7 @@ function(chobi_add_test name)
   add_test(NAME ${name} COMMAND ${T_WRAPPER} $<TARGET_FILE:${name}>)
   set_tests_properties(${name} PROPERTIES
     LABELS "${T_LABELS}"
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")  # or Windows CI shows no output
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
