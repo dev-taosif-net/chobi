@@ -174,6 +174,37 @@ std::string normalizeLanguage(std::string_view token) {
   return parseLanguageTag(token, &tag) ? tag.primary : std::string();
 }
 
+bool isUnknownLanguage(std::string_view code) {
+  const std::string lower = toLowerAscii(code);
+  return lower.empty() || lower == "und" || lower == "mis" || lower == "mul" || lower == "zxx";
+}
+
+std::string languageKey(std::string_view tag) {
+  LanguageTag parsed;
+  if (parseLanguageTag(tag, &parsed)) return parsed.full;
+  // An unlisted language, or a listed one with subtags we don't parse.
+  const std::string primary = toLowerAscii(tag.substr(0, tag.find_first_of("-_")));
+  if (std::string known = primaryCode(primary); !known.empty()) return known;
+  return primary.size() == 3 && isAlpha(primary) && !isUnknownLanguage(primary) ? primary
+                                                                               : std::string();
+}
+
+bool sameLanguage(std::string_view a, std::string_view b) {
+  const std::string keyA = languageKey(a), keyB = languageKey(b);
+  return !keyA.empty() && keyA.substr(0, keyA.find('-')) == keyB.substr(0, keyB.find('-'));
+}
+
+std::vector<std::string> languageCodes(std::string_view key) {
+  std::vector<std::string> out;
+  if (key.empty()) return out;
+  out.emplace_back(key);
+  const std::string_view primary = key.substr(0, key.find('-'));
+  for (const auto& [code, language] : kIso6392) {
+    if (language == primary) out.emplace_back(code);
+  }
+  return out;
+}
+
 std::string languageDisplayName(std::string_view code) {
   const std::string lower = toLowerAscii(code);
   LanguageTag tag;

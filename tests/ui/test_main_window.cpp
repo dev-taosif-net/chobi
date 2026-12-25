@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QMenu>
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QThreadPool>
@@ -602,6 +603,84 @@ class MainWindowTest : public QObject {
     const AppSettings next = store->load();
     QCOMPARE(next.volume, 86.0);
     QCOMPARE(next.startupVolume(), 86.0);  // the next session's engine starts at 86
+  }
+
+  // --- Remembered audio language ------------------------------------------------------------
+
+  static chobi::core::Track audio(std::int64_t id, const char* language, const char* title = "") {
+    chobi::core::Track t;
+    t.id = id;
+    t.type = chobi::core::TrackType::Audio;
+    t.language = language;
+    t.title = title;
+    t.selected = id == 1;
+    return t;
+  }
+
+  QString savedLanguage() {
+    QThreadPool::globalInstance()->waitForDone();
+    return store->load().audioLanguage;
+  }
+
+  // Picks an entry of the control bar's audio menu, as a click does.
+  void pickInAudioMenu(int index) {
+    QMenu* menu = nullptr;
+    for (QMenu* m : window->findChildren<QMenu*>()) {
+      if (m->title() == QStringLiteral("Audio")) menu = m;
+    }
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    QVERIFY(menu->actions().size() > index);
+    menu->actions().at(index)->trigger();
+  }
+
+  void audioLanguageRememberedAcrossSessions() {
+    const QString video = dir.filePath("dual.mkv");
+    touch(video);
+    engine->t = {audio(1, "eng"), audio(2, "hin"), audio(3, "ben")};
+    openAndLoad(video);
+    emit engine->tracksChanged();
+    QVERIFY(engine->audioLanguage.empty());  // the automatic selection is not a choice
+    QVERIFY(savedLanguage().isEmpty());
+
+    QTest::keyClick(window, Qt::Key_A);
+    QCOMPARE(engine->audioLanguage, std::string("hi"));  // later files in this session
+    QCOMPARE(savedLanguage(), QStringLiteral("hi"));     // on disk before the window closes
+    pickInAudioMenu(2);
+    QVERIFY(engine->t[2].selected);
+    QCOMPARE(engine->audioLanguage, std::string("bn"));
+    QCOMPARE(savedLanguage(), QStringLiteral("bn"));
+
+    window->close();
+    QCOMPARE(savedLanguage(), QStringLiteral("bn"));
+    engine->audioLanguage.clear();
+    createWindow(store->load());  // the next session
+    QCOMPARE(engine->audioLanguage, std::string("bn"));
+  }
+
+  void tracksWithoutALanguageKeepTheRememberedOne() {
+    AppSettings s;
+    s.audioLanguage = QStringLiteral("hi");
+    store->saveAudioLanguage(s.audioLanguage);
+    createWindow(s);
+    const QString video = dir.filePath("untagged.mkv");
+    touch(video);
+    engine->t = {audio(1, "eng"), audio(2, "und"), audio(3, ""), audio(4, "eng", "Commentary")};
+    openAndLoad(video);
+    for (int i : {1, 2, 3}) {
+      pickInAudioMenu(i);
+      QVERIFY(engine->t[static_cast<std::size_t>(i)].selected);
+      QCOMPARE(engine->audioLanguage, std::string("hi"));
+      QCOMPARE(savedLanguage(), QStringLiteral("hi"));
+    }
+  }
+
+  void otherSettingsNeverUndoTheAudioLanguage() {
+    // Another window chose Hindi after this one had started; then this one saves its settings.
+    SettingsStore(store->filePath()).saveAudioLanguage(QStringLiteral("hi"));
+    window->applySettings(AppSettings{});
+    window->close();
+    QCOMPARE(savedLanguage(), QStringLiteral("hi"));
   }
 
   void volumeNotRememberedWhenOff() {

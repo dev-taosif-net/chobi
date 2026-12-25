@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v3"
+stamp=".generated-v4"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -48,6 +48,22 @@ try multi_audio.mkv "${SRC_V[@]}" \
   -c:a:0 aac -ac:a:0 2 -c:a:1 ac3 -c:a:2 libopus -ac:a:2 1 \
   -metadata:s:a:0 language=eng -metadata:s:a:1 language=ben -metadata:s:a:1 "title=Bangla dub" \
   -shortest multi_audio.mkv
+
+# --- Remembered audio language: English first and default, Hindi in different roles -----------
+dub() {  # dub NAME "LANGUAGE|TITLE|CHANNELS"...: a short clip with these audio tracks
+  local name="$1" args=() maps=(-map 0:v) meta=() i=0 language title channels spec; shift
+  for spec in "$@"; do
+    IFS='|' read -r language title channels <<<"$spec"
+    args+=("${SRC_A[@]}"); maps+=(-map "$((i + 1)):a")
+    meta+=("-metadata:s:a:$i" "language=$language" "-metadata:s:a:$i" "title=$title" "-ac:a:$i" "$channels")
+    i=$((i + 1))
+  done
+  try "$name" "${SMALL_V[@]}" "${args[@]}" -t 4 "${maps[@]}" -c:v libx264 -preset veryfast \
+    -pix_fmt yuv420p -c:a aac "${meta[@]}" -shortest "$name"
+}
+dub dubs.mkv "eng||2" "hin|Director's Commentary|2" "hin|Stereo|2" "hin|Surround|6"
+dub dub_region.mkv "eng||2" "hi-IN||2"
+dub commentary_only.mkv "eng||2" "hin|Commentary|2"
 
 # --- Format coverage (one small clip per container/codec family) ---------------------------
 try hevc.mkv "${SMALL_V[@]}" -t 2 -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p hevc.mkv

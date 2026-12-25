@@ -4,6 +4,7 @@
 add_library(chobi_core STATIC
   core/KeyMap.cpp
   core/Version.cpp
+  core/AudioChoice.cpp
   core/Language.cpp
   core/MediaFormats.cpp
   core/PlaybackController.cpp

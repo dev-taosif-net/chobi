@@ -38,6 +38,14 @@
   partial MKV/TS files play up to the downloaded part.
 - No youtube-dl/yt-dlp integration (by design: no helper processes).
 
+## Audio language
+
+- Chobi remembers one audio language, the last one picked, for all videos.
+- Commentary tracks are recognized by their title ("Commentary", "Commentaire"…), because mpv
+  doesn't report the container's commentary flag. An untitled one counts as normal audio.
+- Audio tracks without a language tag can't be matched. A picked one stays selected only for
+  following files with the same tracks, and until Chobi is closed.
+
 ## Subtitles
 
 - Auto-discovery only looks in the video's own folder (no `Subs/` subfolder scan yet).

@@ -220,6 +220,10 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   connect(titleBar_, &TitleBar::closeClicked, this, &MainWindow::close);
   controls_->setVolume(engine_->state().volume);  // e.g. the remembered volume
 
+  if (!settings_.audioLanguage.isEmpty()) {
+    engine_->setAudioLanguage(settings_.audioLanguage.toStdString());
+  }
+
   connectEngine();
   connectUpdater();
   if (instance_) {
@@ -376,7 +380,7 @@ void MainWindow::rebuildAudioMenu() {
         QString::fromStdString(core::trackLabel(t)));
     QAction* a = addChoice(audioMenu_, group, text, t.selected);
     const std::int64_t id = t.id;
-    connect(a, &QAction::triggered, this, [this, id] { engine_->selectAudioTrack(id); });
+    connect(a, &QAction::triggered, this, [this, id] { controller_.chooseAudioTrack(id); });
   }
   if (index == 0) audioMenu_->addAction(tr("No audio tracks"))->setEnabled(false);
 }
@@ -567,9 +571,20 @@ void MainWindow::persistSettings() {
   QThreadPool::globalInstance()->start([store, snapshot] { store->save(snapshot); });
 }
 
+void MainWindow::rememberAudioLanguage(const std::string& language) {
+  const QString value = QString::fromStdString(language);
+  if (value == settings_.audioLanguage) return;
+  settings_.audioLanguage = value;
+  if (!settingsStore_) return;
+  std::shared_ptr<SettingsStore> store = settingsStore_;
+  QThreadPool::globalInstance()->start([store, value] { store->saveAudioLanguage(value); });
+}
+
 void MainWindow::applySettings(const AppSettings& settings) {
   const bool resumeTurnedOn = settings.resumePlayback && !settings_.resumePlayback;
+  const QString audioLanguage = settings_.audioLanguage;  // not one of the dialog's options
   settings_ = settings;
+  settings_.audioLanguage = audioLanguage;
   settings_.volume = engine_->state().volume;
   persistSettings();
   // Turning resume on mid-video: start tracking the current file from now on.

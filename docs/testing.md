@@ -13,12 +13,13 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
 | `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
-| `test_language`, `test_track_label` | Language-tag parsing, labels with missing metadata |
+| `test_language`, `test_track_label` | Language-tag parsing and comparison (`hi`, `hin`, `hi-IN`), labels with missing metadata |
+| `test_audio_choice` | Remembered audio language: which picks count, when a pick may carry over to the next file, never a commentary |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
-| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), settings file round trip, settings dialog |
+| `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), audio language remembered when picked (key and menu) and kept by untagged tracks, commentaries and other windows, settings file round trip, settings dialog |
 | `test_seek_slider` | A click seeks exactly once, a drag scrubs by keyframe, the time under the mouse is what a click there seeks to |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
-| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
+| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
 
@@ -51,6 +52,8 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 
 **Tracks and subtitles**
 - [ ] Multi-audio MKV: menu lists language, codec, channels; switching keeps position
+- [ ] Dual-audio film: pick the second language, open another dual-audio film: it starts in that
+      language. Restart Chobi and open a third: same. A film without that language has sound too
 - [ ] Folder with `Movie.srt`, `Movie.en.srt`, `Movie.bn.srt`, `Other.srt`: three listed, `Other` not
 - [ ] Bangla subtitle renders with correct conjuncts (e.g. "বাংলা", "ক্ষ")
 - [ ] Subtitles → Off, then S: subtitles come back

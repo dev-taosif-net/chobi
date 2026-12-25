@@ -68,6 +68,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void requestQuit() override;
   void showMessage(const std::string& text) override;
   void showPosition() override;
+  void rememberAudioLanguage(const std::string& language) override;
 
   // Introspection for tests.
   QString currentLocation() const { return currentLocation_; }

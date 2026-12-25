@@ -54,6 +54,9 @@ class IPlayerEngine {
   virtual void setMuted(bool muted) = 0;
   virtual void setSpeed(double speed) = 0;
   virtual void selectAudioTrack(std::int64_t id) = 0;
+  // Files opened from now on start with an audio track in this language (a core::languageKey)
+  // if they have one, never with a commentary because of it. "": each file's own default.
+  virtual void setAudioLanguage(const std::string& language) = 0;
   virtual void selectSubtitleTrack(std::int64_t id) = 0;  // 0 disables subtitles
   virtual void setSubtitlesVisible(bool visible) = 0;
   virtual void addSubtitleFile(const std::string& path, bool select, const std::string& title,

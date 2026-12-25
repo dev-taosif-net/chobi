@@ -4,6 +4,7 @@
 #include <QMutexLocker>
 #include <QSettings>
 
+#include "core/Language.h"
 #include "core/PlaybackController.h"
 
 namespace chobi {
@@ -12,6 +13,7 @@ namespace {
 constexpr char kResume[] = "playback/resume";
 constexpr char kRememberVolume[] = "audio/rememberVolume";
 constexpr char kVolume[] = "audio/volume";
+constexpr char kAudioLanguage[] = "audio/language";
 constexpr char kCheckForUpdates[] = "updates/autoCheck";
 constexpr char kLastUpdateCheck[] = "updates/lastCheck";
 
@@ -30,6 +32,8 @@ AppSettings SettingsStore::load() const {
   bool ok = false;
   const double volume = ini.value(kVolume, s.volume).toDouble(&ok);
   if (ok) s.volume = core::clampVolume(volume);
+  s.audioLanguage = QString::fromStdString(
+      core::languageKey(ini.value(kAudioLanguage).toString().toStdString()));
   s.checkForUpdates = ini.value(kCheckForUpdates, s.checkForUpdates).toBool();
   s.lastUpdateCheck = ini.value(kLastUpdateCheck, s.lastUpdateCheck).toLongLong();
   return s;
@@ -43,6 +47,13 @@ void SettingsStore::save(const AppSettings& s) {
   ini.setValue(kVolume, core::clampVolume(s.volume));
   ini.setValue(kCheckForUpdates, s.checkForUpdates);
   ini.setValue(kLastUpdateCheck, s.lastUpdateCheck);
+  ini.sync();
+}
+
+void SettingsStore::saveAudioLanguage(const QString& language) {
+  QMutexLocker lock(&mutex_);
+  QSettings ini(path_, QSettings::IniFormat);
+  ini.setValue(kAudioLanguage, language);
   ini.sync();
 }
 

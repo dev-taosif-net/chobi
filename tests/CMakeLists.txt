@@ -15,7 +15,7 @@ function(chobi_add_test name)
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t language subtitle_finder keymap playback_controller resume_store time_format track_label
+foreach(t language audio_choice subtitle_finder keymap playback_controller resume_store time_format track_label
           version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()

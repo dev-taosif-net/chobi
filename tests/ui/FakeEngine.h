@@ -22,6 +22,7 @@ class FakeEngine final : public chobi::PlayerEngine {
   std::vector<Opened> opened;
   std::vector<double> seeks;
   int subtitleFloor = 100;
+  std::string audioLanguage;
 
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
@@ -56,6 +57,7 @@ class FakeEngine final : public chobi::PlayerEngine {
     }
     emit tracksChanged();
   }
+  void setAudioLanguage(const std::string& language) override { audioLanguage = language; }
   void selectSubtitleTrack(std::int64_t id) override {
     for (auto& x : t) {
       if (x.type == chobi::core::TrackType::Subtitle) x.selected = x.id == id;
