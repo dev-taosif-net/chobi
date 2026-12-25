@@ -22,6 +22,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   you like. The delay is for the current video only; the size is remembered.
 - **Chapters:** marks and names on the seek bar, a list in the menu, keys to jump. Any section can be
   repeated.
+- **Fill screen**, other aspect ratios and zoom; **screenshots** with subtitles; a **mini player** in
+  the corner of the screen, and always on top.
 - **Night mode** makes quiet dialogue louder and loud scenes quieter; **volume boost** adds up to
   12 dB for quiet films.
 - **Media keys** on keyboards and headphones, and the desktop's media controls (Windows media panel,
@@ -61,6 +63,10 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | Backspace | Pause, leave fullscreen, then minimize |
 | F, Enter | Toggle fullscreen (double-click also works) |
 | M | Mute |
+| W | Fill the screen: cut the picture's edges off instead of showing black bars |
+| C | Screenshot, saved in `Pictures/Chobi` |
+| I | Mini player |
+| T | Always on top (not on Wayland) |
 | D | Night mode on / off |
 | [ / ] | Slower / faster (0.5× to 2×) |
 | \ | Normal speed |
@@ -77,7 +83,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | Ctrl+Q | Quit |
 
 The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
-subtitles, speed, chapters, repeat, next and previous video, settings).
+subtitles, speed, chapters, picture, repeat, screenshot, mini player, next and previous video, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the

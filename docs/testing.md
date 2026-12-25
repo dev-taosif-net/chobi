@@ -21,6 +21,7 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_chapter`, `test_now_playing` | Which chapter comes next or before; what the desktop is told about the video, and when |
 | `test_media_controls` | Linux: MPRIS through a client's own connection on a private bus (properties, methods, signals, name taken, slow or no bus). Windows: the controls come and go safely |
 | `test_media_session` | Media keys and controls with the real window and a fake desktop; no key press counts twice |
+| `test_mini_player`, `test_picture_fit`, `test_screenshot_name` | Where the mini player goes and how large it is; aspect ratios and what fill screen and zoom cut off; file names that are safe everywhere |
 | `test_seek_slider` | A click seeks exactly once, a drag scrubs by keyframe, the time under the mouse is what a click there seeks to |
 | `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
 | `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
@@ -89,6 +90,20 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
       again to the one before
 - [ ] L, wait, L: the section repeats and shows on the seek bar. Click past it: playback goes on
 - [ ] L near the end of an episode and again during the countdown: it repeats, no next episode
+
+**Picture and window** (Windows first)
+- [ ] T in a normal, a maximized and a fullscreen window: no black flash, Chobi stays above others; T
+      again ends it
+- [ ] I from a normal, a maximized and a fullscreen window: the mini player sits in the corner above
+      the taskbar; I, F and a double-click each bring back what was before
+- [ ] In the mini player: minimize and restore, next video of another shape, close. Again on a second
+      monitor with different scaling
+- [ ] W with a 21:9 film on a 16:9 screen and the other way round, with SRT, ASS and PGS subtitles,
+      in and out of fullscreen
+- [ ] Aspect ratio and zoom go back to normal with the next video; fill screen stays
+- [ ] C several times quickly, on a film with a Bangla name, on a 10-bit film and on a stream; quit
+      right after C
+- [ ] With `Pictures/Chobi` read-only, C says that it could not save
 
 **Sound and speed**
 - [ ] A 5.1 film on stereo speakers: D during dialogue and during an explosion makes no gap, jump or

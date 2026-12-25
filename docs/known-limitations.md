@@ -83,6 +83,13 @@
 - A section can't be repeated in streams that can't seek freely, such as live streams. It is at least
   1 second long and is forgotten when another file opens.
 
+## Picture, screenshots and mini player
+
+- On Wayland, programs can't keep themselves on top or choose their place. Always on top isn't
+  available there, and the mini player opens where the desktop puts it.
+- Screenshots have the video's own size, without fill screen or zoom.
+- Zoom always goes to the middle of the picture.
+
 ## Media keys and controls
 
 - If another player is active as well, the system decides which one gets the media keys.

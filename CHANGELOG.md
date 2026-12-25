@@ -18,6 +18,13 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **Repeat a section.** Press L where it starts and L again where it ends; L once more stops it.
 - **Subtitles in a `Subs`, `Subtitles` or `Sub` folder** next to the video are found, including
   `2_English.srt` and a folder for each episode.
+- **Fill screen (W)** cuts off the edges of the picture to get rid of black bars, for example with a
+  wide film on a wide monitor. Subtitles stay visible.
+- **A Picture menu** with other aspect ratios and zoom up to 300%. Both go back to normal with the
+  next video.
+- **Screenshots (C)** save the picture, with its subtitles, in the Chobi folder in your Pictures.
+- **Mini player (I):** a small window in the corner of the screen. I, F or a double-click go back.
+- **Always on top (T)** keeps Chobi above other windows (not on Wayland, which doesn't allow it).
 - **Night mode (D):** quiet dialogue louder, loud scenes quieter. Chobi remembers it.
 - **Volume boost** in the audio menu: up to +12 dB for quiet films, until you close Chobi.
 - **Speed keys:** `[` slower, `]` faster, `\` normal.
@@ -34,6 +41,7 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
   had stopped.
 - An offline network drive can no longer keep Chobi from opening a video on computers with one
   processor core.
+- The icon of a menu entry that is off no longer looks as if it were on.
 - The title no longer shows the previous video's name while the next one is opening, and an error of
   the previous video no longer counts as one of the next.
 
