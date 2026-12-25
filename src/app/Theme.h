@@ -21,7 +21,7 @@ inline constexpr QColor kDimText{0xcb, 0xd6, 0xde};
 inline constexpr QColor kSurface{0x11, 0x18, 0x20};      // solid chrome: title bar, plain dialogs
 inline constexpr QColor kDanger{0xc4, 0x2b, 0x1c};
 inline constexpr QColor kBarTint{16, 24, 32, 168};       // glass over the picture
-inline constexpr QColor kPanelTint{18, 26, 35, 200};     // glass that carries more text: menus
+inline constexpr QColor kPanelTint{18, 26, 35, 250};     // menus: text, often over things that are not blurred
 inline constexpr QColor kDialogTint{18, 26, 35, 226};
 inline constexpr QColor kInset{255, 255, 255, 20};       // a group inside a glass panel
 inline constexpr QColor kHover{255, 255, 255, 36};
