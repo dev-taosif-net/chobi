@@ -49,6 +49,20 @@ class MediaSessionTest : public QObject {
 
   void press(Action action) { emit controls->triggered(action); }
 
+  // QTest::keyClick() aborts on media keys with Qt 6.8.
+  void keyDown(int key) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+    QApplication::sendEvent(window.get(), &event);
+  }
+  void keyUp(int key) {
+    QKeyEvent event(QEvent::KeyRelease, key, Qt::NoModifier);
+    QApplication::sendEvent(window.get(), &event);
+  }
+  void keyClick(int key) {
+    keyDown(key);
+    keyUp(key);
+  }
+
  private slots:
   void initTestCase() {
     for (const char* name : {"Show S01E01.mkv", "Show S01E02.mkv", "Show S01E03.mkv"}) {
@@ -220,7 +234,7 @@ class MediaSessionTest : public QObject {
       case 0: press(Action::Pause); break;
       case 1: press(Action::Stop); break;
       case 2: emit controls->seekToRequested(40); break;
-      default: QTest::keyClick(window.get(), Qt::Key(key));
+      default: keyClick(key);
     }
     waitForBackground();
     QTest::qWait(50);
@@ -322,13 +336,13 @@ class MediaSessionTest : public QObject {
     QFETCH(int, key);
     openAndLoad(videos[0]);
     // Nobody else takes the keys: the window does. Holding one down doesn't flicker.
-    QTest::keyPress(window.get(), Qt::Key(key));
+    keyDown(key);
     QVERIFY(engine->s.paused);
     QKeyEvent held(QEvent::KeyPress, key, Qt::NoModifier, QString(), true);
     QApplication::sendEvent(window.get(), &held);
     QVERIFY(engine->s.paused);
-    QTest::keyRelease(window.get(), Qt::Key(key));
-    QTest::keyClick(window.get(), Qt::Key(key));
+    keyUp(key);
+    keyClick(key);
     QVERIFY(!engine->s.paused);
 
     controls->keys = true;
@@ -344,18 +358,18 @@ class MediaSessionTest : public QObject {
 
   void keysInTheWindow() {
     openAndLoad(videos[1]);
-    QTest::keyClick(window.get(), Qt::Key_MediaPause);
+    keyClick(Qt::Key_MediaPause);
     QVERIFY(engine->s.paused);
-    QTest::keyClick(window.get(), Qt::Key_MediaPause);
+    keyClick(Qt::Key_MediaPause);
     QVERIFY(engine->s.paused);
     engine->setPaused(false);
-    QTest::keyClick(window.get(), Qt::Key_MediaStop);
+    keyClick(Qt::Key_MediaStop);
     QVERIFY(engine->s.paused);
     QCOMPARE(engine->seeks, std::vector<double>{0});
-    QTest::keyClick(window.get(), Qt::Key_MediaNext);
+    keyClick(Qt::Key_MediaNext);
     QTRY_COMPARE(lastOpened(), videos[2]);
     engine->finishLoading(100);
-    QTest::keyClick(window.get(), Qt::Key_MediaPrevious);
+    keyClick(Qt::Key_MediaPrevious);
     QTRY_COMPARE(lastOpened(), videos[1]);
   }
 
@@ -366,7 +380,7 @@ class MediaSessionTest : public QObject {
     window->openLocation(videos[0]);
     QTRY_COMPARE(probed.size(), 1);
     engine->finishLoading(100);
-    QTest::keyClick(window.get(), Qt::Key_MediaPlay);
+    keyClick(Qt::Key_MediaPlay);
     QVERIFY(engine->s.paused);
   }
 
