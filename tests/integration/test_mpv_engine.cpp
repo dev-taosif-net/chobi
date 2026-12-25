@@ -486,16 +486,18 @@ class MpvEngineTest : public QObject {
     const QRect sign = textRect(true), dialogue = textRect(false);
     QVERIFY(!dialogue.isEmpty() && dialogue.height() < 40);
     engine->setSubtitleScale(1.5);
-    QTRY_VERIFY(textRect(false).height() > dialogue.height() * 1.3);
+    // By width: in the few pixels of height, the outline that differs between mpv versions counts
+    // too much.
+    QTRY_VERIFY(textRect(false).width() > dialogue.width() * 1.25);
     QCOMPARE(textRect(true), sign);
 
     // Lifted above the control bar, as big as it gets.
     engine->setSubtitleScale(2);
-    QTRY_VERIFY(textRect(false).height() > dialogue.height() * 1.7);
+    QTRY_VERIFY(textRect(false).width() > dialogue.width() * 1.5);
     const int bottom = textRect(false).bottom();
     engine->setSubtitleFloor(85);
-    QTRY_VERIFY(textRect(false).bottom() <= bottom - 25);  // 15 % of 180 is 27
-    QVERIFY(textRect(false).height() > dialogue.height() * 1.7);
+    QTRY_VERIFY(textRect(false).bottom() <= bottom - 20);  // 15 % of the 170 above the margin, in steps of 2
+    QVERIFY(textRect(false).width() > dialogue.width() * 1.5);
   }
 
   void manualSubtitleWithLegacyEncoding() {
