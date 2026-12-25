@@ -12,6 +12,7 @@ namespace {
 struct RecordingEngine : IPlayerEngine {
   PlaybackState s;
   std::vector<Track> t;
+  std::vector<Chapter> c;
   std::vector<std::string> log;
 
   void open(const std::string& p, double, std::vector<SubtitleFile>) override {
@@ -46,8 +47,19 @@ struct RecordingEngine : IPlayerEngine {
   void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
   void setSubtitleScale(double v) override { s.subtitleScale = v; }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
+  void setLoop(double start, double end) override {
+    s.loopStart = start;
+    s.loopEnd = end;
+  }
+  void setFillScreen(bool v) override { s.fillScreen = v; }
+  void setAspectRatio(double v) override { s.aspectRatio = v; }
+  void setZoom(double v) override { s.zoom = v; }
+  void setVolumeBoost(double v) override { s.volumeBoost = v; }
+  void setNightMode(bool v) override { s.nightMode = v; }
+  void takeScreenshot(const std::string& p) override { log.push_back("screenshot " + p); }
   const PlaybackState& state() const override { return s; }
   const std::vector<Track>& tracks() const override { return t; }
+  const std::vector<Chapter>& chapters() const override { return c; }
 };
 
 struct RecordingWindow : IWindowController {

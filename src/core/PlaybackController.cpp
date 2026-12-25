@@ -71,6 +71,20 @@ void PlaybackController::trigger(Action action) {
     case Action::NextFile: window_.requestAdjacentFile(true); break;
     case Action::PreviousFile: window_.requestAdjacentFile(false); break;
     case Action::Quit: window_.requestQuit(); break;
+    // chapters and loop
+    case Action::NextChapter: break;
+    case Action::PreviousChapter: break;
+    case Action::LoopSection: break;
+    // speed and sound
+    case Action::Slower: break;
+    case Action::Faster: break;
+    case Action::NormalSpeed: break;
+    case Action::ToggleNightMode: break;
+    // picture and window
+    case Action::ToggleFillScreen: break;
+    case Action::TakeScreenshot: break;
+    case Action::ToggleAlwaysOnTop: break;
+    case Action::ToggleMiniPlayer: break;
     case Action::None: break;
   }
 }

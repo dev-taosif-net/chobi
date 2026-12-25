@@ -38,6 +38,14 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void eofReachedChanged(bool eof);
   void bufferingChanged(bool buffering);
   void tracksChanged();
+  void chaptersChanged();
+  void loopChanged(double start, double end);
+  void fillScreenChanged(bool fill);
+  void aspectRatioChanged(double ratio);
+  void zoomChanged(double zoom);
+  void volumeBoostChanged(double decibels);
+  void nightModeChanged(bool on);
+  void screenshotFinished(const QString& path, bool saved);
   void mediaTitleChanged(const QString& title);
   void hwdecChanged(const QString& hwdec);
   void warningRaised(const QString& message);

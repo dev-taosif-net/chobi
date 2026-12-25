@@ -39,6 +39,17 @@ class KeyMapTest : public QObject {
     QTest::newRow("PageDown") << Key::PageDown << false << Action::NextFile;
     QTest::newRow("P") << Key::P << false << Action::PreviousFile;
     QTest::newRow("PageUp") << Key::PageUp << false << Action::PreviousFile;
+    QTest::newRow("Ctrl+Right") << Key::Right << true << Action::NextChapter;
+    QTest::newRow("Ctrl+Left") << Key::Left << true << Action::PreviousChapter;
+    QTest::newRow("L") << Key::L << false << Action::LoopSection;
+    QTest::newRow("[") << Key::BracketLeft << false << Action::Slower;
+    QTest::newRow("]") << Key::BracketRight << false << Action::Faster;
+    QTest::newRow("\\") << Key::Backslash << false << Action::NormalSpeed;
+    QTest::newRow("D") << Key::D << false << Action::ToggleNightMode;
+    QTest::newRow("W") << Key::W << false << Action::ToggleFillScreen;
+    QTest::newRow("C") << Key::C << false << Action::TakeScreenshot;
+    QTest::newRow("T") << Key::T << false << Action::ToggleAlwaysOnTop;
+    QTest::newRow("I") << Key::I << false << Action::ToggleMiniPlayer;
     QTest::newRow("Ctrl+O") << Key::O << true << Action::OpenFile;
     QTest::newRow("Ctrl+Q") << Key::Q << true << Action::Quit;
   }
@@ -75,7 +86,8 @@ class KeyMapTest : public QObject {
   void unlistedModifiersDoNothing() {
     QCOMPARE(actionForKey(Key::F, {false, true, false, false}), Action::None);   // Shift+F
     QCOMPARE(actionForKey(Key::Left, {false, false, true, false}), Action::None);  // Alt+Left
-    QCOMPARE(actionForKey(Key::Right, {true, false, false, false}), Action::None);  // Ctrl+Right
+    QCOMPARE(actionForKey(Key::Right, {true, true, false, false}), Action::None);  // Ctrl+Shift+Right
+    QCOMPARE(actionForKey(Key::C, {true, false, false, false}), Action::None);     // Ctrl+C
     QCOMPARE(actionForKey(Key::O, {true, true, false, false}), Action::None);  // Ctrl+Shift+O
     QCOMPARE(actionForKey(Key::Unknown, {}), Action::None);
   }

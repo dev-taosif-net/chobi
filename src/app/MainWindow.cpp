@@ -77,14 +77,23 @@ core::Key toCoreKey(int key) {
     case Qt::Key_Enter: return core::Key::Enter;  // main and numpad Enter
     case Qt::Key_Escape: return core::Key::Escape;
     case Qt::Key_Backspace: return core::Key::Backspace;
+    case Qt::Key_BracketLeft: return core::Key::BracketLeft;
+    case Qt::Key_BracketRight: return core::Key::BracketRight;
+    case Qt::Key_Backslash: return core::Key::Backslash;
     case Qt::Key_A: return core::Key::A;
+    case Qt::Key_C: return core::Key::C;
+    case Qt::Key_D: return core::Key::D;
     case Qt::Key_F: return core::Key::F;
+    case Qt::Key_I: return core::Key::I;
+    case Qt::Key_L: return core::Key::L;
     case Qt::Key_M: return core::Key::M;
     case Qt::Key_N: return core::Key::N;
     case Qt::Key_O: return core::Key::O;
     case Qt::Key_P: return core::Key::P;
     case Qt::Key_Q: return core::Key::Q;
     case Qt::Key_S: return core::Key::S;
+    case Qt::Key_T: return core::Key::T;
+    case Qt::Key_W: return core::Key::W;
     case Qt::Key_PageUp: return core::Key::PageUp;
     case Qt::Key_PageDown: return core::Key::PageDown;
     case Qt::Key_X: return core::Key::X;

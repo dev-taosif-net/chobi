@@ -7,6 +7,7 @@
 #error "Chobi needs libmpv from mpv 0.38 or newer (client API 2.3)"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -38,10 +39,12 @@ enum PropertyId : std::uint64_t {
   kOsdDimensions,
   kSubDelay,
   kSubScale,
+  kChapterList,
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
-constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;  // + open() serial
+constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
+constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
 
 const char* hwdecOption(bool headless) {
   if (headless) return "no";
@@ -139,6 +142,29 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
     }
     if (typeKnown && t.id > 0) out.push_back(std::move(t));
   }
+  return out;
+}
+
+std::vector<core::Chapter> parseChapterList(const mpv_node& node) {
+  std::vector<core::Chapter> out;
+  if (node.format != MPV_FORMAT_NODE_ARRAY) return out;
+  for (int i = 0; i < node.u.list->num; ++i) {
+    const mpv_node& item = node.u.list->values[i];
+    if (item.format != MPV_FORMAT_NODE_MAP) continue;
+    core::Chapter c;
+    for (int j = 0; j < item.u.list->num; ++j) {
+      const QByteArray key(item.u.list->keys[j]);
+      const mpv_node& v = item.u.list->values[j];
+      if (key == "title") c.title = nodeString(v).toStdString();
+      if (key == "time" && v.format == MPV_FORMAT_DOUBLE && std::isfinite(v.u.double_)) {
+        c.start = std::max(0.0, v.u.double_);
+      }
+    }
+    out.push_back(std::move(c));
+  }
+  std::stable_sort(out.begin(), out.end(), [](const core::Chapter& a, const core::Chapter& b) {
+    return a.start < b.start;
+  });
   return out;
 }
 
@@ -251,6 +277,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kMute, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
+  mpv_observe_property(mpv_, kChapterList, "chapter-list", MPV_FORMAT_NODE);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
@@ -356,6 +383,12 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       if (event.reply_userdata >= kReplyLoadBase) {
         onLoadReply(event.reply_userdata - kReplyLoadBase, event.error,
                     static_cast<const mpv_event_command*>(event.data)->result);
+      } else if (event.reply_userdata >= kReplyScreenshotBase) {
+        const auto it = pendingScreenshots_.find(event.reply_userdata - kReplyScreenshotBase);
+        if (it == pendingScreenshots_.end()) break;
+        const QString path = it->second;
+        pendingScreenshots_.erase(it);
+        emit screenshotFinished(path, event.error >= 0);
       } else if (event.error < 0 && event.reply_userdata == kReplySubAdd) {
         emit warningRaised(QStringLiteral("Could not load the subtitle file."));
       }
@@ -415,6 +448,12 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
                     ? parseTrackList(*static_cast<const mpv_node*>(p.data))
                     : std::vector<core::Track>();
       emit tracksChanged();
+      break;
+    case kChapterList:
+      chapters_ = p.format == MPV_FORMAT_NODE
+                      ? parseChapterList(*static_cast<const mpv_node*>(p.data))
+                      : std::vector<core::Chapter>();
+      emit chaptersChanged();
       break;
     case kSubVisibility:
       if (flag != state_.subtitlesVisible) {
@@ -542,6 +581,9 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   }
   // It keeps "sub-delay" too, which corrected the previous video's subtitles.
   setSubtitleDelay(0);
+  setLoop(-1, -1);
+  setAspectRatio(0);
+  setZoom(1);
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -703,6 +745,67 @@ void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std:
   } else {
     command({"sub-add", path.c_str(), flags, title.c_str(), language.c_str()}, kReplySubAdd);
   }
+}
+
+void MpvEngine::setLoop(double start, double end) {
+  if (start != state_.loopStart || end != state_.loopEnd) {
+    state_.loopStart = start;
+    state_.loopEnd = end;
+    emit loopChanged(start, end);
+  }
+  // With one end missing mpv would take the file's own, and repeat before the user asked for it.
+  const bool both = start >= 0 && end >= 0;
+  const auto time = [both](double s) { return both ? QByteArray::number(s, 'f', 3) : QByteArray("no"); };
+  setString("ab-loop-a", time(start).constData());
+  setString("ab-loop-b", time(end).constData());
+}
+
+void MpvEngine::setFillScreen(bool fill) {
+  if (fill != state_.fillScreen) {
+    state_.fillScreen = fill;
+    emit fillScreenChanged(fill);
+  }
+  setDouble("panscan", fill ? 1 : 0);
+}
+
+void MpvEngine::setAspectRatio(double ratio) {
+  if (ratio != state_.aspectRatio) {
+    state_.aspectRatio = ratio;
+    emit aspectRatioChanged(ratio);
+  }
+  setString("video-aspect-override",
+            ratio > 0 ? QByteArray::number(ratio, 'f', 6).constData() : "-1");
+}
+
+void MpvEngine::setZoom(double zoom) {
+  if (zoom != state_.zoom) {
+    state_.zoom = zoom;
+    emit zoomChanged(zoom);
+  }
+  setDouble("video-zoom", std::log2(zoom));
+}
+
+void MpvEngine::setVolumeBoost(double decibels) {
+  if (decibels != state_.volumeBoost) {
+    state_.volumeBoost = decibels;
+    emit volumeBoostChanged(decibels);
+  }
+  setDouble("volume-gain", decibels);
+}
+
+void MpvEngine::setNightMode(bool on) {
+  if (on != state_.nightMode) {
+    state_.nightMode = on;
+    emit nightModeChanged(on);
+  }
+  setString("af", on ? "@night:lavfi=[dynaudnorm=f=250:g=11:m=6:p=0.9]" : "");
+}
+
+void MpvEngine::takeScreenshot(const std::string& path) {
+  const std::uint64_t serial = ++screenshotSerial_;
+  pendingScreenshots_[serial] = QString::fromStdString(path);
+  command({"screenshot-to-file", path.c_str(), state_.subtitlesVisible ? "subtitles" : "video"},
+          kReplyScreenshotBase + serial);
 }
 
 void MpvEngine::setSubtitleFloor(int percent) {

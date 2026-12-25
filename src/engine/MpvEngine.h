@@ -60,9 +60,17 @@ class MpvEngine final : public PlayerEngine {
   void setSubtitleScale(double scale) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
+  void setLoop(double start, double end) override;
+  void setFillScreen(bool fill) override;
+  void setAspectRatio(double ratio) override;
+  void setZoom(double zoom) override;
+  void setVolumeBoost(double decibels) override;
+  void setNightMode(bool on) override;
+  void takeScreenshot(const std::string& path) override;
   void setSubtitleFloor(int percent) override;
   const core::PlaybackState& state() const override { return state_; }
   const std::vector<core::Track>& tracks() const override { return tracks_; }
+  const std::vector<core::Chapter>& chapters() const override { return chapters_; }
 
  private:
   void processEvents();
@@ -83,6 +91,9 @@ class MpvEngine final : public PlayerEngine {
   double videoAspect_ = 0;
   core::PlaybackState state_;
   std::vector<core::Track> tracks_;
+  std::vector<core::Chapter> chapters_;
+  std::uint64_t screenshotSerial_ = 0;
+  std::map<std::uint64_t, QString> pendingScreenshots_;  // being written, by serial
   QString lastLogError_;
   // Subtitles waiting for their file: keyed by open() serial until mpv tells us the playlist
   // entry id, then by entry id until that entry's file-loaded event.
