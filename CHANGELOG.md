@@ -13,6 +13,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
   later videos start in that language when they have it, also after a restart. Videos without it
   start with their own default track. Picking a commentary or a track without a language changes
   nothing for later videos.
+- **The screen stays on while a video plays,** and the computer doesn't go to sleep. Paused, at the
+  end or without a video, both may turn off as usual. With music only the computer stays awake.
 
 ### Fixed
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
@@ -21,7 +23,6 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
   behind the "Cannot play" message.
 - The mouse wheel changes the volume over the seek bar too.
 - The Windows installer offers "Open with → Chobi" for `.h264`, `.hevc`, `.ivf` and `.y4m` too.
-
 - Clicking the audio track that is already playing can no longer make the next video start with the
   wrong track or without sound.
 - An audio commentary you picked no longer carries over to the next video.

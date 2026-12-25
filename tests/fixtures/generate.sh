@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v4"
+stamp=".generated-v5"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -81,6 +81,11 @@ try h263.3gp -f lavfi -i "testsrc2=size=176x144:rate=15" "${SRC_A[@]}" -t 2 -c:v
 try mjpeg.avi "${SMALL_V[@]}" -t 2 -c:v mjpeg mjpeg.avi
 try ffv1.nut "${SMALL_V[@]}" -t 2 -c:v ffv1 ffv1.nut
 try dnxhd.mxf -f lavfi -i "testsrc2=size=1920x1080:rate=25" -t 1 -c:v dnxhd -b:v 36M -pix_fmt yuv422p dnxhd.mxf
+
+# --- Sound only: a song with its album cover, which FFmpeg presents as a video track ----------
+try cover.jpg "${SMALL_V[@]}" -frames:v 1 -update 1 -pix_fmt yuvj420p cover.jpg
+try cover.mp3 "${SRC_A[@]}" -i cover.jpg -map 0:a -map 1:v -t 4 -c:a libmp3lame -c:v copy \
+  -disposition:v attached_pic cover.mp3
 
 # --- Subtitles next to a video with a Unicode + spaces name ---------------------------------
 base="ছবি টেস্ট ✓ Movie"

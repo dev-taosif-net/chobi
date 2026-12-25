@@ -23,6 +23,7 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
  signals:
   void fileStarted();
   void fileLoaded();
+  void fileEnded();  // closed for any reason: stopped, failed or replaced by the next file
   void fileFailed(const QString& message);
   void playbackRestarted();  // first frame after a load or seek is ready
   void positionChanged(double seconds);

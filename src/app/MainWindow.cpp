@@ -31,6 +31,7 @@
 #include "app/GlassPanel.h"
 #include "app/Icons.h"
 #include "app/MediaPath.h"
+#include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
 #include "app/SeekHint.h"
 #include "app/SettingsDialog.h"
@@ -225,6 +226,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   }
 
   connectEngine();
+  if (services.wakeLock) new PlaybackAwake(engine_, services.wakeLock, this);
   connectUpdater();
   if (instance_) {
     connect(instance_, &InstanceServer::openRequested, this, [this](const OpenRequest& r) {

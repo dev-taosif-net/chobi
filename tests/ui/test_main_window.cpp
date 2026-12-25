@@ -22,6 +22,7 @@
 #include "app/SeekSlider.h"
 #include "app/Settings.h"
 #include "app/SettingsDialog.h"
+#include "app/WakeLock.h"
 #include "core/ResumeStore.h"
 #include "core/TimeFormat.h"
 
@@ -48,6 +49,11 @@ void drop(QWidget* target, const QList<QUrl>& urls) {
   QApplication::sendEvent(target, &dropEvent);
   delete mime;
 }
+
+struct FakeWakeLock final : chobi::WakeLock {
+  chobi::core::Awake held = chobi::core::Awake::No;
+  void hold(chobi::core::Awake what) override { held = what; }
+};
 
 }  // namespace
 
@@ -720,6 +726,69 @@ class MainWindowTest : public QObject {
     window->applySettings(out);
     QThreadPool::globalInstance()->waitForDone();
     QVERIFY(!store->load().resumePlayback);
+  }
+
+  void keepsTheScreenOnOnlyWhilePlaying() {
+    using chobi::core::Awake;
+    FakeWakeLock lock;
+    delete window;
+    window = new MainWindow(engine, new QWidget,
+                            {nullptr, nullptr, AppSettings{}, {}, nullptr, nullptr, &lock});
+    window->show();
+    QVERIFY(lock.held == Awake::No);
+
+    const QString video = dir.filePath("awake.mp4");
+    touch(video);
+    openAndLoad(video);
+    QVERIFY(lock.held == Awake::Display);
+    QTest::keyClick(window, Qt::Key_Space);
+    QVERIFY(lock.held == Awake::No);
+    QTest::keyClick(window, Qt::Key_Space);
+    QVERIFY(lock.held == Awake::Display);
+
+    QTest::keyClick(window, Qt::Key_Backspace);  // pauses and minimizes
+    QVERIFY(engine->s.paused);
+    QVERIFY(lock.held == Awake::No);
+    engine->setPaused(false);
+    QVERIFY(lock.held == Awake::Display);
+
+    engine->s.eofReached = true;
+    emit engine->eofReachedChanged(true);
+    QVERIFY(lock.held == Awake::No);
+    engine->s.eofReached = false;  // seeking back from the end
+    emit engine->eofReachedChanged(false);
+    QVERIFY(lock.held == Awake::Display);
+
+    chobi::core::Track sound;
+    sound.id = 1;
+    sound.type = chobi::core::TrackType::Audio;
+    sound.selected = true;
+    engine->t = {sound};
+    emit engine->tracksChanged();
+    QVERIFY(lock.held == Awake::System);
+    engine->t.clear();
+    emit engine->tracksChanged();
+    QVERIFY(lock.held == Awake::Display);
+
+    // A missing file stops the video that was playing.
+    QSignalSpy probed(window, &MainWindow::probeFinished);
+    window->openLocation(dir.filePath("not-there.mp4"));
+    QVERIFY(probed.wait(5000));
+    QVERIFY(lock.held == Awake::No);
+
+    openAndLoad(video);
+    QVERIFY(lock.held == Awake::Display);
+    engine->s.loaded = false;  // as MpvEngine reports a broken file
+    emit engine->fileEnded();
+    emit engine->fileFailed("broken");
+    QVERIFY(lock.held == Awake::No);
+
+    openAndLoad(video);
+    QVERIFY(lock.held == Awake::Display);
+    window->close();
+    delete window;
+    window = nullptr;
+    QVERIFY(lock.held == Awake::No);
   }
 };
 

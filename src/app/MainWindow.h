@@ -30,6 +30,7 @@ class StageView;
 class TitleBar;
 class UpdateBar;
 class Updater;
+class WakeLock;
 
 class MainWindow final : public QWidget, public core::IWindowController {
   Q_OBJECT
@@ -42,6 +43,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     std::vector<std::string> preferredLanguages;   // subtitle preference, ISO 639-1
     Updater* updater = nullptr;                    // null or disabled: no update UI
     InstanceServer* instance = nullptr;            // null: other launches open their own window
+    WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
   };
 
   // `videoSurface` becomes a child of the window.

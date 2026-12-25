@@ -6,7 +6,7 @@ license texts and offer the exact source of these components (GPLv3 section 6).
 
 | Component | Used for | License |
 |---|---|---|
-| [Qt 6](https://www.qt.io) (Core, Gui, Widgets, OpenGL, OpenGLWidgets) | UI | LGPL-3.0 (dynamically linked) |
+| [Qt 6](https://www.qt.io) (Core, Gui, Widgets, OpenGL, OpenGLWidgets, Network; DBus on Linux) | UI | LGPL-3.0 (dynamically linked) |
 | [libmpv](https://mpv.io) | Playback engine | GPL-2.0-or-later as normally built (LGPL-2.1-or-later only when built with `-Dgpl=false`) |
 | [FFmpeg](https://ffmpeg.org) (via libmpv) | Demuxing, decoding | LGPL-2.1-or-later, or GPL when built with GPL components |
 | [libass](https://github.com/libass/libass) (via libmpv) | Subtitle rendering | ISC |

@@ -2,6 +2,7 @@
 
 # Toolkit-free logic: no Qt, no libmpv. Unit-tested on its own.
 add_library(chobi_core STATIC
+  core/Awake.cpp
   core/KeyMap.cpp
   core/Version.cpp
   core/AudioChoice.cpp
@@ -31,6 +32,7 @@ add_library(chobi_app STATIC
   app/MainWindow.cpp
   app/MediaPath.cpp
   app/MediaProbe.cpp
+  app/PlaybackAwake.cpp
   app/ResumeService.cpp
   app/SeekHint.cpp
   app/SeekSlider.cpp
@@ -50,6 +52,13 @@ target_link_libraries(chobi_app PUBLIC
   PRIVATE chobi_monocypher)
 target_compile_definitions(chobi_app PUBLIC CHOBI_VERSION="${PROJECT_VERSION}"
   PRIVATE CHOBI_UPDATE_PUBLIC_KEY="${CHOBI_UPDATE_PUBLIC_KEY}")
+# Keeping the screen on during playback.
+if(WIN32)
+  target_sources(chobi_app PRIVATE app/WakeLockWindows.cpp)
+else()
+  target_sources(chobi_app PRIVATE app/WakeLockLinux.cpp)
+  target_link_libraries(chobi_app PUBLIC Qt6::DBus)
+endif()
 if(NOT CHOBI_ENABLE_UPDATER)
   target_compile_definitions(chobi_app PRIVATE CHOBI_DISABLE_UPDATER)
 endif()
