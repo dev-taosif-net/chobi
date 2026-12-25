@@ -4,29 +4,61 @@
 #include <algorithm>
 #include <cmath>
 
-#include <QHBoxLayout>
 #include <QLabel>
-#include <QMenu>
+#include <QPainter>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QToolButton>
 
+#include "app/GlassMenu.h"
 #include "app/Icons.h"
 #include "app/SeekSlider.h"
+#include "app/Theme.h"
 #include "core/TimeFormat.h"
 
 namespace chobi {
 namespace {
 
-QIcon icon(Glyph glyph) { return glyphIcon(glyph, QColor(0xf2, 0xf2, 0xf2)); }  // the text colour
+constexpr int kRowHeight = 56;
+constexpr int kTwoRowHeight = 88;
+constexpr int kOneRowMinWidth = 800;  // leaves a seek bar worth the name with h:mm:ss times
+constexpr int kTinyWidth = 430;
+constexpr int kMenuGap = 10;
+
+QIcon icon(Glyph glyph) { return glyphIcon(glyph, theme::kText); }
 
 QToolButton* makeButton(QWidget* parent, const QString& tip) {
   auto* b = new QToolButton(parent);
+  b->setProperty("round", true);
   b->setFocusPolicy(Qt::NoFocus);
   b->setAutoRaise(true);
+  b->setIconSize({20, 20});
   b->setToolTip(tip);
+  b->setAccessibleName(tip);
   return b;
 }
+
+// "−1:19:38 / 1:32:12" with the total, which never changes, dimmed.
+class TimeLeftLabel final : public QLabel {
+ public:
+  using QLabel::QLabel;
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    const QString all = text();
+    const qsizetype slash = all.indexOf(QLatin1String(" / "));
+    const QString left = slash < 0 ? QString() : all.left(slash);
+    const QString total = slash < 0 ? all : all.mid(slash);
+    // Right-aligned, so the total stays put while the time left gets shorter.
+    const int totalWidth = fontMetrics().horizontalAdvance(total);
+    p.setPen(theme::kDimText);
+    p.drawText(rect(), Qt::AlignRight | Qt::AlignVCenter, total);
+    p.setPen(theme::kText);
+    p.drawText(rect().adjusted(0, 0, -totalWidth, 0), Qt::AlignRight | Qt::AlignVCenter, left);
+  }
+};
 
 // The text with every digit as '0'. Digits share one width in practically every UI font, so
 // this measures the widest a time label gets for a given duration.
@@ -43,60 +75,34 @@ QString speedText(double speed) {
 
 }  // namespace
 
-ControlsBar::ControlsBar(QWidget* parent) : QWidget(parent) {
-  setAttribute(Qt::WA_StyledBackground);
-  setObjectName(QStringLiteral("ControlsBar"));
-  setStyleSheet(QStringLiteral(
-      "#ControlsBar { background: rgba(16, 16, 16, 210); }"
-      "#ControlsBar QLabel, #ControlsBar QToolButton { color: #f2f2f2; }"
-      // Our own hover look: the platform style's light hover panel hides the white icons.
-      "#ControlsBar QToolButton { background: transparent; border: none; border-radius: 4px;"
-      " padding: 3px; }"
-      "#ControlsBar QToolButton:hover { background: rgba(255, 255, 255, 40); }"
-      "#ControlsBar QToolButton:pressed { background: rgba(255, 255, 255, 70); }"
-      "#ControlsBar QToolButton::menu-indicator { image: none; width: 0; }"));
-
+ControlsBar::ControlsBar(QWidget* parent) : GlassPanel(parent) {
   playButton_ = makeButton(this, tr("Play/Pause (Space)"));
+  playButton_->setProperty("accent", true);
+  playButton_->setIconSize({24, 24});
   positionLabel_ = new QLabel(this);
-  positionLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  positionLabel_->setFont(theme::font(14, QFont::Medium));
+  positionLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   positionLabel_->setToolTip(tr("Time played"));
   seekSlider_ = new SeekSlider(this);
-  remainingLabel_ = new QLabel(this);
+  seekSlider_->setProperty("accent", true);
+  remainingLabel_ = new TimeLeftLabel(this);
+  remainingLabel_->setFont(theme::font(14, QFont::Medium));
   remainingLabel_->setToolTip(tr("Time left / total length"));
   muteButton_ = makeButton(this, tr("Mute (M)"));
   volumeSlider_ = new QSlider(Qt::Horizontal, this);
+  volumeSlider_->setProperty("knob", 10);
+  volumeSlider_->setAccessibleName(tr("Volume"));
   volumeSlider_->setFocusPolicy(Qt::NoFocus);
   volumeSlider_->setRange(0, 100);
-  volumeSlider_->setFixedWidth(90);
   audioButton_ = makeButton(this, tr("Audio track (A)"));
   audioButton_->setIcon(icon(Glyph::AudioTrack));
-  audioButton_->setAccessibleName(tr("Audio track"));
-  audioButton_->setPopupMode(QToolButton::InstantPopup);
   subtitleButton_ = makeButton(this, tr("Subtitles (S)"));
   subtitleButton_->setIcon(icon(Glyph::Subtitles));
-  subtitleButton_->setAccessibleName(tr("Subtitles"));
-  subtitleButton_->setPopupMode(QToolButton::InstantPopup);
   speedButton_ = makeButton(this, tr("Playback speed"));
-  speedButton_->setPopupMode(QToolButton::InstantPopup);
+  speedButton_->setFont(theme::font(14, QFont::Medium));
   fullscreenButton_ = makeButton(this, tr("Fullscreen (F)"));
   settingsButton_ = makeButton(this, tr("Settings"));
   settingsButton_->setIcon(icon(Glyph::Settings));
-
-  auto* layout = new QHBoxLayout(this);
-  layout->setContentsMargins(8, 4, 8, 4);
-  layout->setSpacing(6);
-  layout->addWidget(playButton_);
-  layout->addWidget(positionLabel_);
-  layout->addWidget(seekSlider_, 1);
-  layout->addWidget(remainingLabel_);
-  layout->addSpacing(6);
-  layout->addWidget(muteButton_);
-  layout->addWidget(volumeSlider_);
-  layout->addWidget(audioButton_);
-  layout->addWidget(subtitleButton_);
-  layout->addWidget(speedButton_);
-  layout->addWidget(fullscreenButton_);
-  layout->addWidget(settingsButton_);
 
   connect(playButton_, &QToolButton::clicked, this, &ControlsBar::playPauseClicked);
   connect(muteButton_, &QToolButton::clicked, this, &ControlsBar::muteClicked);
@@ -114,14 +120,94 @@ ControlsBar::ControlsBar(QWidget* parent) : QWidget(parent) {
   setDuration(0);
 }
 
-void ControlsBar::setMenus(QMenu* audio, QMenu* subtitles, QMenu* speed) {
-  audioButton_->setMenu(audio);
-  subtitleButton_->setMenu(subtitles);
-  speedButton_->setMenu(speed);
+int ControlsBar::preferredHeight(int width) const {
+  return width >= kOneRowMinWidth ? kRowHeight : kTwoRowHeight;
+}
+
+void ControlsBar::resizeEvent(QResizeEvent* event) {
+  GlassPanel::resizeEvent(event);
+  if (width() >= kOneRowMinWidth) {
+    layoutRow();
+  } else {
+    layoutTwoRows();
+  }
+}
+
+void ControlsBar::layoutRow() {
+  setRadius(kRowHeight / 2.0);
+  const int middle = kRowHeight / 2;
+  const auto place = [middle](QWidget* w, int x, int width, int height) {
+    w->setGeometry(x, middle - height / 2, width, height);
+  };
+  place(playButton_, 8, 40, 40);
+  place(positionLabel_, 62, positionWidth_, 36);
+
+  int right = width() - 9;
+  const auto placeRight = [&](QWidget* w, int width, int gap) {
+    right -= width;
+    place(w, right, width, 36);
+    right -= gap;
+  };
+  placeRight(settingsButton_, 36, 2);
+  placeRight(fullscreenButton_, 36, 20);
+  placeRight(speedButton_, 48, 2);
+  placeRight(subtitleButton_, 36, 2);
+  placeRight(audioButton_, 36, 20);
+  placeRight(volumeSlider_, 84, 6);
+  placeRight(muteButton_, 36, 20);
+  placeRight(remainingLabel_, remainingWidth_, 14);
+  const int left = 62 + positionWidth_ + 14;
+  place(seekSlider_, left, right - left, 36);
+}
+
+void ControlsBar::layoutTwoRows() {
+  setRadius(24);
+  const int top = 24, bottom = 60;
+  const auto place = [](QWidget* w, int x, int middle, int width, int height) {
+    w->setGeometry(x, middle - height / 2, width, height);
+  };
+  place(positionLabel_, 18, top, positionWidth_, 28);
+  place(remainingLabel_, width() - 18 - remainingWidth_, top, remainingWidth_, 28);
+  const int seekLeft = 18 + positionWidth_ + 12;
+  place(seekSlider_, seekLeft, top, width() - 18 - remainingWidth_ - 12 - seekLeft, 28);
+
+  const bool tiny = width() < kTinyWidth;
+  const int button = tiny ? 30 : 36;
+  place(playButton_, 8, bottom, 40, 40);
+  place(muteButton_, tiny ? 53 : 56, bottom, button, button);
+  place(volumeSlider_, (tiny ? 53 : 56) + button + 4, bottom, tiny ? 40 : 72, button);
+
+  int right = width() - 9;
+  const auto placeRight = [&](QWidget* w, int width, int gap) {
+    right -= width;
+    place(w, right, bottom, width, button);
+    right -= gap;
+  };
+  placeRight(settingsButton_, button, 2);
+  placeRight(fullscreenButton_, button, tiny ? 2 : 8);
+  placeRight(speedButton_, tiny ? 40 : 48, 2);
+  placeRight(subtitleButton_, button, 2);
+  placeRight(audioButton_, button, 0);
+}
+
+void ControlsBar::setMenus(GlassMenu* audio, GlassMenu* subtitles, GlassMenu* speed) {
+  const auto attach = [this](QToolButton* button, GlassMenu* menu) {
+    connect(button, &QToolButton::pressed, this, [this, button, menu] {
+      if (menu->justClosed()) return;  // this click closed it
+      // Centred on the button, clear of the whole bar.
+      const QPoint corner = mapToGlobal(QPoint(button->x(), 0));
+      menu->popupAbove(QRect(corner, QSize(button->width(), height())), kMenuGap);
+    });
+    // The menu takes the mouse, so the button never sees its release.
+    connect(menu, &QMenu::aboutToHide, button, [button] { button->setDown(false); });
+  };
+  attach(audioButton_, audio);
+  attach(subtitleButton_, subtitles);
+  attach(speedButton_, speed);
 }
 
 void ControlsBar::setPaused(bool paused) {
-  playButton_->setIcon(icon(paused ? Glyph::Play : Glyph::Pause));
+  playButton_->setIcon(glyphIcon(paused ? Glyph::Play : Glyph::Pause, theme::kOnAccent));
 }
 
 void ControlsBar::setPosition(double seconds) {
@@ -138,8 +224,10 @@ void ControlsBar::setDuration(double seconds) {
   // Reserve the widest text up front (the times at the start or end of the video), so the
   // seek bar doesn't shift when e.g. 10:00 becomes 9:59.
   const QString widest = QString::fromStdString(core::formatTime(seconds, seconds >= 3600));
-  positionLabel_->setMinimumWidth(reservedWidth(positionLabel_, widest));
-  remainingLabel_->setMinimumWidth(reservedWidth(remainingLabel_, remainingText(0)));
+  positionWidth_ = reservedWidth(positionLabel_, widest) + 1;
+  remainingWidth_ = reservedWidth(remainingLabel_, remainingText(0)) + 1;
+  QResizeEvent relayout(size(), size());
+  resizeEvent(&relayout);
 }
 
 void ControlsBar::updateTimeLabels() {

@@ -9,10 +9,13 @@ class QCheckBox;
 
 namespace chobi {
 
+// A frameless glass panel; drag it by any empty spot.
 class SettingsDialog final : public QDialog {
   Q_OBJECT
 
  public:
+  static constexpr int kRadius = 20;
+
   // `updatesAvailable`: whether this build can update itself (shows the Updates section).
   explicit SettingsDialog(const AppSettings& current, bool updatesAvailable = false,
                           QWidget* parent = nullptr);
@@ -23,6 +26,10 @@ class SettingsDialog final : public QDialog {
  signals:
   void forgetPositionsRequested();
   void checkNowRequested();
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+  void mousePressEvent(QMouseEvent* event) override;
 
  private:
   QCheckBox* resume_;

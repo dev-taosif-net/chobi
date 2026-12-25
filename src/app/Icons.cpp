@@ -1,142 +1,171 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/Icons.h"
 
+#include <initializer_list>
+#include <utility>
+
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPolygonF>
-#include <QTransform>
+#include <QtMath>
 
 namespace chobi {
 namespace {
 
 constexpr qreal kGrid = 24;  // glyphs are drawn on a 24x24 grid and scaled to fit
-constexpr qreal kStroke = 2;
+constexpr qreal kStroke = 1.75;
 
 void usePen(QPainter* p, const QColor& color, qreal width = kStroke) {
   p->setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   p->setBrush(Qt::NoBrush);
 }
 
-void useFill(QPainter* p, const QColor& color) {
-  // A thin outline in the fill colour rounds off the corners of filled shapes.
-  p->setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  p->setBrush(color);
+void drawLines(QPainter* p, std::initializer_list<QLineF> lines) {
+  for (const QLineF& line : lines) p->drawLine(line);
 }
 
-void drawSpeaker(QPainter* p, const QColor& color) {
-  useFill(p, color);
-  p->drawPolygon(QPolygonF{{3, 9}, {7, 9}, {12, 5}, {12, 19}, {7, 15}, {3, 15}});
+void drawSpeaker(QPainter* p) {
+  p->drawPolygon(QPolygonF{{3.5, 9.5}, {7, 9.5}, {12, 5.5}, {12, 18.5}, {7, 14.5}, {3.5, 14.5}});
 }
 
-void drawCorners(QPainter* p, const QColor& color, bool inward) {
-  usePen(p, color);
-  // Each corner as (corner point, direction along x, direction along y) pointing inwards.
-  const struct {
-    QPointF corner;
-    qreal dx, dy;
-  } corners[] = {{{4, 4}, 1, 1}, {{20, 4}, -1, 1}, {{20, 20}, -1, -1}, {{4, 20}, 1, -1}};
-  for (const auto& c : corners) {
-    const QPointF tip = inward ? c.corner + QPointF(5 * c.dx, 5 * c.dy) : c.corner;
-    QPainterPath path;
+// The four corners of a screen, pointing out (fullscreen) or in (leave fullscreen).
+void drawCorners(QPainter* p, bool inward) {
+  for (int i = 0; i < 4; ++i) {
+    p->save();
+    p->translate(12, 12);
+    p->rotate(90 * i);
+    p->translate(-12, -12);
+    QPainterPath corner;
     if (inward) {
-      path.moveTo(tip.x(), c.corner.y());
-      path.lineTo(tip);
-      path.lineTo(c.corner.x(), tip.y());
+      corner.moveTo(4.5, 9);
+      corner.lineTo(7, 9);
+      corner.quadTo(9, 9, 9, 7);
+      corner.lineTo(9, 4.5);
     } else {
-      path.moveTo(tip.x() + 5 * c.dx, tip.y());
-      path.lineTo(tip);
-      path.lineTo(tip.x(), tip.y() + 5 * c.dy);
+      corner.moveTo(4.5, 9);
+      corner.lineTo(4.5, 6.5);
+      corner.quadTo(4.5, 4.5, 6.5, 4.5);
+      corner.lineTo(9, 4.5);
     }
-    p->drawPath(path);
+    p->drawPath(corner);
+    p->restore();
   }
 }
 
-void drawGear(QPainter* p, const QColor& color) {
-  QPainterPath gear;
-  gear.addEllipse(QPointF(12, 12), 6.5, 6.5);
-  QPainterPath tooth;
-  tooth.addRoundedRect(QRectF(10.25, 2.5, 3.5, 5), 1, 1);
+void drawGear(QPainter* p) {
+  QPolygonF outline;
   for (int i = 0; i < 8; ++i) {
-    QTransform turn;
-    turn.translate(12, 12).rotate(45.0 * i).translate(-12, -12);
-    gear = gear.united(turn.map(tooth));
+    for (const auto& [radius, offset] :
+         {std::pair{6.9, -13.5}, {9.3, -8.5}, {9.3, 8.5}, {6.9, 13.5}}) {
+      const qreal angle = qDegreesToRadians(45.0 * i - 90 + offset);
+      outline << QPointF(12 + radius * qCos(angle), 12 + radius * qSin(angle));
+    }
   }
-  QPainterPath hole;
-  hole.addEllipse(QPointF(12, 12), 3.25, 3.25);
-  p->setPen(Qt::NoPen);
-  p->setBrush(color);
-  p->drawPath(gear.subtracted(hole));
+  p->drawPolygon(outline);
+  p->drawEllipse(QPointF(12, 12), 2.9, 2.9);
 }
 
 void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
+  usePen(p, color);
   switch (glyph) {
     case Glyph::Play:
-      useFill(p, color);
-      p->drawPolygon(QPolygonF{{7, 4.5}, {19.5, 12}, {7, 19.5}});
+      usePen(p, color, 2.25);
+      p->setBrush(color);
+      p->drawPolygon(QPolygonF{{9, 6.25}, {18, 12}, {9, 17.75}});
       break;
     case Glyph::Pause:
-      p->setPen(Qt::NoPen);
-      p->setBrush(color);
-      p->drawRoundedRect(QRectF(6, 4.5, 4, 15), 1, 1);
-      p->drawRoundedRect(QRectF(14, 4.5, 4, 15), 1, 1);
+      usePen(p, color, 3.5);
+      drawLines(p, {{8.75, 7, 8.75, 17}, {15.25, 7, 15.25, 17}});
       break;
     case Glyph::Volume:
-      drawSpeaker(p, color);
-      usePen(p, color);
-      p->drawArc(QRectF(9, 8, 8, 8), -50 * 16, 100 * 16);
-      p->drawArc(QRectF(6, 4.5, 15, 15), -50 * 16, 100 * 16);
+      drawSpeaker(p);
+      p->drawArc(QRectF(10.6, 8, 8, 8), -44 * 16, 88 * 16);
+      p->drawArc(QRectF(5.6, 4.4, 15.2, 15.2), -45 * 16, 90 * 16);
       break;
     case Glyph::Muted:
-      drawSpeaker(p, color);
-      usePen(p, color);
-      p->drawLine(QPointF(15.5, 9.5), QPointF(20.5, 14.5));
-      p->drawLine(QPointF(20.5, 9.5), QPointF(15.5, 14.5));
+      drawSpeaker(p);
+      drawLines(p, {{16, 9.5, 21, 14.5}, {21, 9.5, 16, 14.5}});
       break;
     case Glyph::AudioTrack: {  // headphones: a band over the top and two ear cups
-      usePen(p, color, 2.2);
       QPainterPath band;
-      band.moveTo(4, 16);
-      band.lineTo(4, 13);
-      band.arcTo(QRectF(4, 5, 16, 16), 180, -180);
-      band.lineTo(20, 16);
+      band.moveTo(4, 15);
+      band.lineTo(4, 12.5);
+      band.arcTo(QRectF(4, 4.5, 16, 16), 180, -180);
+      band.lineTo(20, 15);
       p->drawPath(band);
-      p->setPen(Qt::NoPen);
-      p->setBrush(color);
-      p->drawRoundedRect(QRectF(2.5, 13.5, 5.5, 7.5), 1.8, 1.8);
-      p->drawRoundedRect(QRectF(16, 13.5, 5.5, 7.5), 1.8, 1.8);
+      p->drawRoundedRect(QRectF(3.5, 14, 4, 6), 1.6, 1.6);
+      p->drawRoundedRect(QRectF(16.5, 14, 4, 6), 1.6, 1.6);
       break;
     }
     case Glyph::Subtitles:  // a screen with two lines of caption text
-      usePen(p, color);
-      p->drawRoundedRect(QRectF(2.5, 4.5, 19, 15), 3, 3);
-      p->drawLine(QPointF(6.5, 11.5), QPointF(8.5, 11.5));
-      p->drawLine(QPointF(11.5, 11.5), QPointF(17.5, 11.5));
-      p->drawLine(QPointF(6.5, 15.5), QPointF(13.5, 15.5));
-      p->drawLine(QPointF(16.5, 15.5), QPointF(17.5, 15.5));
+      p->drawRoundedRect(QRectF(3, 5, 18, 14), 3, 3);
+      drawLines(p, {{7, 11.5, 8.5, 11.5}, {11.5, 11.5, 17, 11.5}, {7, 15, 12.5, 15}, {15.5, 15, 17, 15}});
       break;
-    case Glyph::Fullscreen: drawCorners(p, color, false); break;
-    case Glyph::ExitFullscreen: drawCorners(p, color, true); break;
-    case Glyph::Settings: drawGear(p, color); break;
-    case Glyph::Minimize:
-      usePen(p, color);
-      p->drawLine(QPointF(5, 12), QPointF(19, 12));
+    case Glyph::AddSubtitle: {  // the same screen, its corner making room for a plus
+      QPainterPath screen;
+      screen.moveTo(12.5, 19);
+      screen.lineTo(6, 19);
+      screen.quadTo(3, 19, 3, 16);
+      screen.lineTo(3, 8);
+      screen.quadTo(3, 5, 6, 5);
+      screen.lineTo(18, 5);
+      screen.quadTo(21, 5, 21, 8);
+      screen.lineTo(21, 12.5);
+      p->drawPath(screen);
+      drawLines(p, {{7, 11.5, 8.5, 11.5}, {11.5, 11.5, 16, 11.5}, {7, 15, 11.5, 15}, {18, 15.5, 18, 21.5}, {15, 18.5, 21, 18.5}});
       break;
+    }
+    case Glyph::Fullscreen: drawCorners(p, false); break;
+    case Glyph::ExitFullscreen: drawCorners(p, true); break;
+    case Glyph::Settings: drawGear(p); break;
+    case Glyph::Minimize: p->drawLine(QPointF(5.5, 12), QPointF(18.5, 12)); break;
     case Glyph::Close:
-      usePen(p, color);
-      p->drawLine(QPointF(6, 6), QPointF(18, 18));
-      p->drawLine(QPointF(18, 6), QPointF(6, 18));
+      drawLines(p, {{6.5, 6.5, 17.5, 17.5}, {17.5, 6.5, 6.5, 17.5}});
       break;
+    case Glyph::Folder: {
+      QPainterPath folder;
+      folder.moveTo(3.5, 7.5);
+      folder.quadTo(3.5, 5.5, 5.5, 5.5);
+      folder.lineTo(9, 5.5);
+      folder.lineTo(11, 7.5);
+      folder.lineTo(18.5, 7.5);
+      folder.quadTo(20.5, 7.5, 20.5, 9.5);
+      folder.lineTo(20.5, 16.5);
+      folder.quadTo(20.5, 18.5, 18.5, 18.5);
+      folder.lineTo(5.5, 18.5);
+      folder.quadTo(3.5, 18.5, 3.5, 16.5);
+      folder.closeSubpath();
+      p->drawPath(folder);
+      break;
+    }
+    case Glyph::Speed:  // a gauge
+      p->drawArc(QRectF(3.5, 4.25, 17, 17), -30 * 16, 240 * 16);
+      p->drawLine(QPointF(12, 13), QPointF(15.8, 9.2));
+      break;
+    case Glyph::Update:
+      drawLines(p, {{12, 4, 12, 14.5}, {7.5, 10, 12, 14.5}, {16.5, 10, 12, 14.5}, {5, 19, 19, 19}});
+      break;
+    case Glyph::Alert:
+      usePen(p, color, 3);
+      drawLines(p, {{12, 5.5, 12, 13.2}, {12, 18, 12, 18.1}});
+      break;
+    case Glyph::Check:
+      usePen(p, color, 2.25);
+      p->drawPolyline(QPolygonF{{5, 12.5}, {10, 17.5}, {19, 7}});
+      break;
+    case Glyph::Chevron: p->drawPolyline(QPolygonF{{9.5, 6}, {15.5, 12}, {9.5, 18}}); break;
   }
 }
 
 class GlyphIconEngine final : public QIconEngine {
  public:
-  GlyphIconEngine(Glyph glyph, const QColor& color) : glyph_(glyph), color_(color) {}
+  GlyphIconEngine(Glyph glyph, const QColor& color, const QColor& selected)
+      : glyph_(glyph), color_(color), selected_(selected) {}
 
   void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
-    QColor color = color_;
+    QColor color = mode == QIcon::Selected ? selected_ : color_;
     if (mode == QIcon::Disabled) color.setAlphaF(color.alphaF() * 0.4);
     const qreal side = qMin(rect.width(), rect.height());
     painter->save();
@@ -163,17 +192,20 @@ class GlyphIconEngine final : public QIconEngine {
     return pixmap;
   }
 
-  QIconEngine* clone() const override { return new GlyphIconEngine(glyph_, color_); }
+  QIconEngine* clone() const override {
+    return new GlyphIconEngine(glyph_, color_, selected_);
+  }
 
  private:
   Glyph glyph_;
   QColor color_;
+  QColor selected_;
 };
 
 }  // namespace
 
-QIcon glyphIcon(Glyph glyph, const QColor& color) {
-  return QIcon(new GlyphIconEngine(glyph, color));
+QIcon glyphIcon(Glyph glyph, const QColor& color, const QColor& selected) {
+  return QIcon(new GlyphIconEngine(glyph, color, selected.isValid() ? selected : color));
 }
 
 }  // namespace chobi

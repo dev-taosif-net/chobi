@@ -2,74 +2,168 @@
 #include "app/SettingsDialog.h"
 
 #include <QCheckBox>
-#include <QDialogButtonBox>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
+
+#include "app/Icons.h"
+#include "app/Theme.h"
 
 namespace chobi {
+namespace {
+
+constexpr int kWidth = 480;
+constexpr int kMargin = 24;
+
+QCheckBox* makeSwitch(QWidget* parent, const char* name, const QString& text, bool on) {
+  auto* box = new QCheckBox(text, parent);
+  box->setObjectName(QLatin1String(name));
+  box->setFont(theme::font(14, QFont::Medium));
+  box->setChecked(on);
+  return box;
+}
+
+QPushButton* makeButton(QWidget* parent, const char* name, const QString& text) {
+  auto* button = new QPushButton(text, parent);
+  button->setObjectName(QLatin1String(name));
+  button->setAutoDefault(false);
+  return button;
+}
+
+QLabel* makeNote(QWidget* parent, int pixelSize, const QString& text) {
+  auto* note = new QLabel(text, parent);
+  note->setFont(theme::font(pixelSize));
+  QPalette palette = note->palette();
+  palette.setColor(QPalette::WindowText, theme::kDimText);
+  note->setPalette(palette);
+  return note;
+}
+
+QWidget* makeRule(QWidget* parent) {
+  auto* rule = new QFrame(parent);
+  rule->setFixedHeight(1);
+  rule->setAutoFillBackground(true);
+  QPalette palette = rule->palette();
+  palette.setColor(QPalette::Window, theme::kLine);
+  rule->setPalette(palette);
+  return rule;
+}
+
+}  // namespace
 
 SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable,
                                QWidget* parent)
-    : QDialog(parent) {
+    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+  setAttribute(Qt::WA_TranslucentBackground);
   setWindowTitle(tr("Settings"));
   setObjectName(QStringLiteral("SettingsDialog"));
 
-  resume_ = new QCheckBox(tr("Resume videos from where you stopped"), this);
-  resume_->setObjectName(QStringLiteral("resumePlayback"));
-  resume_->setChecked(current.resumePlayback);
+  auto* title = new QLabel(tr("Settings"), this);
+  title->setFont(theme::font(20, QFont::Medium));
+  auto* close = new QToolButton(this);
+  close->setObjectName(QStringLiteral("closeSettings"));
+  close->setProperty("round", true);
+  close->setIcon(glyphIcon(Glyph::Close, theme::kText));
+  close->setIconSize({20, 20});
+  close->setFixedSize(36, 36);
+  close->setToolTip(tr("Close"));
+  close->setAccessibleName(tr("Close"));
+  close->setFocusPolicy(Qt::NoFocus);
+  connect(close, &QToolButton::clicked, this, &QDialog::reject);
 
-  auto* forget = new QPushButton(tr("Forget saved positions"), this);
-  forget->setObjectName(QStringLiteral("forgetPositions"));
-  forget->setAutoDefault(false);
+  resume_ = makeSwitch(this, "resumePlayback", tr("Resume videos from where you stopped"),
+                       current.resumePlayback);
+  auto* hint = makeNote(
+      this, 13,
+      tr("A position is saved after 30 seconds of watching. It is forgotten when the video is "
+         "watched to the end, when it hasn't been watched for 7 days, or when the video file "
+         "is deleted."));
+  hint->setWordWrap(true);
+  hint->setFixedWidth(kWidth - 2 * kMargin - 62);  // clear of the switches' column
+  hint->setFixedHeight(hint->heightForWidth(hint->width()));
+  auto* forget = makeButton(this, "forgetPositions", tr("Forget saved positions"));
   connect(forget, &QPushButton::clicked, this, [this, forget] {
     emit forgetPositionsRequested();
     forget->setEnabled(false);
     forget->setText(tr("Saved positions forgotten"));
   });
 
-  rememberVolume_ = new QCheckBox(tr("Remember volume level for the next video"), this);
-  rememberVolume_->setObjectName(QStringLiteral("rememberVolume"));
-  rememberVolume_->setChecked(current.rememberVolume);
+  rememberVolume_ = makeSwitch(this, "rememberVolume",
+                               tr("Remember volume level for the next video"),
+                               current.rememberVolume);
 
-  auto* hint = new QLabel(
-      tr("A position is saved after 30 seconds of watching. It is forgotten when the video is "
-         "watched to the end, when it hasn't been watched for 7 days, or when the video file "
-         "is deleted."),
-      this);
-  hint->setWordWrap(true);
-  hint->setEnabled(false);  // dimmed helper text
-
-  checkForUpdates_ = new QCheckBox(tr("Check for updates automatically (once a day)"), this);
-  checkForUpdates_->setObjectName(QStringLiteral("checkForUpdates"));
-  checkForUpdates_->setChecked(current.checkForUpdates);
-  auto* checkNow = new QPushButton(tr("Check now"), this);
-  checkNow->setObjectName(QStringLiteral("checkNow"));
-  checkNow->setAutoDefault(false);
+  auto* updates = new QWidget(this);
+  checkForUpdates_ = makeSwitch(updates, "checkForUpdates",
+                                tr("Check for updates automatically (once a day)"),
+                                current.checkForUpdates);
+  auto* checkNow = makeButton(updates, "checkNow", tr("Check now"));
   connect(checkNow, &QPushButton::clicked, this, &SettingsDialog::checkNowRequested);
-  auto* version = new QLabel(
-      tr("Chobi %1 · Made by Taosif Bin Murtaza").arg(QStringLiteral(CHOBI_VERSION)), this);
-  version->setEnabled(false);
+  auto* updatesLayout = new QVBoxLayout(updates);
+  updatesLayout->setContentsMargins(0, 0, 0, 0);
+  updatesLayout->setSpacing(0);
+  updatesLayout->addWidget(makeRule(updates));
+  updatesLayout->addSpacing(15);
+  updatesLayout->addWidget(checkForUpdates_);
+  updatesLayout->addSpacing(10);
+  updatesLayout->addWidget(checkNow, 0, Qt::AlignLeft);
+  updatesLayout->addSpacing(16);
+  updates->setVisible(updatesAvailable);
 
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+  auto* version = makeNote(
+      this, 12, tr("Chobi %1 · Made by Taosif Bin Murtaza").arg(QStringLiteral(CHOBI_VERSION)));
+  auto* cancel = makeButton(this, "cancel", tr("Cancel"));
+  connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+  auto* ok = makeButton(this, "ok", tr("OK"));
+  ok->setDefault(true);
+  connect(ok, &QPushButton::clicked, this, &QDialog::accept);
+
+  auto* header = new QHBoxLayout;
+  header->addWidget(title, 1);
+  header->addWidget(close);
+  auto* footer = new QHBoxLayout;
+  footer->setSpacing(8);
+  footer->addWidget(version, 1);
+  footer->addWidget(cancel);
+  footer->addWidget(ok);
 
   auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(kMargin, 16, kMargin, 18);
+  layout->setSpacing(0);
+  header->setContentsMargins(0, 0, -8, 0);
+  layout->addLayout(header);
+  layout->addSpacing(14);
   layout->addWidget(resume_);
+  layout->addSpacing(4);
   layout->addWidget(hint);
+  layout->addSpacing(12);
   layout->addWidget(forget, 0, Qt::AlignLeft);
-  layout->addSpacing(8);
+  layout->addSpacing(16);
+  layout->addWidget(makeRule(this));
+  layout->addSpacing(15);
   layout->addWidget(rememberVolume_);
-  layout->addSpacing(8);
-  layout->addWidget(checkForUpdates_);
-  layout->addWidget(checkNow, 0, Qt::AlignLeft);
-  checkForUpdates_->setVisible(updatesAvailable);
-  checkNow->setVisible(updatesAvailable);
-  layout->addStretch();
-  layout->addWidget(version);
-  layout->addWidget(buttons);
-  setMinimumWidth(380);
+  layout->addSpacing(15);
+  layout->addWidget(updates);
+  layout->addWidget(makeRule(this));
+  layout->addSpacing(16);
+  layout->addLayout(footer);
+  setFixedWidth(kWidth);
+  resume_->setFocus();  // Tab order starts at the first switch
+}
+
+void SettingsDialog::paintEvent(QPaintEvent*) {
+  QPainter painter(this);
+  theme::paintGlass(&painter, rect(), kRadius, theme::kDialogTint);
+}
+
+void SettingsDialog::mousePressEvent(QMouseEvent* event) {
+  if (event->button() == Qt::LeftButton && windowHandle()) windowHandle()->startSystemMove();
+  QDialog::mousePressEvent(event);
 }
 
 AppSettings SettingsDialog::settings(AppSettings base) const {

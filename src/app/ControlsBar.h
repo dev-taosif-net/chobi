@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QWidget>
+#include "app/GlassPanel.h"
 
 class QLabel;
-class QMenu;
 class QSlider;
 class QToolButton;
 
 namespace chobi {
 
+class GlassMenu;
 class SeekSlider;
 
-// Bottom control strip. Self-contained (signals in, setters out) so it can be hosted as an
+// The floating control bar. One row where there is room, two on a narrow window. Self-contained (signals in, setters out) so it can be hosted as an
 // overlay today or in its own window if a native-window video surface is ever used.
-class ControlsBar final : public QWidget {
+class ControlsBar final : public GlassPanel {
   Q_OBJECT
 
  public:
   explicit ControlsBar(QWidget* parent = nullptr);
 
-  void setMenus(QMenu* audio, QMenu* subtitles, QMenu* speed);
+  int preferredHeight(int width) const;
+
+  void setMenus(GlassMenu* audio, GlassMenu* subtitles, GlassMenu* speed);
   void setPaused(bool paused);
   void setPosition(double seconds);
   void setDuration(double seconds);
@@ -38,7 +40,12 @@ class ControlsBar final : public QWidget {
   void fullscreenClicked();
   void settingsClicked();
 
+ protected:
+  void resizeEvent(QResizeEvent* event) override;
+
  private:
+  void layoutRow();
+  void layoutTwoRows();
   void updateTimeLabels();
   QString remainingText(double position) const;
 
@@ -53,6 +60,8 @@ class ControlsBar final : public QWidget {
   QToolButton* speedButton_;
   QToolButton* fullscreenButton_;
   QToolButton* settingsButton_;
+  int positionWidth_ = 0;   // of the widest text this video needs
+  int remainingWidth_ = 0;
   double position_ = 0;
   double duration_ = 0;
   long long shownSecond_ = -1;

@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The window's look and layout with the real theme: fonts and icons load, the bars keep every
+// control visible at any width, menus and settings work, and the video surface is told which
+// parts of the picture lie under glass.
+#include <QtTest>
+
+#include <QCheckBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QToolButton>
+
+#include <functional>
+
+#include "FakeEngine.h"
+#include "app/ControlsBar.h"
+#include "app/GlassMenu.h"
+#include "app/MainWindow.h"
+#include "app/SettingsDialog.h"
+#include "app/Theme.h"
+#include "app/UpdateBar.h"
+#include "engine/IVideoSurface.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+
+#include <shellapi.h>
+#endif
+
+using chobi::AppSettings;
+using chobi::ControlsBar;
+using chobi::GlassMenu;
+using chobi::MainWindow;
+using chobi::UpdateBar;
+
+namespace {
+
+class RecordingSurface final : public QWidget, public chobi::IVideoSurface {
+ public:
+  std::vector<chobi::GlassRegion> regions;
+
+  QWidget* widget() override { return this; }
+  QString backendName() const override { return QStringLiteral("test"); }
+  void setGlassRegions(std::vector<chobi::GlassRegion> r) override { regions = std::move(r); }
+};
+
+// Every visible child lies inside its parent and none covers another.
+QString layoutProblem(const QWidget* bar) {
+  QList<QWidget*> children;
+  for (QWidget* w : bar->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+    if (!w->isHidden()) children << w;
+  }
+  for (int i = 0; i < children.size(); ++i) {
+    const QRect r = children[i]->geometry();
+    const QString name = QStringLiteral("%1 %2").arg(
+        QLatin1String(children[i]->metaObject()->className()), children[i]->toolTip());
+    if (r.isEmpty() || !bar->rect().contains(r)) return name + QStringLiteral(" is cut off");
+    for (int j = i + 1; j < children.size(); ++j) {
+      if (r.intersects(children[j]->geometry())) {
+        return name + QStringLiteral(" overlaps ") + children[j]->toolTip();
+      }
+    }
+  }
+  return {};
+}
+
+chobi::core::Track track(std::int64_t id, chobi::core::TrackType type, const char* language,
+                         bool selected) {
+  chobi::core::Track t;
+  t.id = id;
+  t.type = type;
+  t.language = language;
+  t.codec = "aac";
+  t.selected = selected;
+  return t;
+}
+
+}  // namespace
+
+class LookTest : public QObject {
+  Q_OBJECT
+
+  FakeEngine* engine = nullptr;
+  RecordingSurface* surface = nullptr;
+  MainWindow* window = nullptr;
+
+  void play() {
+    engine->t = {track(1, chobi::core::TrackType::Audio, "ben", true),
+                 track(2, chobi::core::TrackType::Audio, "eng", false),
+                 track(1, chobi::core::TrackType::Subtitle, "ben", true)};
+    engine->s.paused = true;
+    engine->finishLoading(5532);
+  }
+
+  QToolButton* button(const QString& tip) {
+    for (QToolButton* b : window->findChildren<QToolButton*>()) {
+      if (b->toolTip() == tip) return b;
+    }
+    return nullptr;
+  }
+
+  // Runs `check` while the context menu is open, then closes it.
+  template <typename Check>
+  void withContextMenu(Check check) {
+    bool ran = false;
+    QTimer::singleShot(100, this, [&] {
+      auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+      if (menu) {
+        check(menu);
+        ran = true;
+        menu->close();
+      }
+    });
+    const QPoint at(60, 40);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, at, window->mapToGlobal(at));
+    QApplication::sendEvent(window, &event);
+    QVERIFY(ran);
+  }
+
+ private slots:
+  void initTestCase() { chobi::theme::apply(*qApp); }
+
+  void init() {
+    engine = new FakeEngine;
+    surface = new RecordingSurface;
+    window = new MainWindow(engine, surface, {});
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+  }
+
+  void cleanup() {
+    delete window;
+    window = nullptr;
+    delete engine;
+  }
+
+  void themeLoads() {
+    QCOMPARE(QFontInfo(QApplication::font()).family(), QStringLiteral("Geist"));
+    QVERIFY(QApplication::palette().color(QPalette::Window).lightness() < 40);
+    const QIcon logo = QApplication::windowIcon();
+    for (int side : {16, 32, 256}) {
+      const QImage image = logo.pixmap(QSize(side, side), 1.0).toImage();
+      QCOMPARE(image.size(), QSize(side, side));
+      const QColor play = image.pixelColor(side * 62 / 128, side / 2);  // the amber triangle
+      QVERIFY2(play.red() > 200 && play.blue() < 90, qPrintable(play.name()));
+    }
+  }
+
+  void programCarriesTheLogo() {
+#ifdef Q_OS_WIN
+    const std::wstring program = QStringLiteral(CHOBI_PROGRAM).replace('/', '\\').toStdWString();
+    QVERIFY(ExtractIconExW(program.c_str(), -1, nullptr, nullptr, 0) >= 1);
+    // Index 0 is what shortcuts, the taskbar and the installer's file types show.
+    HICON large = nullptr;
+    QCOMPARE(ExtractIconExW(program.c_str(), 0, &large, nullptr, 1), 1u);
+    const QImage image = QImage::fromHICON(large);
+    DestroyIcon(large);
+    const QColor play = image.pixelColor(image.width() * 62 / 128, image.height() / 2);
+    QVERIFY2(play.red() > 200 && play.blue() < 90, qPrintable(play.name()));
+#else
+    QSKIP("Windows only");
+#endif
+  }
+
+  void controlBarFitsEveryWidth() {
+    ControlsBar bar;
+    bar.show();
+    for (double duration : {0.0, 100.0, 5532.0, 36000.0}) {
+      bar.setDuration(duration);
+      bar.setPosition(duration / 3);
+      bar.setSpeed(1.25);
+      for (int width = 336; width <= 1900; width += 13) {
+        bar.resize(width, bar.preferredHeight(width));
+        const QString problem = layoutProblem(&bar);
+        QVERIFY2(problem.isEmpty(),
+                 qPrintable(QStringLiteral("%1 px, %2 s: %3").arg(width).arg(duration).arg(problem)));
+      }
+    }
+  }
+
+  void updateBarFitsEveryWidth() {
+    UpdateBar bar;
+    const std::vector<std::function<void()>> states = {
+        [&] { bar.showAvailable("0.5.0", true); }, [&] { bar.showProgress(42, 100); },
+        [&] { bar.showInstalled("0.5.0"); },
+        [&] { bar.showError("The server sent a file that does not match its signature"); }};
+    for (const auto& state : states) {
+      state();
+      for (int width = 336; width <= 1400; width += 19) {
+        bar.resize(width, bar.preferredHeight(width));
+        const QString problem = layoutProblem(&bar);
+        QVERIFY2(problem.isEmpty(),
+                 qPrintable(QStringLiteral("%1 px, “%2”: %3").arg(width).arg(bar.text(), problem)));
+      }
+    }
+  }
+
+  void smallestWindowStillShowsTheControls() {
+    play();
+    window->resize(window->minimumSize());
+    auto* bar = window->findChild<ControlsBar*>();
+    QVERIFY(window->rect().contains(bar->geometry()));
+    QCOMPARE(layoutProblem(bar), QString());
+  }
+
+  void contextMenuShowsWhatIsPlaying() {
+    play();
+    withContextMenu([&](GlassMenu* menu) {
+      QStringList texts;
+      for (QAction* a : menu->actions()) {
+        if (!a->text().isEmpty()) texts << a->text();
+      }
+      QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
+                                   QStringLiteral("Speed\t1") + QChar(0x00D7),
+                                   QStringLiteral("Load subtitle file…"),
+                                   QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
+    });
+    engine->s.subtitlesVisible = false;
+    withContextMenu([&](GlassMenu* menu) {
+      QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
+    });
+  }
+
+  void contextMenuFullscreenTileWorksByMouseAndKeyboard() {
+    withContextMenu([&](GlassMenu* menu) {
+      auto* tiles = menu->findChild<chobi::MenuTiles*>();
+      QVERIFY(tiles);
+      QTest::mouseClick(tiles, Qt::LeftButton, Qt::NoModifier,
+                        QPoint(tiles->width() * 3 / 4, tiles->height() / 2));
+    });
+    QTRY_VERIFY(window->isFullscreen());
+    withContextMenu([&](GlassMenu* menu) {
+      QTest::keyClick(menu, Qt::Key_Down);  // onto the tiles
+      QWidget* tiles = menu->findChild<chobi::MenuTiles*>();
+      QTest::keyClick(tiles, Qt::Key_Right);
+      QTest::keyClick(tiles, Qt::Key_Return);
+    });
+    QTRY_VERIFY(!window->isFullscreen());
+  }
+
+  void trackMenuOpensAboveTheBarAndSwitches() {
+    play();
+    QToolButton* audio = button(QStringLiteral("Audio track (A)"));
+    QVERIFY(audio);
+    QTest::mousePress(audio, Qt::LeftButton);
+    auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 2);
+    const int barTop = audio->parentWidget()->mapToGlobal(QPoint(0, 0)).y();
+    QVERIFY(menu->geometry().bottom() < barTop);
+    menu->actions().at(1)->trigger();
+    menu->close();
+    QVERIFY(engine->t[1].selected);
+    QVERIFY(!audio->isDown());
+    QTest::mousePress(audio, Qt::LeftButton);  // the click that closed it doesn't open it again
+    QVERIFY(!QApplication::activePopupWidget());
+    QTest::mouseRelease(audio, Qt::LeftButton);
+    QTest::qWait(120);
+    QTest::mousePress(audio, Qt::LeftButton);
+    QVERIFY(QApplication::activePopupWidget());
+    QApplication::activePopupWidget()->close();
+  }
+
+  void settingsSwitchesByMouseAnywhereOnTheRow() {
+    QTimer::singleShot(200, this, [&] {
+      auto* dialog = window->findChild<chobi::SettingsDialog*>();
+      QVERIFY(dialog);
+      auto* volume = dialog->findChild<QCheckBox*>("rememberVolume");
+      auto* resume = dialog->findChild<QCheckBox*>("resumePlayback");
+      QTest::mouseClick(volume, Qt::LeftButton, {}, QPoint(volume->width() - 10, volume->height() / 2));
+      QTest::mouseClick(resume, Qt::LeftButton, {}, QPoint(20, resume->height() / 2));
+      QTest::qWait(50);
+      QCOMPARE(surface->regions.size(), std::size_t{0});  // the drop hint hides the picture
+      QTest::keyClick(dialog, Qt::Key_Return);            // OK is the default button
+    });
+    window->openSettings();
+    QVERIFY(!window->settings().rememberVolume);
+    QVERIFY(!window->settings().resumePlayback);
+
+    QTimer::singleShot(200, this, [&] {
+      auto* dialog = window->findChild<chobi::SettingsDialog*>();
+      QVERIFY(dialog);
+      dialog->findChild<QCheckBox*>("rememberVolume")->click();
+      dialog->findChild<QToolButton*>("closeSettings")->click();  // like Cancel
+    });
+    window->openSettings();
+    QVERIFY(!window->settings().rememberVolume);
+  }
+
+  void playButtonShowsWhatAClickDoes() {
+    QToolButton* play = button(QStringLiteral("Play/Pause (Space)"));
+    const auto picture = [play] { return play->icon().pixmap(QSize(24, 24), 1.0).toImage(); };
+    const QImage idle = picture();
+    engine->finishLoading(100);  // starts playing at once; the engine reports no change
+    const QImage playing = picture();
+    QVERIFY(playing != idle);
+    engine->setPaused(true);
+    QCOMPARE(picture(), idle);
+    engine->setPaused(false);
+    QCOMPARE(picture(), playing);
+    emit engine->fileFailed("gone");
+    QCOMPARE(picture(), idle);
+  }
+
+  void surfaceKnowsWhatLiesUnderGlass() {
+    QTest::qWait(20);
+    QVERIFY(surface->regions.empty());  // nothing playing: no picture to blur
+    play();
+    QTRY_COMPARE(surface->regions.size(), std::size_t{1});
+    const QWidget* bar = window->findChild<ControlsBar*>();
+    QCOMPARE(surface->regions[0].rect, QRectF(bar->geometry()));
+    QCOMPARE(surface->regions[0].radius, 28.0);
+    window->showMessage("Volume 50%");
+    QTRY_COMPARE(surface->regions.size(), std::size_t{2});
+    withContextMenu([&](GlassMenu*) { QCOMPARE(surface->regions.size(), std::size_t{3}); });
+    window->resize(700, 500);
+    QTRY_COMPARE(surface->regions[0].rect, QRectF(bar->geometry()));
+    emit engine->fileFailed("gone");
+    QTRY_VERIFY(surface->regions.empty());
+  }
+
+  void subtitlesStayAboveTheControls() {
+    play();
+    QVERIFY(engine->subtitleFloor < 100);
+    const int wide = engine->subtitleFloor;
+    window->resize(500, 340);  // two rows on a low window: further up
+    QTRY_VERIFY(engine->subtitleFloor < wide);
+    engine->setPaused(false);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 5000);
+    QCOMPARE(engine->subtitleFloor, 100);
+  }
+};
+
+QTEST_MAIN(LookTest)
+#include "test_look.moc"

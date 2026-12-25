@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QWidget>
+#include "app/GlassPanel.h"
 
 class QLabel;
 class QPushButton;
 
 namespace chobi {
 
-// Thin strip at the top of the window for update notices. Its buttons never take keyboard
+// Bar at the top of the window for update notices. Its buttons never take keyboard
 // focus, so the player's shortcuts keep working while it is shown.
-class UpdateBar final : public QWidget {
+class UpdateBar final : public GlassPanel {
   Q_OBJECT
 
  public:
@@ -22,18 +22,32 @@ class UpdateBar final : public QWidget {
   void showError(const QString& message);
 
   QString text() const;
+  int preferredHeight(int width) const;  // two rows when the message needs the full width
 
  signals:
+  void layoutChanged();  // preferredHeight() may have changed
   void installClicked();
   void notesClicked();
   void restartClicked();
   void cancelClicked();
 
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
+
  private:
   enum class Mode { Available, Downloading, Installed, Error };
   void setMode(Mode mode);
+  void placeChildren();
+  int buttonsWidth() const;
+  bool oneRow(int width) const;
+  int textHeight(int width) const;
 
   Mode mode_ = Mode::Available;
+  int percent_ = 0;
+  QRect progress_;  // the line drawn while downloading
   QLabel* label_;
   QPushButton* primary_;    // Update now / Restart now / Try again
   QPushButton* notes_;      // What's new

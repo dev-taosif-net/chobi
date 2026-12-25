@@ -13,16 +13,19 @@
 #include "app/Settings.h"
 #include "core/PlaybackController.h"
 
-class QLabel;
 class QMenu;
 
 namespace chobi {
 
 class ControlsBar;
+class GlassLabel;
+class GlassMenu;
+class GlassTracker;
 class InstanceServer;
 class PlayerEngine;
 class ResumeService;
 class SettingsStore;
+class StageView;
 class TitleBar;
 class UpdateBar;
 class Updater;
@@ -89,6 +92,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void wheelEvent(QWheelEvent* event) override;
   void contextMenuEvent(QContextMenuEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
   void changeEvent(QEvent* event) override;
   void closeEvent(QCloseEvent* event) override;
 
@@ -110,11 +114,14 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void showControls();
   void maybeHideControls();
   void setTitleBarVisible(bool visible);
-  void setCenterText(const QString& text);
   void setOsdText(const QString& text);
   void updateTitle();
   void layoutOverlays();
   int osdTop() const;
+  void layoutOsd();
+  int edgeInset() const;  // between the floating bars and the window's edge
+  void updateSubtitleFloor();
+  std::unique_ptr<GlassMenu> buildContextMenu();
   void connectUpdater();
   void checkForUpdates(bool userInitiated);
   void restartIntoUpdate(const QString& executable);
@@ -135,11 +142,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
-  QLabel* osd_;
-  QLabel* center_;
-  QMenu* audioMenu_;
-  QMenu* subtitleMenu_;
-  QMenu* speedMenu_;
+  GlassLabel* osd_;
+  StageView* stage_;  // drop hint, loading, errors
+  GlassTracker* glass_;
+  GlassMenu* audioMenu_;
+  GlassMenu* subtitleMenu_;
+  GlassMenu* speedMenu_;
   QTimer hideTimer_;
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;

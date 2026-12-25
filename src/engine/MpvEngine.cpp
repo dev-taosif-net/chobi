@@ -185,6 +185,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
     set("slang", options.preferredLanguages.join(QLatin1Char(',')).toUtf8());
   }
   if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
+  if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
 
   // Must happen before the render context exists: not render-thread safe.
   mpv_request_log_messages(mpv_, options.verboseLog ? "v" : "warn");
@@ -547,6 +548,13 @@ void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std:
   } else {
     command({"sub-add", path.c_str(), flags, title.c_str(), language.c_str()}, kReplySubAdd);
   }
+}
+
+void MpvEngine::setSubtitleFloor(int percent) {
+  percent = qBound(0, percent, 100);
+  if (percent == subtitleFloor_) return;
+  subtitleFloor_ = percent;
+  setString("sub-pos", QByteArray::number(percent).constData());
 }
 
 }  // namespace chobi

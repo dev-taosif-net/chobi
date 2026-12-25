@@ -81,6 +81,9 @@ artifact. Tagged releases additionally build the installer from `packaging/windo
 | `cmake --install` / distro packages | standard | via the package manager |
 | Flatpak (Flathub) | planned | via Flathub |
 
+The Windows artwork (`chobi.ico` and the installer pictures) is drawn from the logo in
+`packaging/linux/` by `packaging/windows/make-icons.sh`; run it again when the logo changes.
+
 ### AppImage runtime requirements
 
 The AppImage bundles Qt, libmpv, FFmpeg and their dependencies, but by design uses the system's

@@ -115,12 +115,20 @@ void MpvVideoWidget::paintGL() {
                                {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &blockForTargetTime},
                                {MPV_RENDER_PARAM_INVALID, nullptr}};
   mpv_render_context_render(render_, params);
+  glass_.apply(defaultFramebufferObject(), QSize(fbo.w, fbo.h), dpr, glassRegions_);
   emit framePainted();
+}
+
+void MpvVideoWidget::setGlassRegions(std::vector<GlassRegion> regions) {
+  if (regions == glassRegions_) return;
+  glassRegions_ = std::move(regions);
+  update();
 }
 
 void MpvVideoWidget::destroyRenderContext() {
   if (!render_) return;
   makeCurrent();
+  glass_.release();
   mpv_render_context_set_update_callback(render_, nullptr, nullptr);
   mpv_render_context_free(render_);
   render_ = nullptr;

@@ -26,6 +26,14 @@ chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h
 
 chobi_add_test(test_seek_slider SOURCES ui/test_seek_slider.cpp LIBS chobi_app LABELS ui)
 
+# Look and layout: theme, bars at every width, menus, settings, blur regions, program icon.
+chobi_add_test(test_look SOURCES ui/test_look.cpp ui/FakeEngine.h LIBS chobi_app LABELS ui)
+target_compile_definitions(test_look PRIVATE CHOBI_PROGRAM="$<TARGET_FILE:chobi>")
+add_dependencies(test_look chobi)
+if(WIN32)
+  target_link_libraries(test_look PRIVATE shell32 user32)
+endif()
+
 chobi_add_test(test_updater SOURCES ui/test_updater.cpp ui/FakeEngine.h
   LIBS chobi_app chobi_monocypher Qt6::Network LABELS ui)
 

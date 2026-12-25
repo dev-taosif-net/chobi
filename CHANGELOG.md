@@ -6,6 +6,24 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Changed
+- **A new dark look.** The controls, fullscreen title bar, update notice and messages now float
+  over the picture as frosted glass that blurs what is behind them, with new icons and a clean new
+  font (Geist). On narrow windows the control bar uses two rows, so nothing gets squeezed.
+- **Redesigned right-click menu:** large Open and Fullscreen buttons on top, then Audio, Subtitles
+  and Speed with their current choice shown next to them.
+- The audio, subtitle and speed menus open above the control bar, and Settings is a dark panel
+  with switches.
+- Plain-text subtitles use the bundled Anek Bangla font (Bangla and Latin) and move up while the
+  control bar is shown, so it doesn't cover them.
+- The Windows installer now offers the desktop shortcut switched on.
+
+### Fixed
+- **The Chobi logo shows on Windows:** on `chobi.exe`, the installer, the desktop and Start menu
+  shortcuts, the taskbar, the window, "Installed apps" and video files opened with Chobi. They all
+  had a blank default icon.
+- The play button shows Pause as soon as a video starts, not only after the first pause.
+
 ## [0.4.0] - 2026-10-30
 
 ### Added

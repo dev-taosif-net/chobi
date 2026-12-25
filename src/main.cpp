@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QLocale>
 #include <QMessageBox>
 #include <QStandardPaths>
@@ -20,6 +21,7 @@
 #include "app/ResumeService.h"
 #include "app/Settings.h"
 #include "app/SingleInstance.h"
+#include "app/Theme.h"
 #include "app/Updater.h"
 #include "core/Language.h"
 #include "engine/MpvEngine.h"
@@ -107,6 +109,7 @@ int main(int argc, char* argv[]) {
   QApplication::setApplicationName(QStringLiteral("Chobi"));
   QApplication::setApplicationVersion(QStringLiteral(CHOBI_VERSION));
   QApplication::setDesktopFileName(QStringLiteral("io.github.dev_taosif_net.Chobi"));
+  chobi::theme::apply(app);
   // libmpv refuses to start unless numbers are formatted the C way.
   std::setlocale(LC_NUMERIC, "C");
 
@@ -151,6 +154,10 @@ int main(int argc, char* argv[]) {
   chobi::MpvEngine::Options options;
   options.initialVolume = settings.startupVolume();
   options.fontsDir = bundledFontsDir();
+  // Bengali and Latin in one face; other scripts fall back to the system's fonts.
+  if (QFile::exists(options.fontsDir + QStringLiteral("/AnekBangla-SemiBold.ttf"))) {
+    options.subtitleFont = QStringLiteral("Anek Bangla SemiBold");
+  }
   options.verboseLog = qEnvironmentVariableIntValue("CHOBI_MPV_LOG") == 1;
   for (const std::string& l : languages) options.preferredLanguages << QString::fromStdString(l);
 

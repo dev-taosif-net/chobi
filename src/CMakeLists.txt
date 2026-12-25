@@ -18,10 +18,13 @@ set_target_properties(chobi_core PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 # Engine (libmpv) and Qt Widgets UI.
 add_library(chobi_app STATIC
   engine/PlayerEngine.h
+  engine/GlassBlur.cpp
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp
   app/Bench.cpp
   app/ControlsBar.cpp
+  app/GlassMenu.cpp
+  app/GlassPanel.cpp
   app/Icons.cpp
   app/MainWindow.cpp
   app/MediaPath.cpp
@@ -31,6 +34,9 @@ add_library(chobi_app STATIC
   app/Settings.cpp
   app/SettingsDialog.cpp
   app/SingleInstance.cpp
+  app/StageView.cpp
+  app/Style.cpp
+  app/Theme.cpp
   app/TitleBar.cpp
   app/UpdateBar.cpp
   app/UpdateManifest.cpp
@@ -45,8 +51,24 @@ if(NOT CHOBI_ENABLE_UPDATER)
   target_compile_definitions(chobi_app PRIVATE CHOBI_DISABLE_UPDATER)
 endif()
 
+# The interface font, inside the program so it looks the same everywhere.
+qt_add_resources(chobi_app chobi_fonts PREFIX /fonts BASE ${PROJECT_SOURCE_DIR}/assets/fonts FILES
+  ${PROJECT_SOURCE_DIR}/assets/fonts/Geist-Regular.ttf
+  ${PROJECT_SOURCE_DIR}/assets/fonts/Geist-Medium.ttf
+  ${PROJECT_SOURCE_DIR}/assets/fonts/Geist-SemiBold.ttf
+)
+if(WIN32)
+  target_link_libraries(chobi_app PRIVATE dwmapi)  # dark window title bar
+endif()
+
 qt_add_executable(chobi WIN32 main.cpp)
 target_link_libraries(chobi PRIVATE chobi_app)
+if(WIN32)
+  # Icon and version details of chobi.exe: Explorer, taskbar, shortcuts and file types show them.
+  enable_language(RC)
+  configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/chobi.rc.in chobi.rc @ONLY)
+  target_sources(chobi PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/chobi.rc)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS chobi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

@@ -50,11 +50,17 @@ while :; do
   [[ $added -eq 0 ]] && break
 done
 
+# Subtitle font, with its license. The interface font is inside chobi.exe.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mkdir -p "$dest/fonts"
+cp "$root/assets/fonts/AnekBangla-SemiBold.ttf" "$root/assets/fonts/AnekBangla-OFL.txt" "$dest/fonts/"
+
 cat > "$dest/README.txt" <<EOF
 Chobi development build (not an official release).
 Run chobi.exe. Source code and license: https://github.com/dev-taosif-net/chobi
 Chobi is GPL-3.0-or-later; bundled libraries keep their own licenses (THIRD_PARTY_NOTICES.md).
 EOF
-cp "$(dirname "$0")/../../LICENSE" "$dest/LICENSE.txt"
-cp "$(dirname "$0")/../../THIRD_PARTY_NOTICES.md" "$dest/"
+cp "$root/LICENSE" "$dest/LICENSE.txt"
+cp "$root/THIRD_PARTY_NOTICES.md" "$dest/"
+cp "$root/assets/fonts/Geist-OFL.txt" "$dest/"
 echo "portable build in $dest ($(find "$dest" -name '*.dll' | wc -l) DLLs)"

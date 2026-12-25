@@ -48,7 +48,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | O, Ctrl+O | Open a file |
 | Ctrl+Q | Quit |
 
-The mouse wheel changes the volume; right-click opens the full menu (audio, subtitles, speed).
+The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
+subtitles, speed, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the

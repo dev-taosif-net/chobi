@@ -2,9 +2,11 @@
 #pragma once
 
 #include <atomic>
+#include <vector>
 
 #include <QOpenGLWidget>
 
+#include "engine/GlassBlur.h"
 #include "engine/IVideoSurface.h"
 
 struct mpv_render_context;
@@ -24,6 +26,7 @@ class MpvVideoWidget final : public QOpenGLWidget, public IVideoSurface {
 
   QWidget* widget() override { return this; }
   QString backendName() const override { return QStringLiteral("opengl"); }
+  void setGlassRegions(std::vector<GlassRegion> regions) override;
 
  signals:
   void framePainted();
@@ -38,6 +41,8 @@ class MpvVideoWidget final : public QOpenGLWidget, public IVideoSurface {
 
   MpvEngine* engine_;
   mpv_render_context* render_ = nullptr;
+  std::vector<GlassRegion> glassRegions_;
+  GlassBlur glass_;
   std::atomic<bool> updatePending_{false};
 };
 

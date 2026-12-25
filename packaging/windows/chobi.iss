@@ -37,6 +37,10 @@ OutputBaseFilename=Chobi-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Artwork: make-icons.sh. chobi.exe carries the same icon for shortcuts and file types.
+SetupIconFile=chobi.ico
+WizardImageFile=installer-large.bmp
+WizardSmallImageFile=installer-small.bmp
 LicenseFile=..\..\LICENSE
 UninstallDisplayIcon={app}\chobi.exe
 UninstallDisplayName=Chobi
@@ -46,7 +50,7 @@ RestartApplications=no
 MinVersion=10.0
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -54,6 +58,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [INI]
 ; Tells chobi.exe it was installed by this installer and may update itself.
 Filename: "{app}\chobi-install.ini"; Section: "install"; Key: "kind"; String: "installer"
+
+[UninstallDelete]
+Type: files; Name: "{app}\chobi-install.ini"
 
 [InstallDelete]
 ; DLL set changes between releases; start from a clean folder so stale libraries never linger.
@@ -63,6 +70,7 @@ Type: filesandordirs; Name: "{app}\styles"
 Type: filesandordirs; Name: "{app}\imageformats"
 Type: filesandordirs; Name: "{app}\iconengines"
 Type: filesandordirs; Name: "{app}\tls"
+Type: filesandordirs; Name: "{app}\fonts"
 
 [Icons]
 Name: "{autoprograms}\Chobi"; Filename: "{app}\chobi.exe"

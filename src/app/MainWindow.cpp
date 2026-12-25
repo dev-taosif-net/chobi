@@ -2,6 +2,7 @@
 #include "app/MainWindow.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QActionGroup>
 #include <QApplication>
@@ -15,20 +16,25 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
-#include <QLabel>
-#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QProcess>
 #include <QThreadPool>
 #include <QWheelEvent>
+#include <QWidgetAction>
 #include <QWindow>
 
 #include "app/ControlsBar.h"
+#include "app/GlassMenu.h"
+#include "app/GlassPanel.h"
+#include "app/Icons.h"
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
+#include "app/StageView.h"
+#include "app/Theme.h"
 #include "app/TitleBar.h"
 #include "app/UpdateBar.h"
 #include "app/Updater.h"
@@ -44,6 +50,7 @@ namespace {
 
 constexpr int kControlsHideMs = 2500;
 constexpr int kOsdMs = 1500;
+constexpr int kBarGap = 10;  // between the bars at the top
 constexpr int kLoadingIndicatorDelayMs = 300;
 constexpr int kAutoUpdateCheckDelayMs = 15000;  // well after startup and the first video
 constexpr qint64 kAutoUpdateCheckInterval = 24 * 60 * 60;
@@ -97,9 +104,30 @@ QString extensionFilter(const std::vector<std::string_view>& exts) {
   return patterns.join(QLatin1Char(' '));
 }
 
-QString idleHint() {
-  return MainWindow::tr("Drop a video here, or press O to open a file.");
+QString speedText(double speed) { return QString::number(speed, 'g', 3) + QChar(0x00D7); }
+
+// A choice in a track or speed menu; the current one stands out.
+QAction* addChoice(QMenu* menu, QActionGroup* group, const QString& text, bool current) {
+  QAction* action = menu->addAction(text);
+  action->setCheckable(true);
+  action->setChecked(current);
+  if (current) action->setFont(theme::font(14, QFont::Medium));
+  group->addAction(action);
+  return action;
 }
+
+// Dims the window behind an open dialog.
+class Veil final : public QWidget {
+ public:
+  explicit Veil(QWidget* parent) : QWidget(parent) {
+    setGeometry(parent->rect());
+    show();
+    raise();
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), theme::kVeil); }
+};
 
 }  // namespace
 
@@ -129,25 +157,22 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   video_->setFocusPolicy(Qt::NoFocus);
   video_->setMouseTracking(true);
 
+  stage_ = new StageView(this);
+  stage_->showIdle(tr("Drop a video here, or press O to open a file."), QLatin1Char('O'));
   controls_ = new ControlsBar(this);
   titleBar_ = new TitleBar(this);
   titleBar_->setTitle(windowTitle());
   titleBar_->hide();
-
-  osd_ = new QLabel(this);
-  osd_->setAttribute(Qt::WA_TransparentForMouseEvents);
-  osd_->setStyleSheet(QStringLiteral(
-      "QLabel { background: rgba(0,0,0,170); color: #fff; padding: 6px 10px; border-radius: 4px; }"));
+  osd_ = new GlassLabel(this);
   osd_->hide();
 
-  center_ = new QLabel(this);
-  center_->setAttribute(Qt::WA_TransparentForMouseEvents);
-  center_->setAlignment(Qt::AlignCenter);
-  center_->setWordWrap(true);
-  center_->setStyleSheet(QStringLiteral("QLabel { color: #d8d8d8; background: transparent; }"));
-  QFont centerFont = center_->font();
-  centerFont.setPointSizeF(centerFont.pointSizeF() * 1.2);
-  center_->setFont(centerFont);
+  glass_ = new GlassTracker(dynamic_cast<IVideoSurface*>(video_), video_, this);
+  glass_->setEnabled(!stage_->hidesVideo());
+  connect(stage_, &StageView::changed, this,
+          [this] { glass_->setEnabled(stage_->isHidden() || !stage_->hidesVideo()); });
+  glass_->track(controls_);
+  glass_->track(titleBar_);
+  glass_->track(osd_);
 
   buildMenus();
   controls_->setMenus(audioMenu_, subtitleMenu_, speedMenu_);
@@ -160,11 +185,11 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   connect(&seekRepeatTimer_, &QTimer::timeout, this, &MainWindow::repeatSeek);
   osdTimer_.setSingleShot(true);
   osdTimer_.setInterval(kOsdMs);
-  connect(&osdTimer_, &QTimer::timeout, osd_, &QLabel::hide);
+  connect(&osdTimer_, &QTimer::timeout, osd_, &GlassLabel::hide);
   loadingTimer_.setSingleShot(true);
   loadingTimer_.setInterval(kLoadingIndicatorDelayMs);
   connect(&loadingTimer_, &QTimer::timeout, this, [this] {
-    if (!engine_->state().loaded && lastError_.isEmpty()) setCenterText(tr("Loading…"));
+    if (!engine_->state().loaded && lastError_.isEmpty()) stage_->showBusy(tr("Loading…"), false);
   });
 
   connect(controls_, &ControlsBar::playPauseClicked, this, [this] { controller_.togglePause(); });
@@ -194,7 +219,6 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       openFromAnotherLaunch(r.location, r.activationToken);
     });
   }
-  setCenterText(idleHint());
   resize(960, 540);
 }
 
@@ -232,9 +256,9 @@ void MainWindow::connectEngine() {
   connect(engine_, &PlayerEngine::mediaTitleChanged, this, &MainWindow::updateTitle);
   connect(engine_, &PlayerEngine::bufferingChanged, this, [this](bool buffering) {
     if (buffering) {
-      setCenterText(tr("Buffering…"));
+      stage_->showBusy(tr("Buffering…"), engine_->state().loaded);
     } else if (lastError_.isEmpty() && engine_->state().loaded) {
-      setCenterText(QString());
+      stage_->hide();
     }
   });
   connect(engine_, &PlayerEngine::warningRaised, this,
@@ -244,6 +268,8 @@ void MainWindow::connectEngine() {
 void MainWindow::connectUpdater() {
   if (!updater_ || !updater_->enabled()) return;
   updateBar_ = new UpdateBar(this);
+  glass_->track(updateBar_);
+  connect(updateBar_, &UpdateBar::layoutChanged, this, &MainWindow::layoutOverlays);
 
   auto markChecked = [this] {
     settings_.lastUpdateCheck = QDateTime::currentSecsSinceEpoch();
@@ -252,7 +278,6 @@ void MainWindow::connectUpdater() {
   connect(updater_, &Updater::updateAvailable, this, [this, markChecked](const QString& version, bool) {
     markChecked();
     updateBar_->showAvailable(version, updater_->canInstallInApp());
-    layoutOverlays();
   });
   connect(updater_, &Updater::upToDate, this, [this, markChecked](bool userInitiated) {
     markChecked();
@@ -319,13 +344,14 @@ QString MainWindow::updateBarText() const {
 }
 
 void MainWindow::buildMenus() {
-  audioMenu_ = new QMenu(tr("Audio"), this);
-  subtitleMenu_ = new QMenu(tr("Subtitles"), this);
-  speedMenu_ = new QMenu(tr("Speed"), this);
+  audioMenu_ = new GlassMenu(tr("Audio"), this);
+  subtitleMenu_ = new GlassMenu(tr("Subtitles"), this);
+  speedMenu_ = new GlassMenu(tr("Speed"), this);
   connect(audioMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildAudioMenu);
   connect(subtitleMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSubtitleMenu);
   connect(speedMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSpeedMenu);
-  for (QMenu* m : {audioMenu_, subtitleMenu_, speedMenu_}) {
+  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_}) {
+    glass_->track(m, GlassMenu::kRadius);
     connect(m, &QMenu::aboutToHide, this, [this] { hideTimer_.start(); });
   }
 }
@@ -338,10 +364,7 @@ void MainWindow::rebuildAudioMenu() {
     if (t.type != core::TrackType::Audio) continue;
     const QString text = QStringLiteral("%1. %2").arg(++index).arg(
         QString::fromStdString(core::trackLabel(t)));
-    QAction* a = audioMenu_->addAction(text);
-    a->setCheckable(true);
-    a->setChecked(t.selected);
-    group->addAction(a);
+    QAction* a = addChoice(audioMenu_, group, text, t.selected);
     const std::int64_t id = t.id;
     connect(a, &QAction::triggered, this, [this, id] { engine_->selectAudioTrack(id); });
   }
@@ -367,17 +390,11 @@ void MainWindow::rebuildSubtitleMenu() {
                      t.id, t.selected});
   }
 
-  QAction* off = subtitleMenu_->addAction(tr("Off\tS"));
-  off->setCheckable(true);
-  off->setChecked(!anySelected || !visible);
-  group->addAction(off);
+  QAction* off = addChoice(subtitleMenu_, group, tr("Off\tS"), !anySelected || !visible);
   connect(off, &QAction::triggered, this, [this] { engine_->selectSubtitleTrack(0); });
 
   for (const Item& item : items) {
-    QAction* a = subtitleMenu_->addAction(item.text);
-    a->setCheckable(true);
-    a->setChecked(item.selected && visible);
-    group->addAction(a);
+    QAction* a = addChoice(subtitleMenu_, group, item.text, item.selected && visible);
     const std::int64_t id = item.id;
     connect(a, &QAction::triggered, this, [this, id] {
       engine_->selectSubtitleTrack(id);
@@ -385,7 +402,8 @@ void MainWindow::rebuildSubtitleMenu() {
     });
   }
   subtitleMenu_->addSeparator();
-  QAction* load = subtitleMenu_->addAction(tr("Load subtitle file…"));
+  QAction* load = subtitleMenu_->addAction(glyphIcon(Glyph::AddSubtitle, theme::kDimText),
+                                           tr("Load subtitle file…"));
   load->setEnabled(engine_->state().loaded);
   connect(load, &QAction::triggered, this, &MainWindow::openSubtitleDialog);
 }
@@ -394,10 +412,8 @@ void MainWindow::rebuildSpeedMenu() {
   speedMenu_->clear();
   auto* group = new QActionGroup(speedMenu_);
   for (double speed : kSpeeds) {
-    QAction* a = speedMenu_->addAction(QString::number(speed, 'g', 3) + QChar(0x00D7));
-    a->setCheckable(true);
-    a->setChecked(qFuzzyCompare(speed, engine_->state().speed));
-    group->addAction(a);
+    QAction* a = addChoice(speedMenu_, group, speedText(speed),
+                           qFuzzyCompare(speed, engine_->state().speed));
     connect(a, &QAction::triggered, this, [this, speed] { engine_->setSpeed(speed); });
   }
 }
@@ -416,7 +432,7 @@ void MainWindow::openLocation(const QString& location) {
   resumeKey_.clear();
   resumePath_.clear();
   lastError_.clear();
-  setCenterText(QString());
+  stage_->hide();
   loadingTimer_.start();
   updateTitle();
 
@@ -462,7 +478,8 @@ void MainWindow::onProbeFinished(quint64 generation, const ProbeResult& result) 
 void MainWindow::onFileLoaded() {
   loadingTimer_.stop();
   lastError_.clear();
-  setCenterText(QString());
+  stage_->hide();
+  controls_->setPaused(engine_->state().paused);  // the engine only reports changes
   updateTitle();
   showControls();
 }
@@ -472,7 +489,8 @@ void MainWindow::onFileFailed(const QString& message) {
   lastError_ = message;
   resumeKey_.clear();
   resumePath_.clear();
-  setCenterText(tr("Cannot play “%1”").arg(displayName_) + QStringLiteral("\n\n") + message);
+  controls_->setPaused(true);
+  stage_->showError(tr("Cannot play “%1”").arg(displayName_), message);
   showControls();
   updateTitle();
 }
@@ -557,6 +575,9 @@ void MainWindow::openSettings() {
     std::shared_ptr<ResumeService> resume = resume_;
     QThreadPool::globalInstance()->start([resume] { resume->clear(); });
   });
+  Veil veil(this);
+  if (osd_->isVisible()) osd_->raise();
+  glass_->track(&dialog, SettingsDialog::kRadius);
   if (dialog.exec() == QDialog::Accepted) applySettings(dialog.settings(settings_));
 }
 
@@ -613,22 +634,16 @@ void MainWindow::showPosition() {
 void MainWindow::setOsdText(const QString& text) {
   if (text == osd_->text()) return;
   osd_->setText(text);
-  osd_->adjustSize();
-  osd_->move(16, osdTop());
+  layoutOsd();
 }
 
-QString MainWindow::centerText() const { return center_->isVisible() ? center_->text() : QString(); }
+QString MainWindow::centerText() const { return stage_->isVisible() ? stage_->text() : QString(); }
 
 QString MainWindow::osdText() const { return osd_->isVisible() ? osd_->text() : QString(); }
 
 bool MainWindow::controlsVisible() const { return controls_->isVisible(); }
 
 bool MainWindow::titleBarVisible() const { return titleBar_->isVisible(); }
-
-void MainWindow::setCenterText(const QString& text) {
-  center_->setText(text);
-  center_->setVisible(!text.isEmpty());
-}
 
 void MainWindow::updateTitle() {
   QString title = QString::fromStdString(engine_->state().mediaTitle);
@@ -641,6 +656,7 @@ void MainWindow::showControls() {
   controls_->show();
   controls_->raise();
   if (isFullScreen()) setTitleBarVisible(true);
+  updateSubtitleFloor();
   video_->unsetCursor();
   unsetCursor();
   if (!engine_->state().paused && engine_->state().loaded) hideTimer_.start();
@@ -656,6 +672,7 @@ void MainWindow::maybeHideControls() {
   }
   controls_->hide();
   setTitleBarVisible(false);
+  updateSubtitleFloor();
   video_->setCursor(Qt::BlankCursor);
   setCursor(Qt::BlankCursor);
 }
@@ -667,21 +684,49 @@ void MainWindow::setTitleBarVisible(bool visible) {
   layoutOverlays();  // the OSD moves below the title bar while it is shown
 }
 
+int MainWindow::edgeInset() const { return width() < 560 ? 12 : 18; }
+
 void MainWindow::layoutOverlays() {
   video_->setGeometry(rect());
-  const int barHeight = controls_->sizeHint().height();
-  controls_->setGeometry(0, height() - barHeight, width(), barHeight);
-  center_->setGeometry(rect().adjusted(32, 32, -32, -32 - barHeight));
-  const int updateBarHeight =
-      updateBar_ && updateBar_->isVisible() ? updateBar_->sizeHint().height() : 0;
-  if (updateBar_) updateBar_->setGeometry(0, 0, width(), updateBar_->sizeHint().height());
-  titleBar_->setGeometry(0, updateBarHeight, width(), titleBar_->sizeHint().height());
-  osd_->move(16, osdTop());
+  const int inset = edgeInset();
+  const int barWidth = width() - 2 * inset;
+  const int barHeight = controls_->preferredHeight(barWidth);
+  controls_->setGeometry(inset, height() - inset - barHeight, barWidth, barHeight);
+  stage_->setGeometry(rect());
+  stage_->setBottomInset(barHeight + inset);
+
+  int top = inset;
+  if (updateBar_ && !updateBar_->isHidden()) {
+    const int updateHeight = updateBar_->preferredHeight(barWidth);
+    updateBar_->setGeometry(inset, top, barWidth, updateHeight);
+    top += updateHeight + kBarGap;
+  }
+  titleBar_->setGeometry(inset, top, barWidth, TitleBar::kHeight);
+  layoutOsd();
+  updateSubtitleFloor();
 }
 
 int MainWindow::osdTop() const {
-  return 16 + (updateBar_ && updateBar_->isVisible() ? updateBar_->height() : 0) +
-         (titleBar_->isVisible() ? titleBar_->height() : 0);
+  int top = edgeInset();
+  if (updateBar_ && !updateBar_->isHidden()) top += updateBar_->height() + kBarGap;
+  if (!titleBar_->isHidden()) top += titleBar_->height() + kBarGap;
+  return top;
+}
+
+void MainWindow::layoutOsd() {
+  osd_->setMaximumTextWidth(width() - 2 * edgeInset() - 36);
+  osd_->setGeometry(QRect(QPoint(edgeInset(), osdTop()), osd_->sizeHint()));
+}
+
+void MainWindow::updateSubtitleFloor() {
+  // mpv leaves a margin of its own (sub-margin-y: 34 of 720) below the text; the rest of the
+  // way up to just above the control bar is ours.
+  int floor = 100;
+  if (!controls_->isHidden() && height() > 0) {
+    const double needed = static_cast<double>(height() - controls_->y() + 8) / height();
+    floor -= static_cast<int>(std::ceil(std::max(0.0, needed - 34.0 / 720) * 100));
+  }
+  engine_->setSubtitleFloor(std::max(floor, 0));
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
@@ -803,32 +848,93 @@ void MainWindow::wheelEvent(QWheelEvent* event) {
   event->accept();
 }
 
-void MainWindow::contextMenuEvent(QContextMenuEvent* event) {
-  QMenu menu(this);
-  connect(menu.addAction(tr("Open…\tCtrl+O")), &QAction::triggered, this,
-          &MainWindow::openFileDialog);
-  QAction* loadSub = menu.addAction(tr("Load subtitle file…"));
-  loadSub->setEnabled(engine_->state().loaded);
-  connect(loadSub, &QAction::triggered, this, &MainWindow::openSubtitleDialog);
-  menu.addSeparator();
-  menu.addMenu(audioMenu_);
-  menu.addMenu(subtitleMenu_);
-  menu.addMenu(speedMenu_);
-  menu.addSeparator();
-  connect(menu.addAction(isFullScreen() ? tr("Exit fullscreen\tF") : tr("Fullscreen\tF")),
-          &QAction::triggered, this, [this] { controller_.toggleFullscreen(); });
-  connect(menu.addAction(tr("Settings…")), &QAction::triggered, this, &MainWindow::openSettings);
-  if (updater_ && updater_->enabled()) {
-    connect(menu.addAction(tr("Check for updates…")), &QAction::triggered, this,
-            [this] { checkForUpdates(true); });
+std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
+  const core::PlaybackState& state = engine_->state();
+  auto menu = std::make_unique<GlassMenu>(this);
+  GlassMenu* m = menu.get();
+  glass_->track(m, GlassMenu::kRadius);
+
+  auto* tiles = new MenuTiles(
+      {{glyphIcon(Glyph::Folder, theme::kAccentText), tr("Open…"), QStringLiteral("Ctrl+O")},
+       {glyphIcon(isFullScreen() ? Glyph::ExitFullscreen : Glyph::Fullscreen, theme::kAccentText),
+        isFullScreen() ? tr("Exit fullscreen") : tr("Fullscreen"), QStringLiteral("F")}});
+  connect(tiles, &MenuTiles::triggered, this, [this, m](int tile) {
+    m->close();
+    // Like any other menu entry, act once the menu is gone.
+    QMetaObject::invokeMethod(
+        this,
+        [this, tile] {
+          if (tile == 0) {
+            openFileDialog();
+          } else {
+            controller_.toggleFullscreen();
+          }
+        },
+        Qt::QueuedConnection);
+  });
+  auto* top = new QWidgetAction(m);
+  top->setDefaultWidget(tiles);
+  m->addAction(top);
+
+  // What is playing now, next to each submenu's name.
+  QString audio, subtitles = tr("Off");
+  for (const core::Track& t : engine_->tracks()) {
+    if (!t.selected) continue;
+    const std::string language = core::languageDisplayName(core::normalizeLanguage(t.language));
+    const QString name =
+        language.empty() ? tr("Track %1").arg(t.id) : QString::fromStdString(language);
+    if (t.type == core::TrackType::Audio) audio = name;
+    if (t.type == core::TrackType::Subtitle && state.subtitlesVisible) subtitles = name;
   }
-  connect(menu.addAction(tr("Quit\tCtrl+Q")), &QAction::triggered, this, &MainWindow::close);
-  menu.exec(event->globalPos());
+  const struct {
+    GlassMenu* menu;
+    Glyph glyph;
+    QString title, value;
+  } submenus[] = {{audioMenu_, Glyph::AudioTrack, tr("Audio"), audio},
+                  {subtitleMenu_, Glyph::Subtitles, tr("Subtitles"), subtitles},
+                  {speedMenu_, Glyph::Speed, tr("Speed"), speedText(state.speed)}};
+  for (const auto& s : submenus) {
+    s.menu->setIcon(glyphIcon(s.glyph, theme::kAccentText, theme::kOnAccent));
+    s.menu->setTitle(s.value.isEmpty() ? s.title : s.title + QLatin1Char('\t') + s.value);
+    m->addMenu(s.menu);
+  }
+
+  QWidgetAction* gap = new QWidgetAction(m);
+  auto* spacer = new QWidget;
+  spacer->setFixedHeight(6);
+  gap->setDefaultWidget(spacer);
+  gap->setEnabled(false);
+  m->addAction(gap);
+
+  const auto add = [this, m](Glyph glyph, const QString& text, auto slot) {
+    QAction* action = m->addAction(glyphIcon(glyph, theme::kDimText), text);
+    connect(action, &QAction::triggered, this, slot);
+    return action;
+  };
+  add(Glyph::AddSubtitle, tr("Load subtitle file…"), [this] { openSubtitleDialog(); })
+      ->setEnabled(state.loaded);
+  add(Glyph::Settings, tr("Settings…"), [this] { openSettings(); });
+  if (updater_ && updater_->enabled()) {
+    add(Glyph::Update, tr("Check for updates…"), [this] { checkForUpdates(true); });
+  }
+  m->addSeparator();
+  add(Glyph::Close, tr("Quit\tCtrl+Q"), [this] { close(); });
+  return menu;
+}
+
+void MainWindow::contextMenuEvent(QContextMenuEvent* event) {
+  const std::unique_ptr<GlassMenu> menu = buildContextMenu();
+  menu->exec(event->globalPos());
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   layoutOverlays();
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+  theme::darkenTitleBar(this);
+  QWidget::showEvent(event);
 }
 
 void MainWindow::changeEvent(QEvent* event) {

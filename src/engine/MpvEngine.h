@@ -24,7 +24,8 @@ class MpvEngine final : public PlayerEngine {
  public:
   struct Options {
     bool headless = false;           // vo=null/ao=null, for tests and benchmarks
-    QString fontsDir;                // bundled fonts (e.g. Noto Sans Bengali), optional
+    QString fontsDir;                // bundled subtitle fonts, optional
+    QString subtitleFont;            // family for plain-text subtitles; empty: mpv's default
     QStringList preferredLanguages;  // ISO 639-1, best first; drives subtitle selection
     bool verboseLog = false;         // forward mpv log lines to stderr
     double initialVolume = 100;      // 0..100, e.g. the remembered volume
@@ -52,6 +53,7 @@ class MpvEngine final : public PlayerEngine {
   void setSubtitlesVisible(bool visible) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
+  void setSubtitleFloor(int percent) override;
   const core::PlaybackState& state() const override { return state_; }
   const std::vector<core::Track>& tracks() const override { return tracks_; }
 
@@ -79,6 +81,7 @@ class MpvEngine final : public PlayerEngine {
   std::map<std::uint64_t, std::vector<core::SubtitleFile>> pendingBySerial_;
   std::map<std::int64_t, std::vector<core::SubtitleFile>> pendingByEntry_;
   std::int64_t currentEntry_ = -1;
+  int subtitleFloor_ = 100;
 };
 
 }  // namespace chobi

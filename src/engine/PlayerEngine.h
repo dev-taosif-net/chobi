@@ -16,6 +16,10 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
  public:
   using QObject::QObject;
 
+  // How far down the picture text subtitles may reach, in percent of its height. The window
+  // lifts them above the controls while those are shown.
+  virtual void setSubtitleFloor(int percent) { (void)percent; }
+
  signals:
   void fileStarted();
   void fileLoaded();
