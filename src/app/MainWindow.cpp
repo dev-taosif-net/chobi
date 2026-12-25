@@ -604,9 +604,15 @@ void MainWindow::setFullscreen(bool fullscreen) {
   if (fullscreen == isFullscreen()) return;
   if (fullscreen) {
     if (!isFullScreen()) wasMaximized_ = isMaximized();
-    fullscreenTransition_->enter([this] { showFullScreen(); });
+    fullscreenTransition_->enter([this] {
+      showFullScreen();
+      glass_->flush();
+    });
   } else {
-    fullscreenTransition_->leave([this] { wasMaximized_ ? showMaximized() : showNormal(); });
+    fullscreenTransition_->leave([this] {
+      wasMaximized_ ? showMaximized() : showNormal();
+      glass_->flush();
+    });
   }
   updateFullscreenControls();
 }

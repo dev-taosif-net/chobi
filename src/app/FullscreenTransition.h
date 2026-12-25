@@ -6,7 +6,9 @@
 #include <thread>
 
 #include <QObject>
+#include <QPoint>
 #include <QRect>
+#include <QSize>
 
 class QWidget;
 
@@ -44,6 +46,7 @@ class FullscreenTransition final : public QObject {
   void stopAnimation();
   void onAnimated();
   void cleanUp();
+  void keepComposited();
 
   QWidget* window_;
   Change leave_;
@@ -55,8 +58,17 @@ class FullscreenTransition final : public QObject {
   quint64 run_ = 0;
   QRect current_;
   void* source_ = nullptr;     // HWND of the window
+  QPoint origin_;              // of the overlay on the screen
   void* overlay_ = nullptr;    // HWND the picture is drawn on; null: no animation
   void* thumbnail_ = nullptr;  // HTHUMBNAIL, the picture
+  QSize size_;                 // of the picture before scaling
+  void* backdrop_ = nullptr;   // HWND, black and out of sight
+  void* black_ = nullptr;      // HTHUMBNAIL of it, behind the picture
+  // Graphics drivers hand the whole display to an OpenGL window that covers the screen with
+  // nothing above it ("exclusive fullscreen"). Every switch to and from that blanks the screen
+  // for a moment: after entering, before leaving and when a menu opens. So this HWND, a single
+  // all but clear pixel, stays above the fullscreen window.
+  void* guard_ = nullptr;
 };
 
 }  // namespace chobi

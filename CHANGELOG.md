@@ -28,6 +28,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **The AppImage starts on a default Ubuntu 26.04 desktop.** It needed three small packages
   (`libopengl0`, `libva-x11-2`, `libva-wayland2`) that Ubuntu doesn't install by itself.
 - The play button shows Pause as soon as a video starts, not only after the first pause.
+- **No more black flash on Windows** just after entering fullscreen, when leaving it or when a menu
+  opens over it. The graphics driver took over the whole display each time.
 
 ## [0.4.0] - 2026-10-30
 

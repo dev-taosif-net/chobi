@@ -65,6 +65,7 @@ class GlassTracker final : public QObject {
   void track(GlassPanel* panel);
   void track(QWidget* window, qreal radius);  // a menu or dialog
   void setEnabled(bool enabled);  // off while something opaque hides the picture
+  void flush();  // tell the surface now, for a repaint that can't wait
   std::vector<GlassRegion> regions() const;
 
  protected:

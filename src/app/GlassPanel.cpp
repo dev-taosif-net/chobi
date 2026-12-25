@@ -109,6 +109,10 @@ void GlassTracker::schedule() {
   QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
 }
 
+void GlassTracker::flush() {
+  if (scheduled_) update();
+}
+
 void GlassTracker::update() {
   scheduled_ = false;
   std::vector<GlassRegion> now = regions();

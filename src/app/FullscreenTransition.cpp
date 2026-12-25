@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include <QCoreApplication>
 #include <QEasingCurve>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -31,12 +32,20 @@ QRect clientRect(HWND hwnd) {
   return {origin.x, origin.y, r.right, r.bottom};
 }
 
-QRect monitorRect(HWND hwnd) {
-  MONITORINFO info{};
-  info.cbSize = sizeof info;
-  GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info);
-  const RECT& r = info.rcMonitor;
-  return {r.left, r.top, r.right - r.left, r.bottom - r.top};
+// Going to maximized, Qt hears of the final size through its event queue. Painting before that
+// would show a small picture in the corner of a black window.
+void waitForSize(const QWidget* window) {
+  const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+  const auto isCurrent = [&] {
+    const QSizeF diff = QSizeF(window->size()) * window->devicePixelRatioF() -
+                        QSizeF(clientRect(hwnd).size());
+    return qAbs(diff.width()) < 2 && qAbs(diff.height()) < 2;
+  };
+  QElapsedTimer waiting;
+  waiting.start();
+  while (!isCurrent() && waiting.elapsed() < 100) {
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 10);
+  }
 }
 
 // A cloaked window is drawn by the compositor, but isn't on the screen. It keeps the focus.
@@ -45,19 +54,20 @@ bool setCloaked(HWND hwnd, BOOL cloaked) {
   return SUCCEEDED(DwmSetWindowAttribute(hwnd, kCloak, &cloaked, sizeof cloaked));
 }
 
-// Above everything, never focused, and clicks go through it.
-HWND createOverlay(DWORD extraStyle, const QRect& rect) {
+// Never focused, and clicks go through it. Above everything, or only above `owner`.
+HWND createOverlay(DWORD extraStyle, const QRect& rect, HWND owner = nullptr) {
   static const ATOM windowClass = [] {
     WNDCLASSW wc{};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"ChobiFullscreenTransition";
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     return RegisterClassW(&wc);
   }();
-  return CreateWindowExW(extraStyle | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-                             WS_EX_LAYERED | WS_EX_TRANSPARENT,
+  return CreateWindowExW(extraStyle | (owner ? 0 : WS_EX_TOPMOST) | WS_EX_TOOLWINDOW |
+                             WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                          MAKEINTATOM(windowClass), L"", WS_POPUP, rect.x(), rect.y(),
-                         rect.width(), rect.height(), nullptr, nullptr,
+                         rect.width(), rect.height(), owner, nullptr,
                          GetModuleHandleW(nullptr), nullptr);
 }
 
@@ -89,13 +99,19 @@ FullscreenTransition::FullscreenTransition(QWidget* window) : QObject(window), w
   window->installEventFilter(this);
 }
 
-FullscreenTransition::~FullscreenTransition() { cleanUp(); }
+FullscreenTransition::~FullscreenTransition() {
+  cleanUp();
+#ifdef Q_OS_WIN
+  // Usually gone already, with the window that owns it.
+  if (guard_ && IsWindow(static_cast<HWND>(guard_))) DestroyWindow(static_cast<HWND>(guard_));
+#endif
+}
 
 void FullscreenTransition::enter(const Change& change) {
 #ifdef Q_OS_WIN
   stopAnimation();
   if (std::exchange(leave_, nullptr)) {  // turn around: the window hasn't left fullscreen yet
-    animateTo(monitorRect(static_cast<HWND>(source_)));
+    animateTo(clientRect(static_cast<HWND>(source_)));
     return;
   }
   cleanUp();
@@ -136,7 +152,31 @@ bool FullscreenTransition::eventFilter(QObject* watched, QEvent* event) {
       (event->type() == QEvent::WindowStateChange && window_->isMinimized())) {
     cleanUp();
   }
+  if (event->type() == QEvent::WindowStateChange || event->type() == QEvent::Move ||
+      event->type() == QEvent::Resize) {
+    keepComposited();
+  }
   return QObject::eventFilter(watched, event);
+}
+
+void FullscreenTransition::keepComposited() {
+#ifdef Q_OS_WIN
+  if (QGuiApplication::platformName() != QLatin1String("windows")) return;
+  const HWND guard = static_cast<HWND>(guard_);
+  if (!window_->isFullScreen() || window_->isMinimized()) {
+    if (guard) ShowWindow(guard, SW_HIDE);
+    return;
+  }
+  const HWND hwnd = reinterpret_cast<HWND>(window_->winId());
+  const QPoint corner = clientRect(hwnd).topLeft();
+  if (!guard) {
+    guard_ = createOverlay(0, {corner, QSize(1, 1)}, hwnd);
+    if (!guard_) return;
+    SetLayeredWindowAttributes(static_cast<HWND>(guard_), 0, 1, LWA_ALPHA);  // all but clear
+  }
+  SetWindowPos(static_cast<HWND>(guard_), HWND_TOP, corner.x(), corner.y(), 1, 1,
+               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+#endif
 }
 
 bool FullscreenTransition::canAnimate() const {
@@ -156,13 +196,23 @@ bool FullscreenTransition::showPicture(const QRect& rect) {
 #ifdef Q_OS_WIN
   const HWND hwnd = reinterpret_cast<HWND>(window_->winId());
   source_ = hwnd;
-  overlay_ = createOverlay(
-      WS_EX_NOREDIRECTIONBITMAP,
-      {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-       GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)});
+  const QRect full = clientRect(hwnd);
+  size_ = full.size();
+  // No larger than needed: a player that is fullscreen on another monitor stays undisturbed.
+  const QRect area = full.united(home_);
+  origin_ = area.topLeft();
+  overlay_ = createOverlay(WS_EX_NOREDIRECTIONBITMAP, area);
+  backdrop_ = createOverlay(0, full);
+  HTHUMBNAIL black = nullptr;
   HTHUMBNAIL thumbnail = nullptr;
-  if (overlay_ &&
+  if (overlay_ && backdrop_ && setCloaked(static_cast<HWND>(backdrop_), TRUE) &&
+      SUCCEEDED(DwmRegisterThumbnail(static_cast<HWND>(overlay_), static_cast<HWND>(backdrop_),
+                                     &black)) &&
       SUCCEEDED(DwmRegisterThumbnail(static_cast<HWND>(overlay_), hwnd, &thumbnail))) {
+    SetLayeredWindowAttributes(static_cast<HWND>(backdrop_), 0, 255, LWA_ALPHA);
+    ShowWindow(static_cast<HWND>(backdrop_), SW_SHOWNOACTIVATE);
+    UpdateWindow(static_cast<HWND>(backdrop_));
+    black_ = black;
     thumbnail_ = thumbnail;
     place(rect);
     ShowWindow(static_cast<HWND>(overlay_), SW_SHOWNOACTIVATE);
@@ -179,14 +229,21 @@ bool FullscreenTransition::showPicture(const QRect& rect) {
 void FullscreenTransition::place(const QRect& rect, bool visible) {
 #ifdef Q_OS_WIN
   current_ = rect;
-  const QRect r = rect.translated(-GetSystemMetrics(SM_XVIRTUALSCREEN),
-                                  -GetSystemMetrics(SM_YVIRTUALSCREEN));
-  DWM_THUMBNAIL_PROPERTIES p{};
-  p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
-  p.rcDestination = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
-  p.fVisible = visible;
-  p.fSourceClientAreaOnly = TRUE;
-  DwmUpdateThumbnailProperties(static_cast<HTHUMBNAIL>(thumbnail_), &p);
+  const auto show = [&](void* picture, const QRect& at) {
+    const QRect r = at.translated(-origin_);
+    DWM_THUMBNAIL_PROPERTIES p{};
+    p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
+    p.rcDestination = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
+    p.fVisible = visible;
+    p.fSourceClientAreaOnly = TRUE;
+    DwmUpdateThumbnailProperties(static_cast<HTHUMBNAIL>(picture), &p);
+  };
+  // Not stretched to a window of another shape: like the video in it, with black at the sides.
+  QRect picture(QPoint(), size_.scaled(rect.size(), Qt::KeepAspectRatio));
+  picture.moveTopLeft(rect.topLeft() + QPoint((rect.width() - picture.width()) / 2,
+                                              (rect.height() - picture.height()) / 2));
+  show(black_, rect);
+  show(thumbnail_, picture);
 #else
   Q_UNUSED(rect);
   Q_UNUSED(visible);
@@ -200,16 +257,18 @@ void FullscreenTransition::switchBehindStill(const QRect& rect, const Change& ch
   const HWND hwnd = static_cast<HWND>(source_);
   const bool entering = !overlay_;
   const HWND still = createStill(rect);
-  DwmFlush();
   if (entering) {
     setCloaked(hwnd, TRUE);
   } else {
     place(rect, false);
   }
   change();
-  window_->repaint();
-  DwmFlush();  // the new frame reaches the compositor
-  DwmFlush();
+  waitForSize(window_);
+  // The first frame may still be on its way when repaint() returns; the second waits for it.
+  for (int i = 0; i < 2; ++i) {
+    window_->repaint();
+    DwmFlush();
+  }
   if (!entering) {
     cleanUp();
   } else if (showPicture(rect)) {
@@ -275,13 +334,17 @@ void FullscreenTransition::cleanUp() {
   stopAnimation();
   leave_ = nullptr;
 #ifdef Q_OS_WIN
-  if (!overlay_) return;
+  if (!overlay_ && !backdrop_) return;
   setCloaked(static_cast<HWND>(source_), FALSE);
   DwmFlush();  // the window is back before the picture goes
-  if (thumbnail_) DwmUnregisterThumbnail(static_cast<HTHUMBNAIL>(thumbnail_));
-  DestroyWindow(static_cast<HWND>(overlay_));
-  overlay_ = nullptr;
-  thumbnail_ = nullptr;
+  for (void** picture : {&black_, &thumbnail_}) {
+    if (*picture) DwmUnregisterThumbnail(static_cast<HTHUMBNAIL>(*picture));
+    *picture = nullptr;
+  }
+  for (void** window : {&overlay_, &backdrop_}) {
+    if (*window) DestroyWindow(static_cast<HWND>(*window));
+    *window = nullptr;
+  }
 #endif
 }
 
