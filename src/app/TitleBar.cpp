@@ -3,6 +3,7 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QTextDocument>
 #include <QToolButton>
 
 #include "app/Icons.h"
@@ -30,6 +31,9 @@ TitleBar::TitleBar(QWidget* parent) : GlassPanel(parent) {
   setRadius(kHeight / 2.0);
   titleLabel_ = new QLabel(this);
   titleLabel_->setFont(theme::font(14, QFont::Medium));
+  // The title comes out of the file. As rich text, "<img src=...>" in it would make Qt open that
+  // path, on Windows also one on somebody else's server.
+  titleLabel_->setTextFormat(Qt::PlainText);
   // Long titles are elided instead of widening the bar.
   titleLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   auto* minimize = makeButton(this, tr("Minimize"), Glyph::Minimize);
@@ -53,7 +57,7 @@ TitleBar::TitleBar(QWidget* parent) : GlassPanel(parent) {
 
 void TitleBar::setTitle(const QString& title) {
   title_ = title;
-  titleLabel_->setToolTip(title);
+  titleLabel_->setToolTip(Qt::mightBeRichText(title) ? Qt::convertFromPlainText(title) : title);
   updateTitleText();
 }
 

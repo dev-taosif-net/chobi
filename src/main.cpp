@@ -15,6 +15,7 @@
 #include <QThreadPool>
 #include <QTimer>
 
+#include "app/Background.h"
 #include "app/Bench.h"
 #include "app/MainWindow.h"
 #include "app/MediaPath.h"
@@ -24,9 +25,17 @@
 #include "app/Theme.h"
 #include "app/Updater.h"
 #include "app/WakeLock.h"
+#include "app/WarmUp.h"
 #include "core/Language.h"
 #include "engine/MpvEngine.h"
 #include "engine/MpvVideoWidget.h"
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -67,6 +76,14 @@ void printUsage() {
 
 int main(int argc, char* argv[]) {
   chobi::bench::start();
+#ifdef Q_OS_WIN
+  // Explorer starts Chobi in the video's folder, and Windows looks for libraries in the current
+  // folder too. A DLL that was downloaded along with a video must never be loaded.
+  SetDllDirectoryW(L"");
+  // Otherwise Qt first opens a trial window to choose between OpenGL drivers. Chobi has only one to
+  // choose from: it comes without Qt's software OpenGL.
+  QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
+#endif
   // Set by the launcher (file manager, desktop) on Wayland. Read it before Qt can use it.
   const QByteArray activationToken = qgetenv("XDG_ACTIVATION_TOKEN");
 
@@ -145,6 +162,9 @@ int main(int argc, char* argv[]) {
     instance.listen();  // requests that arrive before the window exists wait for exec()
   }
 
+  chobi::AudioWarmUp audio;
+  if (!location.isEmpty()) audio.start();
+
   const std::vector<std::string> languages = preferredLanguages();
   // One small INI read at startup; every later write happens on the thread pool.
   auto settingsStore = std::make_shared<chobi::SettingsStore>(
@@ -175,9 +195,11 @@ int main(int argc, char* argv[]) {
   const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   auto resume = std::make_shared<chobi::ResumeService>(dataDir + QStringLiteral("/resume.tsv"));
   // Drop saved positions of videos deleted since the last run (expired ones go on load).
-  QThreadPool::globalInstance()->start([resume] { resume->pruneDeletedVideos(); });
-
   chobi::Updater updater(chobi::Updater::defaultConfig());
+  chobi::background::lookups().start([resume, downloads = updater.downloadDir()] {
+    resume->pruneDeletedVideos();
+    chobi::Updater::removeOldDownloads(downloads);
+  });
   const std::unique_ptr<chobi::WakeLock> wakeLock = chobi::WakeLock::create();
 
   int rc = 0;
@@ -186,6 +208,11 @@ int main(int argc, char* argv[]) {
     chobi::MainWindow window(engine.get(), video,
                              {resume, settingsStore, settings, languages, &updater,
                               instance.isListening() ? &instance : nullptr, wakeLock.get()});
+
+    QObject::connect(engine.get(), &chobi::PlayerEngine::playbackRestarted, &window,
+                     [&audio] { audio.release(); });
+    QObject::connect(engine.get(), &chobi::PlayerEngine::fileFailed, &window,
+                     [&audio] { audio.release(); });
 
     if (chobi::bench::enabled()) {
       // Startup timeline for bench/run_bench.py.
@@ -214,6 +241,7 @@ int main(int argc, char* argv[]) {
     chobi::bench::mark("window-shown");
     if (!location.isEmpty()) window.openLocation(location);
     rc = QApplication::exec();
+    resume->stopPruning();
   }  // the window (and mpv's render context) must go before the engine
   engine.reset();
   return rc;

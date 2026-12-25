@@ -17,6 +17,7 @@
 
 #include "core/AudioChoice.h"
 #include "core/Language.h"
+#include "core/MediaFormats.h"
 
 namespace chobi {
 namespace {
@@ -141,6 +142,16 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
   return out;
 }
 
+// Whether to treat this as one video and nothing else. mpv goes by what is inside a file, so a
+// "Film.mkv" that is really a playlist would make it contact whatever server the file names. Files
+// that say they are something else (.m3u8, .zip) and streams still work as before.
+bool selfContained(const std::string& pathOrUrl) {
+  if (pathOrUrl.find("://") != std::string::npos) return false;
+  const std::size_t dot = pathOrUrl.rfind('.');
+  return dot != std::string::npos &&
+         core::isVideoExtension(core::toLowerAscii(std::string_view(pathOrUrl).substr(dot + 1)));
+}
+
 // mpv keeps some options as float: 1.1 comes back as 1.10000002384.
 double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
 
@@ -203,6 +214,14 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   set("osc", "no");
   set("load-scripts", "no");
   set("ytdl", "no");
+  // mpv's own scripts for its key bindings and on-screen menus, which Chobi doesn't have. Each one
+  // costs a thread, a Lua interpreter and startup time. "load-scripts" doesn't cover them; mpv
+  // versions that don't know one of these ignore it.
+  for (const char* script :
+       {"load-stats-overlay", "load-console", "load-osd-console", "load-auto-profiles",
+        "load-select", "load-positioning", "load-commands", "load-context-menu"}) {
+    set(script, "no");
+  }
   set("terminal", "no");
   // Bounded demuxer cache for local files and streams.
   set("demuxer-max-bytes", "64MiB");
@@ -293,6 +312,8 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       break;
     case MPV_EVENT_FILE_LOADED:
       state_.loaded = true;
+      // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
+      setFlag("access-references", true);
       attachSubtitles(currentEntry_);
       if (!audioLanguage_.empty()) {
         // See avoidCommentary(). Asked for, because tracks_ may still be the previous file's.
@@ -480,11 +501,17 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   const QByteArray start = QByteArray::number(startSeconds, 'f', 3);
   const bool withStart = startSeconds > 0 && std::isfinite(startSeconds);
 
-  char* optionKeys[] = {const_cast<char*>("start")};
-  mpv_node optionValues[1];
-  optionValues[0].format = MPV_FORMAT_STRING;
-  optionValues[0].u.string = const_cast<char*>(start.constData());
-  mpv_node_list optionList{withStart ? 1 : 0, optionValues, optionKeys};
+  char* optionKeys[2];
+  mpv_node optionValues[2];
+  mpv_node_list optionList{0, optionValues, optionKeys};
+  const auto addOption = [&](const char* name, const char* value) {
+    optionKeys[optionList.num] = const_cast<char*>(name);
+    optionValues[optionList.num].format = MPV_FORMAT_STRING;
+    optionValues[optionList.num].u.string = const_cast<char*>(value);
+    ++optionList.num;
+  };
+  if (withStart) addOption("start", start.constData());
+  if (selfContained(pathOrUrl)) addOption("access-references", "no");
 
   char* keys[] = {const_cast<char*>("name"), const_cast<char*>("url"), const_cast<char*>("flags"),
                   const_cast<char*>("index"), const_cast<char*>("options")};

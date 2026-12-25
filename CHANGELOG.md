@@ -30,7 +30,35 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - Both are in the Subtitles menu too, with a button back to normal. The menu stays open while you
   adjust.
 
+### Faster
+- **Videos start sooner on Windows:** the first picture came about a quarter earlier on the laptop
+  we tested (0.9 instead of 1.25 seconds). Chobi wakes the sound card while its window opens,
+  instead of afterwards.
+- **Large folders open faster.** Finding the next video or the subtitles among thousands of files
+  takes a fraction of the time (3,000 episodes: 11 instead of 56 ms).
+- Chobi uses a little less memory and fewer threads: parts of mpv it never used are switched off.
+- A drive that doesn't answer (offline network share, sleeping disk) no longer holds up closing
+  Chobi.
+
+### Security
+- Text inside a video file, such as its title, is always shown as plain text. A prepared title
+  could make Chobi load a picture from a network address when you pointed at it.
+- A playlist disguised as a video, or a video that refers to other files, no longer makes Chobi open
+  those.
+- Updates are downloaded into a private folder with a random name before they are installed, and
+  downloads that are larger than announced stop right away. They are still signed and checked as
+  before.
+- On shared Linux computers, only you can read your saved positions.
+- On Windows, Chobi doesn't load program libraries lying next to a video. The Linux build has more
+  of the compiler's protections switched on.
+
 ### Fixed
+- **A full disk during an update no longer breaks Chobi.** The incomplete download was installed;
+  now the installed version stays and a message says what went wrong.
+- Checking for updates during a download no longer disturbs the download. Old downloaded
+  installers are removed.
+- Memory used by the right-click menus is freed. Each opening kept a little until Chobi closed.
+- `&` in the names of audio and subtitle tracks is shown in the menus.
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
   paused, for example with Backspace.
 - Opening a folder or a missing file stops the video that was playing. It used to keep playing

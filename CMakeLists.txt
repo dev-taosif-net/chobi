@@ -31,6 +31,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   if(CHOBI_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
+  else()
+    # Chobi opens files from anywhere: make memory errors harder to exploit.
+    add_compile_options(-fstack-protector-strong
+                        $<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE> $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>)
+    if(NOT WIN32 AND NOT APPLE)
+      add_link_options(-Wl,-z,relro,-z,now)
+    endif()
   endif()
 endif()
 

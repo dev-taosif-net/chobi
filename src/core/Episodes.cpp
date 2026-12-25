@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <utility>
 
 #include "core/Language.h"
 #include "core/MediaFormats.h"
@@ -373,12 +374,27 @@ std::optional<EpisodeInfo> parseTokens(const std::vector<Token>& t, std::size_t*
 
 }  // namespace
 
-bool naturalLess(std::string_view a, std::string_view b) {
-  // Without the extension first, so "Film.mkv" comes before "Film 2.mkv".
-  if (const int c = compareNatural(foldAll(fileStem(a)), foldAll(fileStem(b))); c != 0) return c < 0;
-  if (const int c = compareNatural(foldAll(a), foldAll(b)); c != 0) return c < 0;
-  return a < b;
-}
+namespace {
+
+// A name made ready for comparing, so that sorting a large folder folds each name only once.
+struct SortKey {
+  explicit SortKey(std::string_view n) : stem(foldAll(fileStem(n))), full(foldAll(n)), name(n) {}
+
+  bool operator<(const SortKey& o) const {
+    // Without the extension first, so "Film.mkv" comes before "Film 2.mkv".
+    if (const int c = compareNatural(stem, o.stem); c != 0) return c < 0;
+    if (const int c = compareNatural(full, o.full); c != 0) return c < 0;
+    return name < o.name;
+  }
+
+  std::u32string stem;
+  std::u32string full;
+  std::string name;
+};
+
+}  // namespace
+
+bool naturalLess(std::string_view a, std::string_view b) { return SortKey(a) < SortKey(b); }
 
 FolderVideos sortFolderVideos(std::string_view current, const std::vector<std::string>& entries) {
   FolderVideos out;
@@ -399,7 +415,9 @@ FolderVideos sortFolderVideos(std::string_view current, const std::vector<std::s
       out.names.push_back(self);
     }
   }
-  std::sort(out.names.begin(), out.names.end(), naturalLess);
+  std::vector<SortKey> keys(out.names.begin(), out.names.end());
+  std::sort(keys.begin(), keys.end());
+  for (std::size_t i = 0; i < keys.size(); ++i) out.names[i] = std::move(keys[i].name);
   out.current = static_cast<std::size_t>(
       std::find(out.names.begin(), out.names.end(), self) - out.names.begin());
   return out;

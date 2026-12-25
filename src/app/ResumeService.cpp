@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QMutexLocker>
 #include <QSaveFile>
 
@@ -94,8 +95,13 @@ int ResumeService::pruneDeletedVideos() {
 
   // Filesystem checks happen unlocked: a slow network path must not block a lookup.
   std::vector<std::string> stale;
+  QHash<QString, bool> folders;  // asking about one on an offline share takes seconds: ask once
   for (const auto& [key, path] : candidates) {
-    if (!QFileInfo(QFileInfo(path).absolutePath()).isDir()) continue;  // drive/share offline
+    if (stopPruning_) break;
+    const QString folder = QFileInfo(path).absolutePath();
+    auto known = folders.constFind(folder);
+    if (known == folders.constEnd()) known = folders.insert(folder, QFileInfo(folder).isDir());
+    if (!*known) continue;  // drive/share offline
     if (isDeletedOrReplaced(key, path)) stale.push_back(key);
   }
   if (stale.empty()) return 0;
@@ -111,6 +117,8 @@ void ResumeService::writeLocked() {
   QSaveFile file(path_);
   if (!file.open(QIODevice::WriteOnly)) return;
   const std::string text = store_.serialize();
+  // What somebody watched is nobody else's business. (Windows: the folder is private already.)
+  file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
   file.write(text.data(), static_cast<qint64>(text.size()));
   file.commit();
 }

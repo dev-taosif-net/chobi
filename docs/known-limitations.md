@@ -2,9 +2,9 @@
 
 ## Platform
 
-- **Windows is not yet verified on real hardware.** CI builds Chobi with MSYS2 and runs the
-  automated tests, but playback, hardware decoding, drag-and-drop and file associations still
-  need the manual checklist on a Windows PC.
+- **Windows is only partly verified on real hardware.** The automated tests, playback and hardware
+  decoding ran on one Windows 11 laptop (Intel Iris Xe). Drag-and-drop and file associations still
+  need the manual checklist.
 - **Windows hardware decoding copies frames back to system memory** (`d3d11va-copy`), because
   mpv's OpenGL render API has no zero-copy D3D11 interop without ANGLE. A D3D11 render-API
   surface is planned once mpv 0.42 is released (see the ADR). Expect higher CPU use for 4K on
@@ -42,6 +42,9 @@
   then needs a fast CPU.
 - MP4/MOV files whose index (`moov` atom) is at the end cannot play until fully downloaded;
   partial MKV/TS files play up to the downloaded part.
+- Video files that refer to other files (MKV ordered chapters with linked segments, MOV reference
+  files) play only what they contain themselves. Following such references would let a downloaded
+  file open others.
 - No youtube-dl/yt-dlp integration (by design: no helper processes).
 
 ## Audio language

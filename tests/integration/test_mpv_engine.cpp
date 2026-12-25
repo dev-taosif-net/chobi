@@ -13,6 +13,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QTcpServer>
 #include <QTemporaryDir>
 
 #include "core/Awake.h"
@@ -505,6 +506,56 @@ class MpvEngineTest : public QObject {
     QVERIFY(load(fixture("h264_aac.mp4")));
     engine->addSubtitleFile(fixture("cp1252.srt").toStdString(), true, "cp1252.srt", "");
     QTRY_VERIFY_WITH_TIMEOUT(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr, 5000);
+  }
+
+  // A "video" that is really a playlist must not make Chobi contact the server it names.
+  void aVideoFileCannotOpenOtherPlaces_data() {
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<bool>("connects");
+    QTest::newRow("posing as a video") << "Film.mkv" << false;
+    QTest::newRow("capitals") << "FILM.MP4" << false;
+    QTest::newRow("an honest playlist") << "list.m3u" << true;
+  }
+  void aVideoFileCannotOpenOtherPlaces() {
+    QFETCH(QString, name);
+    QFETCH(bool, connects);
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QSignalSpy asked(&server, &QTcpServer::newConnection);
+    QTemporaryDir dir;
+    QFile f(dir.filePath(name));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("#EXTM3U\nhttp://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/a.mp4\n");
+    f.close();
+    QSignalSpy failed(engine.get(), &PlayerEngine::fileFailed);
+    engine->open(f.fileName().toStdString(), 0, {});
+    if (connects) {
+      QTRY_VERIFY_WITH_TIMEOUT(!asked.isEmpty(), 5000);
+    } else {
+      QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
+      QTest::qWait(200);
+      QVERIFY(asked.isEmpty());
+    }
+  }
+
+  void subtitlesMayStillNeedASecondFile() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4")));  // .idx + .sub
+    const auto allowed = [this] {
+      int v = -1;
+      mpv_get_property(engine->handle(), "access-references", MPV_FORMAT_FLAG, &v);
+      return v;
+    };
+    QTRY_COMPARE(allowed(), 1);
+  }
+
+  void mpvRunsNoScriptsOfItsOwn() {
+    for (const char* name : {"load-stats-overlay", "load-console", "load-select",
+                             "load-positioning", "load-commands", "load-context-menu"}) {
+      char* value = mpv_get_property_string(engine->handle(), name);
+      if (value) QCOMPARE(value, "no");  // null: this mpv doesn't have it
+      mpv_free(value);
+    }
   }
 
   void brokenInputsFailGracefully_data() {

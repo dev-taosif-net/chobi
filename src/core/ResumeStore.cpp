@@ -107,6 +107,8 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
       e.key = unescapeField(f[2]);
       e.path = unescapeField(f[3]);
     }
+    // Saved while the clock was wrong. Such an entry would otherwise outlive the 7 days.
+    e.updatedAt = std::clamp<std::int64_t>(e.updatedAt, 0, now);
     put(std::move(e));
   }
 }
