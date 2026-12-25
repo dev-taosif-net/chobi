@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
 #include <QWindow>
 #include <QtGui/qguiapplication_platform.h>
 
@@ -87,7 +88,7 @@ void MpvVideoWidget::onMpvUpdate() {
   if (flags & MPV_RENDER_UPDATE_FRAME) {
     const QWindow* handle = window()->windowHandle();
     if (isVisible() && !window()->isMinimized() && handle && handle->isExposed()) {
-      update();
+      if (!pictureSize_.isValid()) update();
     } else {
       // Qt paints nothing while the window is hidden, minimized or unexposed (Wayland: fully
       // covered, another workspace). Consume the frame and report it presented, or mpv's VO
@@ -106,8 +107,18 @@ void MpvVideoWidget::onMpvUpdate() {
 void MpvVideoWidget::paintGL() {
   if (!render_) return;
   const qreal dpr = devicePixelRatioF();
-  mpv_opengl_fbo fbo{static_cast<int>(defaultFramebufferObject()), qRound(width() * dpr),
-                     qRound(height() * dpr), 0};
+  const QSize size(qRound(width() * dpr), qRound(height() * dpr));
+  if (pictureSize_.isValid()) {
+    renderScaled(size, (QSizeF(pictureSize_) * dpr).toSize());
+  } else {
+    renderVideo(defaultFramebufferObject(), size);
+  }
+  glass_.apply(defaultFramebufferObject(), size, dpr, glassRegions_);
+  emit framePainted();
+}
+
+void MpvVideoWidget::renderVideo(unsigned framebuffer, const QSize& size) {
+  mpv_opengl_fbo fbo{static_cast<int>(framebuffer), size.width(), size.height(), 0};
   int flipY = 1;
   int blockForTargetTime = 0;  // never sleep on the GUI thread
   mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
@@ -115,8 +126,44 @@ void MpvVideoWidget::paintGL() {
                                {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &blockForTargetTime},
                                {MPV_RENDER_PARAM_INVALID, nullptr}};
   mpv_render_context_render(render_, params);
-  glass_.apply(defaultFramebufferObject(), QSize(fbo.w, fbo.h), dpr, glassRegions_);
-  emit framePainted();
+}
+
+void MpvVideoWidget::renderScaled(const QSize& full, const QSize& picture) {
+  if (!unscaled_ || unscaled_->size() != full) {
+    unscaled_ = std::make_unique<QOpenGLFramebufferObject>(full);
+  }
+  renderVideo(unscaled_->handle(), full);
+
+  // Scale so that the video, not the black around it, gets the place it has at this size.
+  const double aspect = engine_->videoAspect() > 0 ? engine_->videoAspect()
+                                                   : double(full.width()) / full.height();
+  const auto videoWidth = [aspect](const QSize& s) {
+    return qMin<double>(s.width(), s.height() * aspect);
+  };
+  const double scale = videoWidth(picture) / videoWidth(full);
+  const int w = qRound(full.width() * scale), h = qRound(full.height() * scale);
+  const int x = (picture.width() - w) / 2;
+  const int y = full.height() - (picture.height() + h) / 2;  // from the bottom, as OpenGL counts
+  auto* gl = context()->extraFunctions();
+  gl->glDisable(GL_SCISSOR_TEST);
+  gl->glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+  gl->glClearColor(0, 0, 0, 1);
+  gl->glClear(GL_COLOR_BUFFER_BIT);
+  gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, unscaled_->handle());
+  gl->glBlitFramebuffer(0, 0, full.width(), full.height(), x, y, x + w, y + h,
+                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  gl->glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+}
+
+void MpvVideoWidget::setPictureSize(const QSize& size) {
+  if (size == pictureSize_ || !QOpenGLFramebufferObject::hasOpenGLFramebufferBlit()) return;
+  pictureSize_ = size;
+  if (!size.isValid() && unscaled_) {
+    makeCurrent();
+    unscaled_.reset();
+    doneCurrent();
+  }
+  update();
 }
 
 void MpvVideoWidget::setGlassRegions(std::vector<GlassRegion> regions) {
@@ -129,6 +176,7 @@ void MpvVideoWidget::destroyRenderContext() {
   if (!render_) return;
   makeCurrent();
   glass_.release();
+  unscaled_.reset();
   mpv_render_context_set_update_callback(render_, nullptr, nullptr);
   mpv_render_context_free(render_);
   render_ = nullptr;

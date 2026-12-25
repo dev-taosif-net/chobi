@@ -159,7 +159,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   video_->setMouseTracking(true);
 
   stage_ = new StageView(this);
-  stage_->showIdle(tr("Drop a video here, or press O to open a file."), QLatin1Char('O'));
+  stage_->showIdle();
   controls_ = new ControlsBar(this);
   titleBar_ = new TitleBar(this);
   titleBar_->setTitle(windowTitle());
@@ -167,7 +167,11 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   osd_ = new GlassLabel(this);
   osd_->hide();
 
-  fullscreenTransition_ = new FullscreenTransition(this);
+  fullscreenTransition_ = new FullscreenTransition(this, [this](const QSize& size) {
+    contentSize_ = size;
+    layoutOverlays();
+    glass_->flush();
+  });
   glass_ = new GlassTracker(dynamic_cast<IVideoSurface*>(video_), video_, this);
   glass_->setEnabled(!stage_->hidesVideo());
   connect(stage_, &StageView::changed, this,
@@ -699,15 +703,23 @@ void MainWindow::setTitleBarVisible(bool visible) {
   layoutOverlays();  // the OSD moves below the title bar while it is shown
 }
 
-int MainWindow::edgeInset() const { return width() < 560 ? 12 : 18; }
+QRect MainWindow::contentRect() const {
+  return contentSize_.isValid() ? QRect(QPoint(0, 0), contentSize_) : rect();
+}
+
+int MainWindow::edgeInset() const { return contentRect().width() < 560 ? 12 : 18; }
 
 void MainWindow::layoutOverlays() {
+  const QRect content = contentRect();
+  if (auto* surface = dynamic_cast<IVideoSurface*>(video_)) {
+    surface->setPictureSize(contentSize_);
+  }
   video_->setGeometry(rect());
   const int inset = edgeInset();
-  const int barWidth = width() - 2 * inset;
+  const int barWidth = content.width() - 2 * inset;
   const int barHeight = controls_->preferredHeight(barWidth);
-  controls_->setGeometry(inset, height() - inset - barHeight, barWidth, barHeight);
-  stage_->setGeometry(rect());
+  controls_->setGeometry(inset, content.height() - inset - barHeight, barWidth, barHeight);
+  stage_->setGeometry(content);
   stage_->setBottomInset(barHeight + inset);
 
   int top = inset;
@@ -729,7 +741,7 @@ int MainWindow::osdTop() const {
 }
 
 void MainWindow::layoutOsd() {
-  osd_->setMaximumTextWidth(width() - 2 * edgeInset() - 36);
+  osd_->setMaximumTextWidth(contentRect().width() - 2 * edgeInset() - 36);
   osd_->setGeometry(QRect(QPoint(edgeInset(), osdTop()), osd_->sizeHint()));
 }
 
@@ -737,8 +749,9 @@ void MainWindow::updateSubtitleFloor() {
   // mpv leaves a margin of its own (sub-margin-y: 34 of 720) below the text; the rest of the
   // way up to just above the control bar is ours.
   int floor = 100;
-  if (!controls_->isHidden() && height() > 0) {
-    const double needed = static_cast<double>(height() - controls_->y() + 8) / height();
+  const int height = contentRect().height();
+  if (!controls_->isHidden() && height > 0) {
+    const double needed = static_cast<double>(height - controls_->y() + 8) / height;
     floor -= static_cast<int>(std::ceil(std::max(0.0, needed - 34.0 / 720) * 100));
   }
   engine_->setSubtitleFloor(std::max(floor, 0));

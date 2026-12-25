@@ -20,6 +20,7 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **Going in and out of fullscreen is animated on Windows**, like maximizing, whether by Enter, F,
   double-click or a button. The video keeps playing meanwhile. Windows' “Animation effects” setting
   turns it off.
+- The start screen shows just the logo.
 
 ### Fixed
 - **The Chobi logo shows on Windows:** on `chobi.exe`, the installer, the desktop and Start menu
@@ -28,6 +29,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **The AppImage starts on a default Ubuntu 26.04 desktop.** It needed three small packages
   (`libopengl0`, `libva-x11-2`, `libva-wayland2`) that Ubuntu doesn't install by itself.
 - The play button shows Pause as soon as a video starts, not only after the first pause.
+- Opening a video while Chobi is running no longer sometimes opens a second Chobi window as well
+  (Windows).
 - **No more black flash on Windows** just after entering fullscreen, when leaving it or when a menu
   opens over it. The graphics driver took over the whole display each time.
 

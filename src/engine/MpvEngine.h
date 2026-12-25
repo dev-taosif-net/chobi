@@ -38,6 +38,9 @@ class MpvEngine final : public PlayerEngine {
   QString initError() const { return initError_; }
   mpv_handle* handle() const { return mpv_; }
 
+  // Width / height of the picture as shown, without black bars; 0: nothing shown yet.
+  double videoAspect() const { return videoAspect_; }
+
   // core::IPlayerEngine
   void open(const std::string& pathOrUrl, double startSeconds,
             std::vector<core::SubtitleFile> subtitles) override;
@@ -72,6 +75,7 @@ class MpvEngine final : public PlayerEngine {
   QString initError_;
   bool verboseLog_ = false;
   std::atomic<bool> wakeupPending_{false};
+  double videoAspect_ = 0;
   core::PlaybackState state_;
   std::vector<core::Track> tracks_;
   QString lastLogError_;

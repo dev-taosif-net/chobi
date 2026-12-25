@@ -22,7 +22,7 @@ namespace chobi {
 namespace {
 
 constexpr qreal kDurationMs = 220;
-constexpr qreal kMaxStepMs = 25;  // after a hiccup the picture moves on, it doesn't jump
+constexpr qreal kMaxStepMs = 34;  // after a hiccup the picture moves on, it doesn't jump
 
 QRect clientRect(HWND hwnd) {
   RECT r{};
@@ -61,7 +61,6 @@ HWND createOverlay(DWORD extraStyle, const QRect& rect, HWND owner = nullptr) {
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"ChobiFullscreenTransition";
-    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     return RegisterClassW(&wc);
   }();
   return CreateWindowExW(extraStyle | (owner ? 0 : WS_EX_TOPMOST) | WS_EX_TOOLWINDOW |
@@ -95,11 +94,15 @@ HWND createStill(const QRect& rect) {
 }  // namespace
 #endif
 
-FullscreenTransition::FullscreenTransition(QWidget* window) : QObject(window), window_(window) {
+FullscreenTransition::FullscreenTransition(QWidget* window, Layout layout)
+    : QObject(window), window_(window), layout_(std::move(layout)) {
+  timer_.setInterval(0);  // each step waits for the screen
+  connect(&timer_, &QTimer::timeout, this, &FullscreenTransition::step);
   window->installEventFilter(this);
 }
 
 FullscreenTransition::~FullscreenTransition() {
+  layout_ = [](const QSize&) {};  // the window is half gone
   cleanUp();
 #ifdef Q_OS_WIN
   // Usually gone already, with the window that owns it.
@@ -109,7 +112,6 @@ FullscreenTransition::~FullscreenTransition() {
 
 void FullscreenTransition::enter(const Change& change) {
 #ifdef Q_OS_WIN
-  stopAnimation();
   if (std::exchange(leave_, nullptr)) {  // turn around: the window hasn't left fullscreen yet
     animateTo(clientRect(static_cast<HWND>(source_)));
     return;
@@ -119,6 +121,7 @@ void FullscreenTransition::enter(const Change& change) {
   if (canAnimate()) {
     source_ = reinterpret_cast<HWND>(window_->winId());
     home_ = clientRect(static_cast<HWND>(source_));
+    layOut(window_->size());  // unchanged for now, however large the window gets
     switchBehindStill(home_, change);
     return;
   }
@@ -129,7 +132,6 @@ void FullscreenTransition::enter(const Change& change) {
 void FullscreenTransition::leave(const Change& change) {
 #ifdef Q_OS_WIN
   if (leave_) return;
-  stopAnimation();
   if (overlay_ || (home_.isValid() && canAnimate() &&
                    showPicture(clientRect(reinterpret_cast<HWND>(window_->winId()))))) {
     leave_ = change;
@@ -141,13 +143,14 @@ void FullscreenTransition::leave(const Change& change) {
 }
 
 void FullscreenTransition::finishNow() {
-  stopAnimation();
   const Change change = std::exchange(leave_, nullptr);
   if (change) change();
   cleanUp();
 }
 
 bool FullscreenTransition::eventFilter(QObject* watched, QEvent* event) {
+  // Every drawing waits for the screen, so Qt's own in between would halve the frame rate.
+  if (event->type() == QEvent::UpdateRequest && timer_.isActive() && !painting_) return true;
   if (event->type() == QEvent::Hide || event->type() == QEvent::Close ||
       (event->type() == QEvent::WindowStateChange && window_->isMinimized())) {
     cleanUp();
@@ -197,22 +200,13 @@ bool FullscreenTransition::showPicture(const QRect& rect) {
   const HWND hwnd = reinterpret_cast<HWND>(window_->winId());
   source_ = hwnd;
   const QRect full = clientRect(hwnd);
-  size_ = full.size();
   // No larger than needed: a player that is fullscreen on another monitor stays undisturbed.
   const QRect area = full.united(home_);
   origin_ = area.topLeft();
   overlay_ = createOverlay(WS_EX_NOREDIRECTIONBITMAP, area);
-  backdrop_ = createOverlay(0, full);
-  HTHUMBNAIL black = nullptr;
   HTHUMBNAIL thumbnail = nullptr;
-  if (overlay_ && backdrop_ && setCloaked(static_cast<HWND>(backdrop_), TRUE) &&
-      SUCCEEDED(DwmRegisterThumbnail(static_cast<HWND>(overlay_), static_cast<HWND>(backdrop_),
-                                     &black)) &&
+  if (overlay_ &&
       SUCCEEDED(DwmRegisterThumbnail(static_cast<HWND>(overlay_), hwnd, &thumbnail))) {
-    SetLayeredWindowAttributes(static_cast<HWND>(backdrop_), 0, 255, LWA_ALPHA);
-    ShowWindow(static_cast<HWND>(backdrop_), SW_SHOWNOACTIVATE);
-    UpdateWindow(static_cast<HWND>(backdrop_));
-    black_ = black;
     thumbnail_ = thumbnail;
     place(rect);
     ShowWindow(static_cast<HWND>(overlay_), SW_SHOWNOACTIVATE);
@@ -229,25 +223,31 @@ bool FullscreenTransition::showPicture(const QRect& rect) {
 void FullscreenTransition::place(const QRect& rect, bool visible) {
 #ifdef Q_OS_WIN
   current_ = rect;
-  const auto show = [&](void* picture, const QRect& at) {
-    const QRect r = at.translated(-origin_);
-    DWM_THUMBNAIL_PROPERTIES p{};
-    p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
-    p.rcDestination = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
-    p.fVisible = visible;
-    p.fSourceClientAreaOnly = TRUE;
-    DwmUpdateThumbnailProperties(static_cast<HTHUMBNAIL>(picture), &p);
-  };
-  // Not stretched to a window of another shape: like the video in it, with black at the sides.
-  QRect picture(QPoint(), size_.scaled(rect.size(), Qt::KeepAspectRatio));
-  picture.moveTopLeft(rect.topLeft() + QPoint((rect.width() - picture.width()) / 2,
-                                              (rect.height() - picture.height()) / 2));
-  show(black_, rect);
-  show(thumbnail_, picture);
+  const QRect r = rect.translated(-origin_);
+  DWM_THUMBNAIL_PROPERTIES p{};
+  p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE;
+  p.rcDestination = {r.left(), r.top(), r.left() + r.width(), r.top() + r.height()};
+  p.rcSource = {0, 0, r.width(), r.height()};  // the part that is laid out; nothing is scaled
+  p.fVisible = visible;
+  DwmUpdateThumbnailProperties(static_cast<HTHUMBNAIL>(thumbnail_), &p);
 #else
   Q_UNUSED(rect);
   Q_UNUSED(visible);
 #endif
+}
+
+// Draws what has changed. repaint() would put it off if the window was drawn less than a frame ago.
+void FullscreenTransition::paintNow() {
+  painting_ = true;
+  QEvent request(QEvent::UpdateRequest);
+  QCoreApplication::sendEvent(window_, &request);
+  painting_ = false;
+}
+
+void FullscreenTransition::layOut(const QSize& size) {
+  if (size == laidOut_) return;
+  laidOut_ = size;
+  layout_(size);
 }
 
 // A window that changes size shows stale and blank parts until it has painted. A still of `rect`,
@@ -261,12 +261,14 @@ void FullscreenTransition::switchBehindStill(const QRect& rect, const Change& ch
     setCloaked(hwnd, TRUE);
   } else {
     place(rect, false);
+    layOut({});
   }
   change();
   waitForSize(window_);
-  // The first frame may still be on its way when repaint() returns; the second waits for it.
+  // The first frame may still be on its way when paintNow() returns; the second waits for it.
   for (int i = 0; i < 2; ++i) {
-    window_->repaint();
+    window_->update();
+    paintNow();
     DwmFlush();
   }
   if (!entering) {
@@ -284,43 +286,37 @@ void FullscreenTransition::switchBehindStill(const QRect& rect, const Change& ch
 }
 
 void FullscreenTransition::animateTo(const QRect& target) {
+  start_ = current_;
+  target_ = target;
+  elapsed_ = 0;
+  clock_.start();
+  timer_.start();
+}
+
+void FullscreenTransition::step() {
 #ifdef Q_OS_WIN
-  stop_ = false;
-  animation_ = std::thread([this, target, start = current_, run = ++run_] {
-    const QEasingCurve easing(QEasingCurve::OutCubic);
-    const auto between = [](int a, int b, qreal t) { return qRound(a + (b - a) * t); };
-    QElapsedTimer clock;
-    clock.start();
-    qreal elapsed = 0;
-    while (!stop_ && elapsed < kDurationMs) {
-      const qreal t = easing.valueForProgress(elapsed / kDurationMs);
-      place({between(start.x(), target.x(), t), between(start.y(), target.y(), t),
-             between(start.width(), target.width(), t),
-             between(start.height(), target.height(), t)});
-      if (FAILED(DwmFlush())) break;  // waits for the screen's next refresh
-      elapsed += qMin(clock.nsecsElapsed() / 1e6, kMaxStepMs);
-      clock.restart();
-    }
-    if (stop_) return;
-    place(target);
-    DwmFlush();
-    // Queued: by the time it arrives, a newer animation may have started.
-    QMetaObject::invokeMethod(this, [this, run] { if (run == run_) onAnimated(); },
-                              Qt::QueuedConnection);
-  });
-#else
-  Q_UNUSED(target);
+  elapsed_ += qMin(clock_.nsecsElapsed() / 1e6, kMaxStepMs);
+  clock_.restart();
+  const bool last = elapsed_ >= kDurationMs;
+  const qreal t =
+      last ? 1 : QEasingCurve(QEasingCurve::OutCubic).valueForProgress(elapsed_ / kDurationMs);
+  const auto between = [t](int a, int b) { return qRound(a + (b - a) * t); };
+  const QRect rect(between(start_.x(), target_.x()), between(start_.y(), target_.y()),
+                   between(start_.width(), target_.width()),
+                   between(start_.height(), target_.height()));
+  const qreal dpr = window_->devicePixelRatioF();
+  layOut({qRound(rect.width() / dpr), qRound(rect.height() / dpr)});
+  paintNow();
+  // Right after drawing, which waits for the screen: the contents and the part of them on show
+  // then change in the same refresh.
+  place(rect);
+  if (last) DwmFlush();
+  if (last) onAnimated();
 #endif
 }
 
-void FullscreenTransition::stopAnimation() {
-  ++run_;
-  stop_ = true;
-  if (animation_.joinable()) animation_.join();
-}
-
 void FullscreenTransition::onAnimated() {
-  stopAnimation();
+  timer_.stop();
   const Change change = std::exchange(leave_, nullptr);
   if (change) {
     switchBehindStill(home_, change);
@@ -331,20 +327,17 @@ void FullscreenTransition::onAnimated() {
 
 // Back to the plain window, as it is now.
 void FullscreenTransition::cleanUp() {
-  stopAnimation();
+  timer_.stop();
   leave_ = nullptr;
+  layOut({});
 #ifdef Q_OS_WIN
-  if (!overlay_ && !backdrop_) return;
+  if (!overlay_) return;
   setCloaked(static_cast<HWND>(source_), FALSE);
   DwmFlush();  // the window is back before the picture goes
-  for (void** picture : {&black_, &thumbnail_}) {
-    if (*picture) DwmUnregisterThumbnail(static_cast<HTHUMBNAIL>(*picture));
-    *picture = nullptr;
-  }
-  for (void** window : {&overlay_, &backdrop_}) {
-    if (*window) DestroyWindow(static_cast<HWND>(*window));
-    *window = nullptr;
-  }
+  if (thumbnail_) DwmUnregisterThumbnail(static_cast<HTHUMBNAIL>(thumbnail_));
+  DestroyWindow(static_cast<HWND>(overlay_));
+  overlay_ = nullptr;
+  thumbnail_ = nullptr;
 #endif
 }
 

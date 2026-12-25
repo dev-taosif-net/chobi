@@ -63,9 +63,11 @@ bool forwardToRunningInstance(const QString& name, const OpenRequest& request, i
   AllowSetForegroundWindow(ASFW_ANY);
 #endif
   socket.write(encodeOpenRequest(request));
-  if (!socket.waitForBytesWritten(timeoutMs)) return false;
+  // The running Chobi hangs up right after its reply. On Windows a wait can then fail although
+  // the reply is here, so only a missing reply counts as a failure.
+  if (!socket.waitForBytesWritten(timeoutMs) && !socket.canReadLine()) return false;
   while (!socket.canReadLine()) {
-    if (!socket.waitForReadyRead(timeoutMs)) return false;
+    if (!socket.waitForReadyRead(timeoutMs) && !socket.canReadLine()) return false;
   }
   return socket.readLine() == kAccepted;
 }

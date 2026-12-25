@@ -31,6 +31,7 @@ enum PropertyId : std::uint64_t {
   kPausedForCache,
   kMediaTitle,
   kHwdecCurrent,
+  kOsdDimensions,
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
@@ -133,6 +134,25 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
   return out;
 }
 
+// Shape of the picture inside the black around it, from mpv's osd-dimensions; 0 if unknown.
+double shownAspect(const mpv_node& dimensions) {
+  if (dimensions.format != MPV_FORMAT_NODE_MAP) return 0;
+  double width = 0, height = 0, par = 1;
+  for (int i = 0; i < dimensions.u.list->num; ++i) {
+    const QByteArray key(dimensions.u.list->keys[i]);
+    const mpv_node& v = dimensions.u.list->values[i];
+    const double value = v.format == MPV_FORMAT_INT64    ? static_cast<double>(v.u.int64)
+                         : v.format == MPV_FORMAT_DOUBLE ? v.u.double_
+                                                         : 0;
+    if (key == "w") width += value;
+    if (key == "ml" || key == "mr") width -= value;
+    if (key == "h") height += value;
+    if (key == "mt" || key == "mb") height -= value;
+    if (key == "par" && value > 0) par = value;
+  }
+  return width > 0 && height > 0 ? width * par / height : 0;
+}
+
 }  // namespace
 
 MpvEngine::MpvEngine(const Options& options, QObject* parent)
@@ -202,6 +222,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kPausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kMediaTitle, "media-title", MPV_FORMAT_STRING);
   mpv_observe_property(mpv_, kHwdecCurrent, "hwdec-current", MPV_FORMAT_STRING);
+  mpv_observe_property(mpv_, kOsdDimensions, "osd-dimensions", MPV_FORMAT_NODE);
 
   mpv_set_wakeup_callback(
       mpv_,
@@ -365,6 +386,11 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
     case kMediaTitle:
       state_.mediaTitle = str.toStdString();
       emit mediaTitleChanged(str);
+      break;
+    case kOsdDimensions:
+      if (p.format == MPV_FORMAT_NODE) {
+        videoAspect_ = shownAspect(*static_cast<const mpv_node*>(p.data));
+      }
       break;
     case kHwdecCurrent: {
       const QString hw = str == QLatin1String("no") ? QString() : str;

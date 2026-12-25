@@ -118,6 +118,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void setTitleBarVisible(bool visible);
   void setOsdText(const QString& text);
   void updateTitle();
+  QRect contentRect() const;  // the whole window, except while fullscreen animates
   void layoutOverlays();
   int osdTop() const;
   void layoutOsd();
@@ -170,6 +171,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   QString lastError_;
   QString lastDirectory_;
   FullscreenTransition* fullscreenTransition_;
+  QSize contentSize_;  // invalid: the window's
   bool wasMaximized_ = false;
   bool sessionSaved_ = false;
   QString restartPath_;  // updated AppImage waiting for "Restart now"

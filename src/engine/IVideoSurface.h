@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <QRectF>
+#include <QSize>
 #include <QString>
 
 class QWidget;
@@ -28,6 +29,10 @@ class IVideoSurface {
   virtual QString backendName() const = 0;
   // Blurs the picture under these panels. Optional: panels stay readable without it.
   virtual void setGlassRegions(std::vector<GlassRegion> regions) { (void)regions; }
+  // For an animation: shows the picture in the top left corner, at `size` (logical), by scaling
+  // what is drawn for the whole surface; drawing it anew at another size every frame is slow.
+  // New video frames then show with the next change of size, not by themselves. Invalid: normal.
+  virtual void setPictureSize(const QSize& size) { (void)size; }
 };
 
 }  // namespace chobi

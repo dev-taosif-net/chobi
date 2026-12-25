@@ -54,10 +54,7 @@ StageView::StageView(QWidget* parent) : QWidget(parent) {
   });
 }
 
-void StageView::showIdle(const QString& hint, QChar key) {
-  key_ = key;
-  setMode(Mode::Idle, hint, {});
-}
+void StageView::showIdle() { setMode(Mode::Idle, {}, {}); }
 
 void StageView::showBusy(const QString& text, bool overVideo) {
   setMode(overVideo ? Mode::BusyOverVideo : Mode::Busy, text, {});
@@ -72,7 +69,8 @@ void StageView::setMode(Mode mode, const QString& title, const QString& detail) 
   title_ = title;
   detail_ = detail;
   setAccessibleName(text());
-  setAttribute(Qt::WA_OpaquePaintEvent, hidesVideo());
+  // Not WA_OpaquePaintEvent, even where it is true: over an OpenGL widget, Qt then leaves this one
+  // out when the whole window is redrawn, and the window turns black.
   show();
   const bool busy = mode_ == Mode::Busy || mode_ == Mode::BusyOverVideo;
   if (busy && isVisible()) {
@@ -125,8 +123,8 @@ QRect StageView::spinnerRect() const {
 
 void StageView::paintEvent(QPaintEvent*) {
   QPainter p(this);
-  p.setRenderHint(QPainter::Antialiasing);
   if (hidesVideo()) paintBackdrop(&p, size());
+  p.setRenderHint(QPainter::Antialiasing);
   switch (mode_) {
     case Mode::Idle: paintIdle(&p); break;
     case Mode::Busy:
@@ -143,56 +141,9 @@ void StageView::paintIdle(QPainter* p) {
   p->setBrush(QColor(255, 255, 255, 8));
   p->drawRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 28, 28);
 
-  int logo = std::clamp(card.height() / 3, 48, 128);
-  const QFont font = theme::font(card.width() < 560 ? 16 : 20);
-  const QFontMetrics fm(font);
-  int gap = logo >= 96 ? 28 : 8;
-
-  // One line, the key drawn as a key cap: "Drop a video here, or press [O] to open a file."
-  const QString marker = QLatin1Char(' ') + key_ + QLatin1Char(' ');
-  const qsizetype at = title_.indexOf(marker);
-  const QString before = at < 0 ? title_ : title_.left(at);
-  const QString after = at < 0 ? QString() : title_.mid(at + marker.size());
-  constexpr int kCap = 28, kCapGap = 9;
-  const int lineWidth = fm.horizontalAdvance(before) +
-                        (at < 0 ? 0 : kCap + 2 * kCapGap + fm.horizontalAdvance(after));
-  const int maxText = card.width() - 32;
-  const bool oneLine = lineWidth <= maxText;
-  const QRect wrapped = fm.boundingRect(QRect(0, 0, maxText, 10000),
-                                        Qt::AlignHCenter | Qt::TextWordWrap, title_);
-  const int textHeight = oneLine ? kCap : wrapped.height();
-  if (logo + gap + textHeight > card.height() - 16) logo = gap = 0;  // room for the words only
-
-  int y = card.center().y() - (logo + gap + textHeight) / 2;
-  if (logo > 0) theme::paintLogo(p, QPointF(card.center().x() + 0.5 - logo / 2.0, y), logo);
-  y += logo + gap;
-
-  p->setFont(font);
-  p->setPen(theme::kText);
-  if (!oneLine) {
-    p->drawText(QRect(card.x() + 16, y, maxText, textHeight), Qt::AlignHCenter | Qt::TextWordWrap,
-                title_);
-    return;
-  }
-  int x = card.center().x() - lineWidth / 2;
-  const auto draw = [&](const QString& part) {
-    const int w = fm.horizontalAdvance(part);
-    p->drawText(QRect(x, y, w + 2, kCap), Qt::AlignLeft | Qt::AlignVCenter, part);
-    x += w;
-  };
-  draw(before);
-  if (at < 0) return;
-  x += kCapGap;
-  const QRectF cap(x + 0.5, y + 0.5, kCap - 1, kCap - 1);
-  p->setPen(QPen(theme::kTrack, 1));
-  p->setBrush(theme::kButton);
-  p->drawRoundedRect(cap, 7, 7);
-  p->setPen(theme::kText);
-  p->setFont(theme::font(15, QFont::Medium));
-  p->drawText(cap, Qt::AlignCenter, QString(key_));
-  p->setFont(font);
-  x += kCap + kCapGap;
-  draw(after);
+  const int logo = std::clamp(card.height() / 3, 48, 128);
+  if (logo > card.height() - 16) return;
+  theme::paintLogo(p, QRectF(card).center() - QPointF(logo, logo) / 2, logo);
 }
 
 void StageView::paintBusy(QPainter* p) {

@@ -6,7 +6,7 @@
 
 namespace chobi {
 
-// What the window shows when there is no picture to show: the drop hint, loading and buffering
+// What the window shows when there is no picture to show: the logo, loading and buffering
 // indicators, and errors. Lies over the video and lets the mouse through.
 class StageView final : public QWidget {
   Q_OBJECT
@@ -14,7 +14,7 @@ class StageView final : public QWidget {
  public:
   explicit StageView(QWidget* parent = nullptr);
 
-  void showIdle(const QString& hint, QChar key);  // `key` is drawn as a key cap in the hint
+  void showIdle();
   void showBusy(const QString& text, bool overVideo);
   void showError(const QString& title, const QString& reason);
 
@@ -44,7 +44,6 @@ class StageView final : public QWidget {
   Mode mode_ = Mode::Idle;
   QString title_;
   QString detail_;
-  QChar key_;
   int bottomInset_ = 0;
   QTimer spin_;
   int angle_ = 0;

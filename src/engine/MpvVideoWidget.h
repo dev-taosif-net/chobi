@@ -2,8 +2,10 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <vector>
 
+#include <QOpenGLFramebufferObject>
 #include <QOpenGLWidget>
 
 #include "engine/GlassBlur.h"
@@ -27,6 +29,7 @@ class MpvVideoWidget final : public QOpenGLWidget, public IVideoSurface {
   QWidget* widget() override { return this; }
   QString backendName() const override { return QStringLiteral("opengl"); }
   void setGlassRegions(std::vector<GlassRegion> regions) override;
+  void setPictureSize(const QSize& size) override;
 
  signals:
   void framePainted();
@@ -37,12 +40,16 @@ class MpvVideoWidget final : public QOpenGLWidget, public IVideoSurface {
 
  private:
   void onMpvUpdate();
+  void renderVideo(unsigned framebuffer, const QSize& size);
+  void renderScaled(const QSize& full, const QSize& picture);
   void destroyRenderContext();
 
   MpvEngine* engine_;
   mpv_render_context* render_ = nullptr;
   std::vector<GlassRegion> glassRegions_;
   GlassBlur glass_;
+  QSize pictureSize_;  // logical; invalid: the widget's
+  std::unique_ptr<QOpenGLFramebufferObject> unscaled_;
   std::atomic<bool> updatePending_{false};
 };
 

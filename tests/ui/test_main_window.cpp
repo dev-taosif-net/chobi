@@ -95,8 +95,8 @@ class MainWindowTest : public QObject {
     delete engine;
   }
 
-  void idleHintAndKeysWithoutFile() {
-    QVERIFY(window->centerText().contains("Drop a video"));
+  void idleShowsNoTextAndKeysWithoutFile() {
+    QVERIFY(window->centerText().isEmpty());  // just the logo
     QTest::keyClick(window, Qt::Key_Right);
     QTest::keyClick(window, Qt::Key_Space);
     QVERIFY(engine->seeks.empty());
