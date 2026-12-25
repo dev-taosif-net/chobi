@@ -86,8 +86,11 @@ The Windows artwork (`chobi.ico` and the installer pictures) is drawn from the l
 
 ### AppImage runtime requirements
 
-The AppImage bundles Qt, libmpv, FFmpeg and their dependencies, but by design uses the system's
+Nothing has to be installed on a normal desktop; FUSE 2 (`libfuse2`) isn't needed either. The
+AppImage bundles Qt, libmpv, FFmpeg and their dependencies, but by design uses the system's
 graphics and desktop libraries: OpenGL/EGL (libglvnd), libva, the Vulkan loader, libdrm, gbm,
 Wayland client, fontconfig, FreeType, HarfBuzz, FriBidi, ALSA, PipeWire, X11/xcb (incl. SM/ICE),
-libxkbcommon, D-Bus and libusb. Every desktop installation has these. The release workflow checks
+libxkbcommon, D-Bus and libusb. Every desktop installation has these, except
+`libOpenGL`, `libva-x11` and `libva-wayland` (missing from Ubuntu 26.04's default one): the
+AppImage carries its own copies and uses them only where the system has none. The release workflow checks
 that the AppImage starts on Ubuntu 26.04, Fedora 43 and Arch with only those installed.

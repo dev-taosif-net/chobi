@@ -93,10 +93,33 @@ if [[ -f "$qt_plugins/platformthemes/libqxdgdesktopportal.so" ]]; then
   cp "$qt_plugins/platformthemes/libqxdgdesktopportal.so" "$appdir/usr/plugins/platformthemes/"
   extra+=(--deploy-deps-only "$appdir/usr/plugins/platformthemes")
 fi
+
+# Thin helpers around the system's graphics stack that not every desktop installs: Ubuntu 26.04's
+# default one lacks all three, and without them Chobi doesn't start. The system's own copy is
+# always preferred; ours is used only where there is none (see the hook below).
+for lib in libOpenGL.so.0 libva-x11.so.2 libva-wayland.so.2; do
+  path="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ && !n++ { print $NF }')"
+  [[ -n "$path" ]] || { echo "$lib not found on the build system" >&2; exit 1; }
+  mkdir -p "$appdir/usr/fallback/$lib"
+  cp -L "$path" "$appdir/usr/fallback/$lib/$lib"
+done
+
 mkdir -p "$appdir/apprun-hooks"
 cat > "$appdir/apprun-hooks/chobi-env.sh" <<'HOOK'
 # Native file dialogs via xdg-desktop-portal unless the user chose a theme.
 export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-xdgdesktopportal}"
+
+# Use the bundled copy of a graphics helper only if the system has none. AppRun sets
+# $this_dir and stops at the first error.
+chobi_libs="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null || true)"
+for chobi_dir in "$this_dir"/usr/fallback/*/; do
+  chobi_lib="$(basename "$chobi_dir")"
+  case "$chobi_libs" in
+    *"$chobi_lib (libc6,x86-64"*) ;;
+    *) export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}${chobi_dir%/}" ;;
+  esac
+done
+unset chobi_libs chobi_dir chobi_lib
 HOOK
 
 # Pass 2: dependencies of the extra plugins, then the AppImage itself.

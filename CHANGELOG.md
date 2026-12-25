@@ -22,6 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **The Chobi logo shows on Windows:** on `chobi.exe`, the installer, the desktop and Start menu
   shortcuts, the taskbar, the window, "Installed apps" and video files opened with Chobi. They all
   had a blank default icon.
+- **The AppImage starts on a default Ubuntu 26.04 desktop.** It needed three small packages
+  (`libopengl0`, `libva-x11-2`, `libva-wayland2`) that Ubuntu doesn't install by itself.
 - The play button shows Pause as soon as a video starts, not only after the first pause.
 
 ## [0.4.0] - 2026-10-30
