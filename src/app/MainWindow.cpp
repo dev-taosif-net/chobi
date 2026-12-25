@@ -32,6 +32,7 @@
 #include "app/Icons.h"
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
+#include "app/SeekHint.h"
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
 #include "app/StageView.h"
@@ -179,6 +180,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   glass_->track(controls_);
   glass_->track(titleBar_);
   glass_->track(osd_);
+  glass_->track(new SeekHint(controls_));
 
   buildMenus();
   controls_->setMenus(audioMenu_, subtitleMenu_, speedMenu_);

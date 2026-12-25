@@ -14,12 +14,15 @@
 #include <QToolButton>
 
 #include "FakeEngine.h"
+#include "app/ControlsBar.h"
 #include "app/MainWindow.h"
 #include "app/ResumeService.h"
+#include "app/SeekHint.h"
 #include "app/SeekSlider.h"
 #include "app/Settings.h"
 #include "app/SettingsDialog.h"
 #include "core/ResumeStore.h"
+#include "core/TimeFormat.h"
 
 using chobi::AppSettings;
 using chobi::MainWindow;
@@ -140,6 +143,119 @@ class MainWindowTest : public QObject {
                       QPoint(0, 120));
     QTRY_COMPARE(engine->s.volume, 55.0);
     QVERIFY(engine->seeks.empty());
+  }
+
+  void hoveringTheSeekBarShowsTheTimeThere() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video, 5532);
+    engine->setPaused(false);
+    auto* bar = window->findChild<chobi::ControlsBar*>();
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    auto* hint = window->findChild<chobi::SeekHint*>();
+    QVERIFY(hint && !hint->isVisible());
+    // Through the window system, so that entering, leaving and what lies on top all count.
+    const auto mouseTo = [&](const QPoint& p) { QTest::mouseMove(window->windowHandle(), p); };
+    const auto at = [&](int x) { return slider->mapTo(window, QPoint(x, slider->height() / 2)); };
+
+    for (const QSize size : {QSize(1280, 720), QSize(960, 540), QSize(500, 340), QSize(360, 220)}) {
+      window->resize(size);
+      QTRY_COMPARE(window->size(), size);
+      int width = 0;
+      for (int x : {1, slider->width() / 3, slider->width() / 2, slider->width() - 2}) {
+        engine->seekAbsolute(x < slider->width() / 2 ? 5000 : 100, true);  // handle elsewhere
+        mouseTo(at(x));
+        QTRY_VERIFY(hint->isVisible());
+        QVERIFY(window->rect().contains(hint->geometry()));
+        QVERIFY(hint->geometry().bottom() < bar->geometry().top());
+        QVERIFY(qAbs(hint->geometry().center().x() - at(x).x()) <= 1);
+        QVERIFY(width == 0 || hint->width() == width);
+        width = hint->width();
+        const QString shown = hint->text();
+        QTest::mouseClick(window->windowHandle(), Qt::LeftButton, {}, at(x));
+        QCOMPARE(shown, QString::fromStdString(
+                            chobi::core::formatTime(engine->seeks.back(), true)));
+        QVERIFY(bar->isVisible());
+      }
+      mouseTo(QPoint(size.width() / 2, 5));
+      QTRY_VERIFY(!hint->isVisible());
+    }
+
+    // Kept inside the window even if the bar reached its edges.
+    slider->setGeometry(0, 0, bar->width(), 28);
+    mouseTo(at(1));
+    QTRY_VERIFY(hint->isVisible());
+    QCOMPARE(hint->geometry().left(), bar->geometry().left());
+    mouseTo(at(slider->width() - 2));
+    QTRY_COMPARE(hint->geometry().right(), bar->geometry().right());
+
+    engine->finishLoading(600);  // under an hour: no hours
+    mouseTo(at(slider->width() / 2));
+    QTRY_VERIFY(hint->isVisible());
+    QCOMPARE(hint->text().count(QLatin1Char(':')), 1);
+    engine->finishLoading(0);  // e.g. a live stream
+    QVERIFY(!hint->isVisible());
+    mouseTo(at(slider->width() / 3));
+    QTest::qWait(20);
+    QVERIFY(!hint->isVisible());
+  }
+
+  void seekHintGoesWithTheControls() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video, 5532);
+    engine->setPaused(false);
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    auto* hint = window->findChild<chobi::SeekHint*>();
+    const auto hover = [&](int nudge) {
+      QTest::mouseMove(window->windowHandle(),
+                       slider->mapTo(window, slider->rect().center() + QPoint(nudge, 0)));
+    };
+    hover(0);
+    QTRY_VERIFY(hint->isVisible());
+    QTest::qWait(3000);  // longer than the controls stay: not while the mouse is on them
+    QVERIFY(window->controlsVisible());
+    QVERIFY(hint->isVisible());
+
+    window->setFullscreen(true);
+    QTRY_VERIFY(window->isFullscreen());
+    QTRY_VERIFY(!hint->isVisible());  // the bar moved away from the mouse
+    hover(1);
+    QTRY_VERIFY(hint->isVisible());
+    QVERIFY(window->rect().contains(hint->geometry()));
+    window->findChild<chobi::ControlsBar*>()->hide();
+    QVERIFY(!hint->isVisible());
+  }
+
+  void seekHintPaintsOnlyWhenItChanges() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video, 600);
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    auto* hint = window->findChild<chobi::SeekHint*>();
+    const auto hover = [&](double x) {
+      const QPointF p(x, slider->height() / 2.0);
+      QMouseEvent move(QEvent::MouseMove, p, slider->mapToGlobal(p), Qt::NoButton, Qt::NoButton,
+                       Qt::NoModifier);
+      QApplication::sendEvent(slider, &move);
+    };
+    hover(200);
+    QTRY_VERIFY(hint->isVisible());
+    QTest::qWait(100);
+    struct Counter : QObject {
+      int events = 0;
+      bool eventFilter(QObject*, QEvent* e) override {
+        if (e->type() == QEvent::Paint || e->type() == QEvent::Move) ++events;
+        return false;
+      }
+    } counter;
+    hint->installEventFilter(&counter);
+    hover(200.2);  // the same pixel
+    emit engine->positionChanged(3);
+    QTest::qWait(300);
+    QCOMPARE(counter.events, 0);
+    hover(260);
+    QTRY_VERIFY(counter.events > 0);
   }
 
   void heldArrowRepeatsLikeMpv() {

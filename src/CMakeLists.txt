@@ -31,6 +31,7 @@ add_library(chobi_app STATIC
   app/MediaPath.cpp
   app/MediaProbe.cpp
   app/ResumeService.cpp
+  app/SeekHint.cpp
   app/SeekSlider.cpp
   app/Settings.cpp
   app/SettingsDialog.cpp

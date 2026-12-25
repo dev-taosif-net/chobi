@@ -53,7 +53,7 @@ subtitles, speed, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the
-right (`−1:19:38 / 1:32:12`).
+right (`−1:19:38 / 1:32:12`). Point at the seek bar to see the time a click there jumps to.
 
 ## Settings
 

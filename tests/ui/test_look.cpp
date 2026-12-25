@@ -9,12 +9,15 @@
 #include <QPushButton>
 #include <QToolButton>
 
+#include <algorithm>
 #include <functional>
 
 #include "FakeEngine.h"
 #include "app/ControlsBar.h"
 #include "app/GlassMenu.h"
 #include "app/MainWindow.h"
+#include "app/SeekHint.h"
+#include "app/SeekSlider.h"
 #include "app/SettingsDialog.h"
 #include "app/Theme.h"
 #include "app/UpdateBar.h"
@@ -314,6 +317,13 @@ class LookTest : public QObject {
     withContextMenu([&](GlassMenu*) { QCOMPARE(surface->regions.size(), std::size_t{3}); });
     window->resize(700, 500);
     QTRY_COMPARE(surface->regions[0].rect, QRectF(bar->geometry()));
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    QTest::mouseMove(window->windowHandle(), slider->mapTo(window, slider->rect().center()));
+    const QWidget* hint = window->findChild<chobi::SeekHint*>();
+    QTRY_VERIFY(hint->isVisible());
+    QTRY_VERIFY(std::any_of(surface->regions.begin(), surface->regions.end(), [&](const auto& r) {
+      return r.rect == QRectF(hint->geometry()) && r.radius == hint->height() / 2.0;
+    }));
     emit engine->fileFailed("gone");
     QTRY_VERIFY(surface->regions.empty());
   }

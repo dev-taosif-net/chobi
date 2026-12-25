@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **See the time before you click.** Point at the seek bar, or drag along it, and a small label
+  above it shows the time at that spot.
+
 ### Fixed
 - **The next video always starts playing.** It opened paused when the previous one had ended or was
   paused, for example with Backspace.
