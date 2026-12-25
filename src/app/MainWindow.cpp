@@ -233,6 +233,8 @@ MainWindow::~MainWindow() {
   if (!sessionSaved_) saveSession();
   // Probe and resume jobs capture `this`/shared state; let them finish first.
   QThreadPool::globalInstance()->waitForDone();
+  // ~QWidget would do this too, but then the children tell a window that is already half gone.
+  hide();
 }
 
 void MainWindow::connectEngine() {
