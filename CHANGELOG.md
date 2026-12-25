@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 - **See the time before you click.** Point at the seek bar, or drag along it, and a small label
   above it shows the time at that spot.
