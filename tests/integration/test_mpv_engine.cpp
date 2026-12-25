@@ -65,6 +65,17 @@ class MpvEngineTest : public QObject {
     return !loaded.isEmpty();
   }
 
+  // Opens a file and returns the audio track mpv settled on; 0: no sound, -1: didn't open.
+  std::int64_t audioAfterOpening(const QString& name) {
+    if (!load(fixture(name))) return -1;
+    return settledAudio();
+  }
+  std::int64_t settledAudio() {
+    QTest::qWait(300);
+    const Track* t = selectedOf(engine->tracks(), TrackType::Audio);
+    return t ? t->id : 0;
+  }
+
  private slots:
   void initTestCase() { std::setlocale(LC_NUMERIC, "C"); }
 
@@ -159,6 +170,75 @@ class MpvEngineTest : public QObject {
     qInfo("audio switch confirmed after %lld ms", static_cast<long long>(timer.elapsed()));
     QVERIFY(restarted.isEmpty());                    // same file, no reload
     QVERIFY(engine->state().position >= before);     // position kept
+  }
+
+  void startsInTheRememberedLanguage_data() {
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("file");
+    QTest::addColumn<int>("track");
+    QTest::newRow("bn finds ben") << "bn" << "multi_audio.mkv" << 2;
+    QTest::newRow("hi finds hi-IN") << "hi" << "dub_region.mkv" << 2;
+    QTest::newRow("hi-IN finds hin") << "hi-IN" << "dubs.mkv" << 3;
+    QTest::newRow("first of several, not the commentary") << "hi" << "dubs.mkv" << 3;
+    QTest::newRow("only a commentary: default") << "hi" << "commentary_only.mkv" << 1;
+    QTest::newRow("language missing: default") << "hi" << "multi_audio.mkv" << 1;
+    QTest::newRow("nothing remembered: default") << "" << "dubs.mkv" << 1;
+  }
+
+  void startsInTheRememberedLanguage() {
+    QFETCH(QString, language);
+    QFETCH(QString, file);
+    QFETCH(int, track);
+    REQUIRE_FIXTURE(file);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    if (!language.isEmpty()) engine->setAudioLanguage(language.toStdString());
+    QCOMPARE(audioAfterOpening(file), std::int64_t{track});
+    QCOMPARE(audioAfterOpening("h264_aac.mp4"), std::int64_t{1});
+    QCOMPARE(audioAfterOpening(file), std::int64_t{track});
+  }
+
+  // mpv applies a picked track number to the next file when the track layout is the same.
+  void pickedTrackCarriesOverOnlyWhenItShould() {
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("dubs.mkv");
+    // Nothing remembered, untagged track: the next episode keeps it.
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{1});
+    engine->selectAudioTrack(3);
+    QCOMPARE(settledAudio(), std::int64_t{3});
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{3});
+
+    // A remembered language wins over the untagged track picked last.
+    engine->setAudioLanguage("bn");
+    engine->selectAudioTrack(1);
+    engine->selectAudioTrack(3);
+    QCOMPARE(settledAudio(), std::int64_t{3});
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+
+    // Surround in the remembered language is kept, a commentary never is.
+    engine->setAudioLanguage("hi");
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{3});
+    engine->selectAudioTrack(4);
+    QCOMPARE(settledAudio(), std::int64_t{4});
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{4});
+    engine->selectAudioTrack(2);
+    QCOMPARE(settledAudio(), std::int64_t{2});  // still the user's choice for this file
+    QCOMPARE(audioAfterOpening("dubs.mkv"), std::int64_t{3});
+  }
+
+  void fileSwitchNeverLeavesAudioOff() {
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    engine->setAudioLanguage("bn");
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+    engine->selectAudioTrack(2);  // the track that is already playing
+    QCOMPARE(audioAfterOpening("h264_aac.mp4"), std::int64_t{1});
+
+    QCOMPARE(audioAfterOpening("multi_audio.mkv"), std::int64_t{2});
+    engine->open(fixture("h264_aac.mp4").toStdString(), 0, {});
+    engine->selectAudioTrack(3);  // the old file's track, picked while the next one opens
+    QTRY_COMPARE_WITH_TIMEOUT(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1},
+                              5000);
+    QCOMPARE(settledAudio(), std::int64_t{1});
   }
 
   void exactSeekLandsOnTarget() {

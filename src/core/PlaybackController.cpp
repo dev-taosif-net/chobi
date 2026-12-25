@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "core/AudioChoice.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -140,8 +141,22 @@ void PlaybackController::cycleAudioTrack() {
     if (audio[i]->selected) current = i;
   }
   const Track* next = audio[(current + 1) % audio.size()];
-  engine_.selectAudioTrack(next->id);
-  window_.showMessage("Audio: " + trackLabel(*next));
+  const std::string label = trackLabel(*next);
+  chooseAudioTrack(next->id);
+  window_.showMessage("Audio: " + label);
+}
+
+void PlaybackController::chooseAudioTrack(std::int64_t id) {
+  for (const Track* t : tracksOfType(engine_.tracks(), TrackType::Audio)) {
+    if (t->id != id) continue;
+    // Before selecting: the engine decides with it whether the pick may carry over.
+    if (const std::string language = languageToRemember(*t); !language.empty()) {
+      engine_.setAudioLanguage(language);
+      window_.rememberAudioLanguage(language);
+    }
+    engine_.selectAudioTrack(id);
+    return;
+  }
 }
 
 void PlaybackController::pauseAndMinimize() {

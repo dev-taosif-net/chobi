@@ -20,12 +20,6 @@ constexpr std::pair<std::string_view, std::string_view> kCodecNames[] = {
     {"vp8", "VP8"},       {"mpeg2video", "MPEG-2"}, {"mpeg4", "MPEG-4"}, {"vc1", "VC-1"},
     {"prores", "ProRes"}, {"vvc", "VVC"}};
 
-// ISO 639-2 placeholders that carry no language information.
-bool isUnknownLanguage(std::string_view code) {
-  const std::string lower = toLowerAscii(code);
-  return lower.empty() || lower == "und" || lower == "mis" || lower == "mul" || lower == "zxx";
-}
-
 }  // namespace
 
 std::string prettyCodecName(std::string_view codec) {

@@ -15,6 +15,9 @@
 #include <QByteArray>
 #include <QMetaObject>
 
+#include "core/AudioChoice.h"
+#include "core/Language.h"
+
 namespace chobi {
 namespace {
 
@@ -270,13 +273,25 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // Entries older than the one starting now were replaced before they ever played.
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
       state_.loaded = false;
+      switchingFile_ = false;
       lastLogError_.clear();
       emit fileStarted();
       break;
     case MPV_EVENT_FILE_LOADED:
       state_.loaded = true;
       attachSubtitles(currentEntry_);
+      if (!audioLanguage_.empty()) {
+        // See avoidCommentary(). Asked for, because tracks_ may still be the previous file's.
+        mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
+                               MPV_FORMAT_NODE);
+      }
       emit fileLoaded();
+      break;
+    case MPV_EVENT_GET_PROPERTY_REPLY:
+      if (event.error >= 0 && state_.loaded &&
+          event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
+        avoidCommentary(*static_cast<const mpv_event_property*>(event.data));
+      }
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
       emit playbackRestarted();
@@ -465,6 +480,12 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   // mpv keeps "pause" across files, and keep-open sets it at the end of each one, so the next
   // video would open paused. After loadfile: before it, a file at its end would pause again.
   setPaused(false);
+  switchingFile_ = true;
+  if (dropAudioPick_) {
+    // Also after loadfile, or the old file would be heard switching back.
+    setString("aid", "auto");
+    dropAudioPick_ = false;
+  }
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -543,7 +564,33 @@ void MpvEngine::setMuted(bool muted) {
 
 void MpvEngine::setSpeed(double speed) { setDouble("speed", speed); }
 
+void MpvEngine::setAudioLanguage(const std::string& language) {
+  audioLanguage_ = language;
+  QByteArray codes;
+  for (const std::string& code : core::languageCodes(language)) {
+    if (!codes.isEmpty()) codes += ',';
+    codes += code.c_str();
+  }
+  setString("alang", codes.constData());
+}
+
+// Runs once per loaded file. mpv's "alang" can't tell a commentary from the film's own audio.
+void MpvEngine::avoidCommentary(const mpv_event_property& trackList) {
+  if (dropAudioPick_ || trackList.format != MPV_FORMAT_NODE) return;  // or: just picked by the user
+  const std::int64_t id = core::replacementForCommentary(
+      parseTrackList(*static_cast<const mpv_node*>(trackList.data)), audioLanguage_);
+  if (id > 0) setString("aid", QByteArray::number(static_cast<qlonglong>(id)).constData());
+}
+
 void MpvEngine::selectAudioTrack(std::int64_t id) {
+  // mpv applies "aid" to the next file too, and only drops it for a different track layout if
+  // it really switched tracks. So a pick that changes nothing, or one meant for the file being
+  // replaced, could start the next file with the wrong track or without sound.
+  if (switchingFile_ || !state_.loaded) return;
+  for (const core::Track& t : tracks_) {
+    if (t.type == core::TrackType::Audio && t.id == id && t.selected) return;
+  }
+  dropAudioPick_ = !core::pickMayCarryOver(tracks_, id, audioLanguage_);
   const QByteArray value = QByteArray::number(static_cast<qlonglong>(id));
   setString("aid", value.constData());
   for (core::Track& t : tracks_) {

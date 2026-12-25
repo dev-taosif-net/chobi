@@ -27,6 +27,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   soon as the video file is deleted.
 - **Remembers your volume** (on by default): set 86 in one video, close the app, and the next
   video starts at 86.
+- **Remembers your audio language:** pick Hindi, English or Bangla once, and later videos start with
+  an audio track in that language if they have one.
 - **Updates itself**: a daily check for new releases (signed, can be turned off); the AppImage and
   the Windows installer version install updates with one click.
 - Event-driven: 0% CPU when paused or idle, no polling, no telemetry. The only network access is
@@ -44,7 +46,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | F, Enter | Toggle fullscreen (double-click also works) |
 | M | Mute |
 | S | Subtitles on / off |
-| A | Next audio track |
+| A | Next audio track; its language is remembered for later videos |
 | O, Ctrl+O | Open a file |
 | Ctrl+Q | Quit |
 
@@ -64,6 +66,9 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 | Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, **7 days after you last watched it**, or **when the video file is deleted** (checked at every start). "Forget saved positions" clears them all. |
 | Remember volume level for the next video | on | The last volume is restored for the next video and the next session. |
 | Check for updates automatically | on | At most once a day; "Check now" checks immediately. Shown only in builds that can update. |
+
+The language of the audio track you picked last is kept here too (`audio/language`), without an
+option of its own.
 
 Settings live in `~/.config/Chobi/settings.ini` (Windows: `%LOCALAPPDATA%\Chobi\settings.ini`);
 positions in `~/.local/share/Chobi/resume.tsv` (Windows: `%APPDATA%\Chobi\resume.tsv`).

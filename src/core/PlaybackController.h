@@ -24,6 +24,8 @@ class IWindowController {
   // Shows the playback position on the OSD and keeps it current until the OSD hides, like
   // mpv's seek OSD. A keyframe seek lands past its target, so a fixed text would be wrong.
   virtual void showPosition() = 0;
+  // The user picked an audio track in this language (a core::languageKey): keep it for later.
+  virtual void rememberAudioLanguage(const std::string& language) = 0;
 };
 
 inline constexpr double kSeekStepSeconds = 5.0;
@@ -48,6 +50,7 @@ class PlaybackController {
   void toggleMute();
   void toggleSubtitles();
   void cycleAudioTrack();
+  void chooseAudioTrack(std::int64_t id);  // the user's explicit choice, from a key or a menu
   void pauseAndMinimize();
   void toggleFullscreen();
 

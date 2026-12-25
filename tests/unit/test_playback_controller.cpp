@@ -34,6 +34,7 @@ struct RecordingEngine : IPlayerEngine {
       if (x.type == TrackType::Audio) x.selected = x.id == id;
     }
   }
+  void setAudioLanguage(const std::string& l) override { log.push_back("alang " + l); }
   void selectSubtitleTrack(std::int64_t id) override {
     for (Track& x : t) {
       if (x.type == TrackType::Subtitle) x.selected = x.id == id;
@@ -58,6 +59,7 @@ struct RecordingWindow : IWindowController {
   void requestQuit() override { log.push_back("quit"); }
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
+  void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
 };
 
 Track audio(std::int64_t id, bool selected, std::string lang = {}) {
@@ -217,6 +219,21 @@ class PlaybackControllerTest : public QObject {
     QCOMPARE(window.log.back(), std::string("msg Audio: Unknown language"));
     c.trigger(Action::CycleAudioTrack);
     QVERIFY(engine.t[0].selected);
+  }
+
+  void choosingAudioRemembersItsLanguage() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true, "eng"), audio(2, false, "hin"), audio(3, false, "und"),
+                audio(4, false, "eng")};
+    engine.t[3].title = "Director's Commentary";
+    c.trigger(Action::CycleAudioTrack);
+    QCOMPARE(engine.log, std::vector<std::string>{"alang hi"});
+    QCOMPARE(window.log, (std::vector<std::string>{"remember hi", "msg Audio: Hindi"}));
+    c.chooseAudioTrack(3);  // no language
+    c.chooseAudioTrack(4);  // a commentary
+    QVERIFY(engine.t[3].selected);
+    QCOMPARE(engine.log.size(), std::size_t{1});
+    QCOMPARE(window.log.size(), std::size_t{2});
   }
 
   void cycleAudioSingleOrNone() {
