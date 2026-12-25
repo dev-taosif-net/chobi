@@ -39,7 +39,8 @@ enum PropertyId : std::uint64_t {
   kOsdDimensions,
   kSubDelay,
   kSubScale,
-  kChapterList,
+  kSeekable,
+  kPartiallySeekable,
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
@@ -156,6 +157,7 @@ std::vector<core::Chapter> parseChapterList(const mpv_node& node) {
       const QByteArray key(item.u.list->keys[j]);
       const mpv_node& v = item.u.list->values[j];
       if (key == "title") c.title = nodeString(v).toStdString();
+      if (c.title == "(unnamed)") c.title.clear();  // mpv's word for a Matroska chapter without one
       if (key == "time" && v.format == MPV_FORMAT_DOUBLE && std::isfinite(v.u.double_)) {
         c.start = std::max(0.0, v.u.double_);
       }
@@ -165,6 +167,12 @@ std::vector<core::Chapter> parseChapterList(const mpv_node& node) {
   std::stable_sort(out.begin(), out.end(), [](const core::Chapter& a, const core::Chapter& b) {
     return a.start < b.start;
   });
+  // Damaged MP4 chapter lists repeat an entry.
+  out.erase(std::unique(out.begin(), out.end(),
+                        [](const core::Chapter& a, const core::Chapter& b) {
+                          return a.start == b.start && a.title == b.title;
+                        }),
+            out.end());
   return out;
 }
 
@@ -277,7 +285,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kMute, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
-  mpv_observe_property(mpv_, kChapterList, "chapter-list", MPV_FORMAT_NODE);
+  mpv_observe_property(mpv_, kSeekable, "seekable", MPV_FORMAT_FLAG);
+  mpv_observe_property(mpv_, kPartiallySeekable, "partially-seekable", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
@@ -335,6 +344,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       state_.loaded = false;
       switchingFile_ = false;
       lastLogError_.clear();
+      setChapters({});
       emit fileStarted();
       break;
     case MPV_EVENT_FILE_LOADED:
@@ -347,12 +357,21 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
                                MPV_FORMAT_NODE);
       }
+      // Not observed: such a report doesn't say which file it is about, and the previous file's
+      // may still be on its way.
+      mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "chapter-list",
+                             MPV_FORMAT_NODE);
       emit fileLoaded();
       break;
     case MPV_EVENT_GET_PROPERTY_REPLY:
       if (event.error >= 0 && state_.loaded &&
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
-        avoidCommentary(*static_cast<const mpv_event_property*>(event.data));
+        const auto& property = *static_cast<const mpv_event_property*>(event.data);
+        if (std::strcmp(property.name, "chapter-list") != 0) {
+          avoidCommentary(property);
+        } else if (property.format == MPV_FORMAT_NODE) {
+          setChapters(parseChapterList(*static_cast<const mpv_node*>(property.data)));
+        }
       }
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
@@ -361,6 +380,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
     case MPV_EVENT_END_FILE: {
       const auto* end = static_cast<const mpv_event_end_file*>(event.data);
       state_.loaded = false;
+      setChapters({});
       emit fileEnded();
       if (end->reason == MPV_END_FILE_REASON_ERROR) {
         emit fileFailed(describeLoadError(end->error, lastLogError_));
@@ -449,11 +469,10 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
                     : std::vector<core::Track>();
       emit tracksChanged();
       break;
-    case kChapterList:
-      chapters_ = p.format == MPV_FORMAT_NODE
-                      ? parseChapterList(*static_cast<const mpv_node*>(p.data))
-                      : std::vector<core::Chapter>();
-      emit chaptersChanged();
+    case kSeekable:
+    case kPartiallySeekable:
+      (id == kSeekable ? seekable_ : partiallySeekable_) = flag;
+      state_.seekable = seekable_ && !partiallySeekable_;
       break;
     case kSubVisibility:
       if (flag != state_.subtitlesVisible) {
@@ -680,6 +699,12 @@ void MpvEngine::avoidCommentary(const mpv_event_property& trackList) {
   if (id > 0) setString("aid", QByteArray::number(static_cast<qlonglong>(id)).constData());
 }
 
+void MpvEngine::setChapters(std::vector<core::Chapter> chapters) {
+  if (chapters.empty() && chapters_.empty()) return;
+  chapters_ = std::move(chapters);
+  emit chaptersChanged();
+}
+
 void MpvEngine::selectAudioTrack(std::int64_t id) {
   // mpv applies "aid" to the next file too, and only drops it for a different track layout if
   // it really switched tracks. So a pick that changes nothing, or one meant for the file being
@@ -748,6 +773,8 @@ void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std:
 }
 
 void MpvEngine::setLoop(double start, double end) {
+  // mpv keeps this across files: a section of the one being replaced would repeat in the next.
+  if (start >= 0 && (switchingFile_ || !state_.loaded)) return;
   if (start != state_.loopStart || end != state_.loopEnd) {
     state_.loopStart = start;
     state_.loopEnd = end;
@@ -755,7 +782,9 @@ void MpvEngine::setLoop(double start, double end) {
   }
   // With one end missing mpv would take the file's own, and repeat before the user asked for it.
   const bool both = start >= 0 && end >= 0;
-  const auto time = [both](double s) { return both ? QByteArray::number(s, 'f', 3) : QByteArray("no"); };
+  const auto time = [both](double s) {
+    return both ? QByteArray::number(s, 'f', 3) : QByteArray("no");
+  };
   setString("ab-loop-a", time(start).constData());
   setString("ab-loop-b", time(end).constData());
 }

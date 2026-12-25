@@ -3,6 +3,7 @@
 # Toolkit-free logic: no Qt, no libmpv. Unit-tested on its own.
 add_library(chobi_core STATIC
   core/Awake.cpp
+  core/Chapter.cpp
   core/Episodes.cpp
   core/KeyMap.cpp
   core/Version.cpp

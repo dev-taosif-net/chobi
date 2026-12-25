@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "core/AudioChoice.h"
+#include "core/Chapter.h"
+#include "core/TimeFormat.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -72,9 +74,9 @@ void PlaybackController::trigger(Action action) {
     case Action::PreviousFile: window_.requestAdjacentFile(false); break;
     case Action::Quit: window_.requestQuit(); break;
     // chapters and loop
-    case Action::NextChapter: break;
-    case Action::PreviousChapter: break;
-    case Action::LoopSection: break;
+    case Action::NextChapter: nextChapter(); break;
+    case Action::PreviousChapter: previousChapter(); break;
+    case Action::LoopSection: cycleLoop(); break;
     // speed and sound
     case Action::Slower: break;
     case Action::Faster: break;
@@ -92,7 +94,7 @@ void PlaybackController::trigger(Action action) {
 void PlaybackController::seekBy(double delta) {
   const PlaybackState& s = engine_.state();
   if (!s.loaded) return;
-  const double base = pendingSeek_.value_or(s.position);
+  const double base = playhead();
   const double target = clampSeekTarget(base, delta, s.duration);
   if (std::fabs(target - base) < kEpsilon) return;  // already at a boundary
   // Never an exact seek here: those decode from the previous keyframe up to the target, which
@@ -103,12 +105,107 @@ void PlaybackController::seekBy(double delta) {
 }
 
 void PlaybackController::seekTo(double seconds) {
-  const PlaybackState& s = engine_.state();
-  if (!s.loaded) return;
-  const double target = clampSeekTarget(seconds, 0, s.duration);
+  if (!engine_.state().loaded) return;
+  jumpTo(seconds);
+  window_.showPosition();
+}
+
+double PlaybackController::playhead() const {
+  return pendingSeek_.value_or(engine_.state().position);
+}
+
+void PlaybackController::jumpTo(double seconds) {
+  const double target = clampSeekTarget(seconds, 0, engine_.state().duration);
   engine_.seekAbsolute(target, true);
   pendingSeek_ = target;
-  window_.showPosition();
+}
+
+void PlaybackController::nextChapter() {
+  const PlaybackState& s = engine_.state();
+  if (!s.loaded) return;
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (chapters.empty()) {
+    window_.showMessage("No chapters");
+    return;
+  }
+  const std::optional<std::size_t> next = chapterAfter(chapters, playhead());
+  // Some files mark their very end too: going there would only end the video.
+  if (!next || (s.duration > 0 && chapters[*next].start >= s.duration - kNearEndSeconds)) {
+    window_.showMessage("This is the last chapter");
+    return;
+  }
+  goToChapter(*next);
+}
+
+void PlaybackController::previousChapter() {
+  if (!engine_.state().loaded) return;
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (chapters.empty()) {
+    window_.showMessage("No chapters");
+    return;
+  }
+  const std::optional<std::size_t> current = chapterAt(chapters, playhead());
+  if (!current) {  // before the first one
+    seekTo(0);
+    return;
+  }
+  if (playhead() - chapters[*current].start >= kChapterRestartSeconds) {
+    goToChapter(*current);
+  } else if (const auto before = chapterBefore(chapters, *current)) {
+    goToChapter(*before);
+  } else if (chapters[*current].start < kChapterRestartSeconds) {
+    goToChapter(*current);  // the first one, from its start again
+  } else {
+    seekTo(0);
+  }
+}
+
+void PlaybackController::goToChapter(std::size_t index) {
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (!engine_.state().loaded || index >= chapters.size()) return;
+  jumpTo(chapters[index].start);
+  window_.showMessage(chapterName(chapters, index));
+}
+
+void PlaybackController::cycleLoop() {
+  const PlaybackState& s = engine_.state();
+  if (!s.loaded) return;
+  if (s.loopStart >= 0 && s.loopEnd >= 0) {
+    engine_.setLoop(-1, -1);
+    window_.showMessage("Repeat off");
+    return;
+  }
+  // mpv would get stuck at the end of the section, trying to go back over and over.
+  if (!s.seekable || s.duration <= 0) {
+    window_.showMessage("This stream can't repeat a section");
+    return;
+  }
+  const bool hours = s.duration >= 3600;
+  const double here = clampSeekTarget(playhead(), 0, s.duration);
+  if (s.loopStart < 0) {
+    engine_.setLoop(here, -1);
+    window_.showMessage("Repeat from " + formatTime(here, hours) + ". Press L again at the end");
+    return;
+  }
+  const double start = std::min(here, s.loopStart);
+  double end = std::max(here, s.loopStart);
+  // The last frame starts a little before the end. A section up to there has to include the very
+  // end, or seeking there would leave it and end the video.
+  if ((s.eofReached && here >= s.loopStart) || end > s.duration - kNearEndSeconds) {
+    end = s.duration;
+  }
+  if (end - start < kMinLoopSeconds) {
+    window_.showMessage("Too short to repeat: at least 1 second");
+    return;
+  }
+  const bool ended = s.eofReached && s.paused;
+  engine_.setLoop(start, end);
+  // Not only to show what was set: mpv repeats nothing while playback is already past the end,
+  // and by now it is.
+  jumpTo(start);
+  if (ended) engine_.setPaused(false);  // paused by the end, not by the user
+  window_.showMessage("Repeating " + formatTime(start, hours) + " \u2013 " +
+                      formatTime(end, hours));
 }
 
 void PlaybackController::changeVolume(double delta) {

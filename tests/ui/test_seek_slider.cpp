@@ -75,6 +75,72 @@ class TestSeekSlider : public QObject {
     }
   }
 
+  void marksAreWhereAClickGoesToTheChapter() {
+    slider->setChapters(
+        {{0, "a"}, {1234.5678, "b"}, {3000, "c"}, {3001, "d"}, {5990, "e"}, {7000, "f"}});
+    const std::vector<int> marks = slider->chapterMarks();
+    // Not at 0, not two on top of each other, not beyond the end.
+    QCOMPARE(marks.size(), std::size_t{3});
+    QSignalSpy hovered(slider.get(), &SeekSlider::hovered);
+    QSignalSpy seeks(slider.get(), &SeekSlider::seekRequested);
+    const auto clickOn = [&](int x) {
+      hovered.clear();
+      seeks.clear();
+      mouse(QEvent::MouseMove, QPoint(x, 12), Qt::NoButton, Qt::NoButton);
+      mouse(QEvent::MouseButtonPress, QPoint(x, 12), Qt::LeftButton, Qt::LeftButton);
+      mouse(QEvent::MouseButtonRelease, QPoint(x, 12), Qt::LeftButton, Qt::NoButton);
+      return seeks.isEmpty() ? -1 : seeks.first().first().toDouble();
+    };
+    const double starts[] = {1234.567, 3000, 5990};
+    for (std::size_t i = 0; i < 3; ++i) {
+      QCOMPARE(slider->xFor(starts[i]), marks[i]);
+      QCOMPARE(clickOn(marks[i]), starts[i]);
+      QCOMPARE(hovered.first().first().toDouble(), starts[i]);
+      const double before = clickOn(marks[i] - 20), after = clickOn(marks[i] + (i < 2 ? 20 : 1));
+      QVERIFY(before < starts[i] && after > starts[i]);
+      slider->setPosition(100);  // the handle out of the way again
+    }
+    slider->setChapters({});
+    QVERIFY(slider->chapterMarks().empty());
+  }
+
+  void marksStayApartHoweverManyChapters() {
+    std::vector<chobi::core::Chapter> many;
+    for (int i = 0; i < 3000; ++i) many.push_back({i * 2.0, ""});
+    slider->setChapters(many);
+    const std::vector<int> marks = slider->chapterMarks();
+    QVERIFY(marks.size() > 50);
+    for (std::size_t i = 1; i < marks.size(); ++i) QVERIFY(marks[i] - marks[i - 1] >= 8);
+    QVERIFY(marks.back() < slider->width());
+    slider->setDuration(0);
+    QVERIFY(slider->chapterMarks().empty());
+  }
+
+  void paintsMarksAndTheSection() {
+    slider->setPosition(3000);
+    const auto brighter = [&](const QImage& before, int x, int y) {
+      const QImage now = slider->grab().toImage();
+      return qGray(now.pixel(x, y)) != qGray(before.pixel(x, y));
+    };
+    const int middle = slider->height() / 2;
+    const QImage plain = slider->grab().toImage();
+    slider->setChapters({{0, ""}, {4500, ""}});
+    const int mark = slider->xFor(4500);
+    for (int x : {mark - 1, mark}) QVERIFY(brighter(plain, x, middle + 4));
+    for (int x : {mark - 3, mark + 2, slider->xFor(0)}) QVERIFY(!brighter(plain, x, middle + 4));
+    slider->setChapters({});
+    QCOMPARE(slider->grab().toImage(), plain);
+
+    slider->setLoop(1000, -1);
+    QVERIFY(brighter(plain, slider->xFor(1000), middle + 6));
+    QVERIFY(!brighter(plain, slider->xFor(1500), middle + 6));
+    slider->setLoop(1000, 2000);
+    for (double t : {1000.0, 1500.0, 2000.0}) QVERIFY(brighter(plain, slider->xFor(t), middle + 6));
+    for (double t : {900.0, 2100.0}) QVERIFY(!brighter(plain, slider->xFor(t), middle + 6));
+    slider->setLoop(-1, -1);
+    QCOMPARE(slider->grab().toImage(), plain);
+  }
+
   void hoverFollowsADragEvenOutsideTheBar() {
     QSignalSpy hovered(slider.get(), &SeekSlider::hovered);
     QSignalSpy ended(slider.get(), &SeekSlider::hoverEnded);

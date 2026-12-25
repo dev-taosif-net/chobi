@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QImage>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 
 #include "core/Awake.h"
@@ -378,6 +379,137 @@ class MpvEngineTest : public QObject {
     engine->selectSubtitleTrack(2);
     QTest::qWait(200);
     QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+  }
+
+  void readsChapters() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_COMPARE_WITH_TIMEOUT(engine->chapters().size(), std::size_t{4}, 5000);
+    const auto chapters = engine->chapters();
+    const char* titles[] = {"Intro", u8"সোনার বাংলা", "", "Q&A <b>end</b>"};
+    const double starts[] = {0, 3, 6.5, 9};
+    for (std::size_t i = 0; i < 4; ++i) {
+      QCOMPARE(chapters[i].title, std::string(titles[i]));
+      QVERIFY(chapters[i].start >= 0 && std::fabs(chapters[i].start - starts[i]) < 0.05);
+    }
+  }
+
+  // Never the previous file's: not at the start of the next one, nor later.
+  void chaptersGoWithTheirFile() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    REQUIRE_FIXTURE("chapters.mp4");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    for (int i = 0; i < 6; ++i) {
+      QVERIFY(load(fixture(i % 2 ? "chapters.mkv" : "chapters.mp4")));
+      QTRY_VERIFY_WITH_TIMEOUT(!engine->chapters().empty(), 5000);
+      QObject context;
+      bool switched = false, stale = false;
+      connect(engine.get(), &PlayerEngine::fileStarted, &context, [&] { switched = true; });
+      for (auto signal : {&PlayerEngine::fileStarted, &PlayerEngine::fileLoaded,
+                          &PlayerEngine::chaptersChanged, &PlayerEngine::tracksChanged}) {
+        connect(engine.get(), signal, &context,
+                [&] { stale |= switched && !engine->chapters().empty(); });
+      }
+      QVERIFY(load(fixture("h264_aac.mp4")));
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+      QVERIFY(switched && !stale);
+    }
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_VERIFY_WITH_TIMEOUT(!engine->chapters().empty(), 5000);
+    engine->stop();
+    QTRY_VERIFY_WITH_TIMEOUT(engine->chapters().empty(), 5000);
+  }
+
+  // Seeks and waits: until then a report from before the seek may still arrive. The file must be
+  // playing already, or this would take its start for the end of the seek.
+  bool seekAndWait(double seconds) {
+    QSignalSpy restarted(engine.get(), &PlayerEngine::playbackRestarted);
+    engine->seekAbsolute(seconds, true);
+    return restarted.wait(5000);
+  }
+
+  // Lowest and highest position over the next `rounds` jumps back.
+  std::pair<double, double> watchLoop(int rounds) {
+    double last = engine->state().position, low = last, high = last;
+    QObject context;
+    connect(engine.get(), &PlayerEngine::positionChanged, &context, [&](double s) {
+      if (s < last - 0.4) --rounds;
+      last = s;
+      low = std::min(low, s);
+      high = std::max(high, s);
+    });
+    return QTest::qWaitFor([&] { return rounds <= 0; }, 20000) ? std::pair{low, high}
+                                                               : std::pair{-1.0, -1.0};
+  }
+
+  void sectionRepeats() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4"), 5));
+    engine->setLoop(5, -1);  // only a start: goes on
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 6.3, 8000);
+    engine->setLoop(5, 6);
+    QVERIFY(seekAndWait(5));
+    const auto [low, high] = watchLoop(3);
+    QVERIFY2(low > 4.9 && high < 6.1, qPrintable(QStringLiteral("%1 %2").arg(low).arg(high)));
+
+    QVERIFY(seekAndWait(7));  // past it: plays on
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 8, 8000);
+    QVERIFY(seekAndWait(4.5));  // before it: plays into it and repeats
+    const auto [low2, high2] = watchLoop(2);
+    QVERIFY2(low2 > 4.4 && high2 < 6.1,
+             qPrintable(QStringLiteral("%1 %2").arg(low2).arg(high2)));
+
+    QVERIFY(load(fixture("multi_audio.mkv"), 4.5));
+    QVERIFY(engine->state().loopStart < 0 && engine->state().loopEnd < 0);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 6.5, 8000);
+
+    engine->setLoop(7, 9);  // set while the next file is opening: not for that one
+    engine->open(fixture("h264_aac.mp4").toStdString(), 6, {});
+    engine->setLoop(7, 9);
+    QVERIFY(engine->state().loopStart < 0);
+  }
+
+  void sectionRepeatsAtTheEnd() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4"), 10));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().duration > 0 && engine->state().position > 10.1, 5000);
+    QSignalSpy ended(engine.get(), &PlayerEngine::eofReachedChanged);
+    engine->setLoop(11, engine->state().duration);
+    QVERIFY(seekAndWait(11));
+    const auto [low, high] = watchLoop(3);
+    QVERIFY2(low > 10.9 && high > 11.8, qPrintable(QStringLiteral("%1 %2").arg(low).arg(high)));
+    QVERIFY(!engine->state().paused);
+    QVERIFY(ended.isEmpty());
+    engine->setLoop(-1, -1);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+  }
+
+  // Such a stream can't repeat a section: mpv would hang at its end.
+  void tellsWhetherSeekingWorks() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().seekable, 5000);
+
+    QFile file(fixture("chapters.mkv"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray body = file.readAll();
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+      QTcpSocket* socket = server.nextPendingConnection();
+      connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+      connect(socket, &QTcpSocket::readyRead, socket, [socket, &body] {
+        if (!socket->readAll().contains("\r\n\r\n")) return;
+        socket->write("HTTP/1.0 200 OK\r\nContent-Type: video/x-matroska\r\n\r\n" + body);
+        socket->disconnectFromHost();
+      });
+    });
+    QVERIFY(load(QStringLiteral("http://127.0.0.1:%1/film.mkv").arg(server.serverPort())));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.5, 5000);
+    QVERIFY(!engine->state().seekable);
+    engine->stop();
   }
 
   void startOptionResumes() {

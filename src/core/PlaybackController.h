@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -31,6 +32,9 @@ class IWindowController {
 
 inline constexpr double kSeekStepSeconds = 5.0;
 inline constexpr double kVolumeStep = 5.0;
+inline constexpr double kChapterRestartSeconds = 3.0;  // back within these: the chapter before
+inline constexpr double kMinLoopSeconds = 1.0;
+inline constexpr double kNearEndSeconds = 0.5;  // this close to the video's end is the end
 inline constexpr double kSubtitleDelayStep = 0.1;  // seconds
 inline constexpr double kMaxSubtitleDelay = 60.0;  // both ways
 inline constexpr double kSubtitleScaleStep = 0.1;
@@ -53,6 +57,11 @@ class PlaybackController {
 
   void seekBy(double deltaSeconds);
   void seekTo(double seconds);
+  void nextChapter();
+  void previousChapter();  // or the start of the current one
+  void goToChapter(std::size_t index);
+  // Repeating a section: sets its start, then its end, then turns it off.
+  void cycleLoop();
   void changeVolume(double delta);
   void togglePause();
   void toggleMute();
@@ -72,6 +81,8 @@ class PlaybackController {
   void onTracksChanged();
 
  private:
+  double playhead() const;  // where playback is, or is about to be
+  void jumpTo(double seconds);  // exact, without a message
   bool hasSubtitles();  // tells the user when there are none
   void setSubtitleDelay(double seconds);
   void setSubtitleScale(double scale);

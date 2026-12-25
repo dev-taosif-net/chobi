@@ -259,13 +259,71 @@ class LookTest : public QObject {
       }
       QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
                                    QStringLiteral("Speed\t1") + QChar(0x00D7),
-                                   QStringLiteral("Load subtitle file…"),
+                                   "Repeat from here\tL", QStringLiteral("Load subtitle file…"),
                                    QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
       QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
     });
+  }
+
+  void chaptersMenuFollowsTheVideo() {
+    play();
+    engine->c = {{0, "Intro"}, {60, ""}, {120, "Q&A\tpart\n<b>two</b>"}};
+    for (int i = 3; i < 120; ++i) engine->c.push_back({i * 45.0, std::string(200, 'x')});
+    emit engine->chaptersChanged();
+    engine->s.position = 121;
+    withContextMenu([&](GlassMenu* menu) {
+      QAction* entry = menu->actions().at(4);
+      QCOMPARE(entry->text(), QStringLiteral("Chapters\t3 of 120"));
+      GlassMenu* chapters = qobject_cast<GlassMenu*>(entry->menu());
+      QVERIFY(chapters);
+      menu->setActiveAction(entry);
+      QTest::keyClick(menu, Qt::Key_Right);
+      QTRY_VERIFY(chapters->isVisible());
+      const QList<QAction*> rows = chapters->actions();
+      QCOMPARE(rows.size(), 120);
+      QCOMPARE(rows.at(0)->text(), QStringLiteral("1. Intro\t0:00:00"));
+      QCOMPARE(rows.at(1)->text(), QStringLiteral("Chapter 2\t0:01:00"));
+      QCOMPARE(rows.at(2)->text(), QStringLiteral("3. Q&&A part <b>two</b>\t0:02:00"));
+      for (int i = 0; i < 120; ++i) QCOMPARE(rows.at(i)->isChecked(), i == 2);
+      // One column that scrolls, no wider or taller than the screen.
+      QCOMPARE(chapters->actionGeometry(rows.at(0)).x(), chapters->actionGeometry(rows.at(119)).x());
+      QVERIFY(chapters->screen()->geometry().contains(chapters->geometry()));
+      QVERIFY(chapters->width() < 560);
+      QTRY_COMPARE(chapters->activeAction(), rows.at(2));
+      rows.at(119)->trigger();
+      QCOMPARE(engine->seeks.back(), 119 * 45.0);
+
+      engine->c.clear();  // the next file, without chapters
+      emit engine->chaptersChanged();
+      QVERIFY(!chapters->isVisible());
+      QVERIFY(!entry->isVisible());
+    });
+    withContextMenu([&](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) QVERIFY(!a->text().startsWith("Chapters"));
+    });
+  }
+
+  void contextMenuRepeatsASection() {
+    play();
+    const auto choose = [&](const QString& text) {
+      withContextMenu([&](GlassMenu* menu) {
+        for (QAction* a : menu->actions()) {
+          if (a->text() == text) return a->trigger();
+        }
+        QFAIL(qPrintable(text));
+      });
+    };
+    engine->s.position = 10;
+    choose("Repeat from here\tL");
+    engine->s.position = 20;
+    choose("Repeat up to here\tL");
+    QCOMPARE(engine->s.loopStart, 10.0);
+    QCOMPARE(engine->s.loopEnd, 20.0);
+    choose("Stop repeating\tL");
+    QVERIFY(engine->s.loopStart < 0);
   }
 
   void contextMenuOffersTheNeighboursOfAFile() {

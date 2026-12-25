@@ -117,6 +117,16 @@ void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
       drawLines(p, {{7, 11.5, 8.5, 11.5}, {11.5, 11.5, 16, 11.5}, {7, 15, 11.5, 15}, {18, 15.5, 18, 21.5}, {15, 18.5, 21, 18.5}});
       break;
     }
+    case Glyph::Chapters:  // a list with a mark before each line
+      drawLines(p, {{9, 6.5, 20, 6.5}, {9, 12, 20, 12}, {9, 17.5, 20, 17.5}});
+      drawLines(p, {{4.5, 6.5, 4.6, 6.5}, {4.5, 12, 4.6, 12}, {4.5, 17.5, 4.6, 17.5}});
+      break;
+    case Glyph::Repeat:  // two arrows chasing each other
+      p->drawPolyline(QPolygonF{{4.5, 11}, {4.5, 7.5}, {19, 7.5}});
+      p->drawPolyline(QPolygonF{{16.2, 4.7}, {19, 7.5}, {16.2, 10.3}});
+      p->drawPolyline(QPolygonF{{19.5, 13}, {19.5, 16.5}, {5, 16.5}});
+      p->drawPolyline(QPolygonF{{7.8, 13.7}, {5, 16.5}, {7.8, 19.3}});
+      break;
     case Glyph::Fullscreen: drawCorners(p, false); break;
     case Glyph::ExitFullscreen: drawCorners(p, true); break;
     case Glyph::Settings: drawGear(p); break;

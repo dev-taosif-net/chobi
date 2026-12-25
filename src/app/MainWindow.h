@@ -113,6 +113,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
   void rebuildSpeedMenu();
+  void rebuildChapterMenu();
+  void onChaptersChanged();
   void lookUp(std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
@@ -173,6 +175,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   GlassMenu* audioMenu_;
   GlassMenu* subtitleMenu_;
   GlassMenu* speedMenu_;
+  GlassMenu* chapterMenu_;  // in the context menu only
   QTimer hideTimer_;
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;

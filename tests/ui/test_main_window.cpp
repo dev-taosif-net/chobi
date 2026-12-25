@@ -275,6 +275,91 @@ class MainWindowTest : public QObject {
     QVERIFY(!hint->isVisible());
   }
 
+  void seekHintNamesTheChapter() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video, 5532);
+    auto* bar = window->findChild<chobi::ControlsBar*>();
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    auto* hint = window->findChild<chobi::SeekHint*>();
+    const auto hoverAt = [&](double seconds) {
+      const QPointF p(slider->xFor(seconds), slider->height() / 2.0);
+      QMouseEvent move(QEvent::MouseMove, p, slider->mapToGlobal(p), Qt::NoButton, Qt::NoButton,
+                       Qt::NoModifier);
+      QApplication::sendEvent(slider, &move);
+    };
+    const QString bangla = QString::fromUtf8(u8"সোনার বাংলা");
+    for (const QSize size : {QSize(1280, 720), QSize(500, 340), QSize(360, 220)}) {
+      window->resize(size);
+      QTRY_COMPARE(window->size(), size);
+      engine->c.clear();
+      emit engine->chaptersChanged();
+      hoverAt(2000);
+      const QSize plain = hint->size();
+      QCOMPARE(hint->chapter(), QString());
+      engine->c = {{600, bangla.toStdString()}, {1500, "<b>Q&A</b>"}, {3000, ""},
+                   {4000, std::string(500, 'w')}};
+      emit engine->chaptersChanged();  // under a still mouse
+      QCOMPARE(hint->chapter(), QStringLiteral("<b>Q&A</b>"));  // as written, not as markup
+      QVERIFY(hint->height() > plain.height());
+      hoverAt(600);  // on the mark: already the new chapter
+      QCOMPARE(hint->chapter(), bangla);
+      QCOMPARE(hint->text(), QStringLiteral("0:10:00"));
+      hoverAt(3500);
+      QCOMPARE(hint->chapter(), QStringLiteral("Chapter 3"));
+      for (double t : {4000.0, 5531.0}) {
+        hoverAt(t);
+        QVERIFY(hint->chapter().endsWith(QChar(0x2026)));
+        QVERIFY(window->rect().contains(hint->geometry()));
+        QVERIFY(hint->geometry().bottom() < bar->geometry().top());
+      }
+      hoverAt(300);  // before the first one
+      QCOMPARE(hint->chapter(), QString());
+      QCOMPARE(hint->size(), plain);
+    }
+  }
+
+  void chapterAndRepeatKeys() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video);
+    QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+    QCOMPARE(window->osdText(), QStringLiteral("No chapters"));
+    engine->c = {{0, "Intro"}, {30, ""}};
+    emit engine->chaptersChanged();
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    QCOMPARE(slider->chapterMarks().size(), std::size_t{1});
+    QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+    QCOMPARE(engine->seeks.back(), 30.0);
+    QCOMPARE(window->osdText(), QStringLiteral("Chapter 2"));
+    QTest::keyClick(window, Qt::Key_Left, Qt::ControlModifier);
+    QCOMPARE(window->osdText(), QStringLiteral("Intro"));
+
+    const QImage plain = slider->grab().toImage();
+    QTest::keyClick(window, Qt::Key_L);
+    engine->seekAbsolute(20, true);
+    emit engine->playbackRestarted();
+    QTest::keyClick(window, Qt::Key_L);
+    QCOMPARE(window->osdText(), QStringLiteral("Repeating 0:00 – 0:20"));
+    QVERIFY(slider->grab().toImage() != plain);
+    engine->open("next", 0, {});
+    QCOMPARE(slider->grab().toImage(), plain);
+  }
+
+  void repeatingAtTheEndStaysWithTheVideo() {
+    const QStringList v = makeFolder("repeat", {"Show S01E01.mkv", "Show S01E02.mkv"});
+    openAndLoad(v[0]);
+    engine->s.position = 80;
+    QTest::keyClick(window, Qt::Key_L);
+    endAndListFolder();
+    QVERIFY(!window->nextEpisodeText().isEmpty());
+    QTest::keyClick(window, Qt::Key_L);
+    QCOMPARE(window->nextEpisodeText(), QString());
+    QCOMPARE(engine->s.loopEnd, 100.0);
+    QCOMPARE(engine->seeks.back(), 80.0);
+    QVERIFY(!engine->s.paused);
+  }
+
   void seekHintGoesWithTheControls() {
     const QString video = dir.filePath("clip.mp4");
     touch(video);

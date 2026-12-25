@@ -4,6 +4,7 @@
 #include <QtTest>
 
 #include <clocale>
+#include <cmath>
 #include <memory>
 
 #include <QTemporaryDir>
@@ -93,6 +94,65 @@ class NextEpisodeTest : public QObject {
     QTRY_VERIFY_WITH_TIMEOUT(!engine->state().eofReached, 5000);
     QTest::qWait(chobi::NextEpisodeBar::kSeconds * 1000 + 500);
     QCOMPARE(window->currentLocation(), first);
+  }
+
+  void aRepeatedSectionAtTheEndNeverEndsTheVideo() {
+    const double length = engine->state().duration;
+    engine->seekAbsolute(length - 1.5, true);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > length - 1.4, 5000);
+    QTest::keyClick(window.get(), Qt::Key_L);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->nextEpisodeText().isEmpty(), 5000);  // only half set: ends
+    QTest::keyClick(window.get(), Qt::Key_L);
+    QCOMPARE(window->nextEpisodeText(), QString());
+    const double start = engine->state().loopStart;
+    QCOMPARE(engine->state().loopEnd, length);
+
+    QTRY_VERIFY_WITH_TIMEOUT(!engine->state().eofReached && !engine->state().paused, 5000);
+    int rounds = 0;
+    double last = 0;
+    bool ended = false;
+    auto watch = std::make_unique<QObject>();
+    connect(engine.get(), &MpvEngine::positionChanged, watch.get(), [&](double s) {
+      if (s < last - 0.5) ++rounds;
+      last = s;
+      QVERIFY(s > start - 0.1);
+    });
+    connect(engine.get(), &MpvEngine::eofReachedChanged, watch.get(), [&](bool e) { ended |= e; });
+    QTRY_VERIFY_WITH_TIMEOUT(rounds >= 3, 15000);
+    engine->seekAbsolute(length, true);  // the far end of the seek bar is in the section too
+    QTRY_VERIFY_WITH_TIMEOUT(rounds >= 5, 15000);
+    QVERIFY(!ended);
+    QCOMPARE(window->nextEpisodeText(), QString());
+    QCOMPARE(window->currentLocation(), first);
+
+    watch.reset();
+    QTest::keyClick(window.get(), Qt::Key_L);  // off: now it ends as always
+    QTRY_VERIFY_WITH_TIMEOUT(!window->nextEpisodeText().isEmpty(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(window->currentLocation(), second, 8000);
+    QVERIFY(engine->state().loopStart < 0);
+  }
+
+  void chapterKeysReachEveryChapter() {
+    const QString film = QStringLiteral(CHOBI_FIXTURE_DIR "/chapters.mkv");
+    if (!QFile::exists(film)) QSKIP("fixture missing");
+    window->openLocation(film);
+    QTRY_COMPARE_WITH_TIMEOUT(engine->chapters().size(), std::size_t{4}, 5000);
+    engine->setPaused(true);
+    engine->seekAbsolute(0, true);
+    const auto press = [&](Qt::Key key, int times, double expected) {
+      QSignalSpy restarted(engine.get(), &MpvEngine::playbackRestarted);
+      for (int i = 0; i < times; ++i) QTest::keyClick(window.get(), key, Qt::ControlModifier);
+      return QTest::qWaitFor([&] {
+        return !restarted.isEmpty() && std::fabs(engine->state().position - expected) < 0.06;
+      }, 5000);
+    };
+    // One by one, each from where mpv really landed, then faster than mpv can seek.
+    for (double start : {3.0, 6.5, 9.0}) QVERIFY(press(Qt::Key_Right, 1, start));
+    for (double start : {6.5, 3.0, 0.0}) QVERIFY(press(Qt::Key_Left, 1, start));
+    QVERIFY(press(Qt::Key_Right, 2, 6.5));
+    QCOMPARE(window->osdText(), QStringLiteral("Chapter 3"));
+    QVERIFY(press(Qt::Key_Left, 2, 0.0));
+    QCOMPARE(window->osdText(), QStringLiteral("Intro"));
   }
 
   void nextKeyWorksMidway() {
