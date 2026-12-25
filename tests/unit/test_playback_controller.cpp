@@ -491,6 +491,21 @@ class PlaybackControllerTest : public QObject {
     QVERIFY(engine.log.empty());  // nothing open
   }
 
+  void streamsMayRefuseToGoBack() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = false;
+    engine.s.position = 50;
+    c.trigger(Action::Stop);
+    QCOMPARE(engine.log, std::vector<std::string>{"pause"});
+
+    engine.log.clear();
+    c.seekTo(0);  // refused: nothing more is heard of it
+    c.seekBy(-5);
+    c.seekBy(-5);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 0.000000 exact", "seek -5.000000 relative",
+                                                   "seek -5.000000 relative"}));
+  }
+
   void cycleAudioWraps() {
     PlaybackController c(engine, window);
     engine.t = {audio(1, true, "en"), audio(2, false, "bn"), audio(3, false)};

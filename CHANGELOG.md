@@ -42,6 +42,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - Skipping quickly through videos no longer loses or mixes up where you had stopped, and a broken
   file you already left no longer disturbs the next one.
 - "Load subtitle file…" stops the countdown to the next episode, so the subtitles go to the right one.
+- Subtitle files named after more languages are found, such as `Movie.Croatian.srt`.
+- In a live stream the arrow keys no longer stop working after a jump the stream refuses.
 - An offline network drive can no longer keep Chobi from opening a video on computers with one
   processor core.
 - The icon of a menu entry that is off no longer looks as if it were on.

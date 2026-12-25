@@ -7,7 +7,7 @@ struct Box {
   int x = 0, y = 0, width = 0, height = 0;
 };
 
-// The smallest mini player: its controls and the next-episode notice still fit side by side.
+// The smallest mini player: its controls still fit, and the next-episode notice over them.
 inline constexpr int kMiniMinWidth = 240;
 inline constexpr int kMiniMinHeight = 135;
 

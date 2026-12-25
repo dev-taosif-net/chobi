@@ -110,6 +110,7 @@ class PlaybackController {
  private:
   double playhead() const;  // where playback is, or is about to be
   void jumpTo(double seconds);  // exact, without a message
+  void expectSeek(double target);
   bool hasSubtitles();  // tells the user when there are none
   bool hasVideo();      // the same
   void setSubtitleDelay(double seconds);

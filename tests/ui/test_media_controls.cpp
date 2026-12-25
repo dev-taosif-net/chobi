@@ -147,9 +147,10 @@ class MediaControlsTest : public QObject {
 
   // Shown on the bus and known there.
   void start(LinuxMediaControls& controls, const NowPlaying& now = film()) {
+    SignalLog log;
     controls.show(now);
     QTRY_VERIFY(owned(kName));
-    ask(kProperties, "GetAll", {kRoot});  // it has heard so too by the time it answers
+    QTRY_VERIFY(!log.changes.isEmpty());  // it has heard so too
   }
 
  private slots:
@@ -419,11 +420,13 @@ class MediaControlsTest : public QObject {
                                            QStringLiteral("no-bus"));
     });
     for (int i = 1; i <= 3; ++i) {
-      controls.show(film());
-      controls.setPosition(i, true);
-      QTRY_COMPARE(connections.load(), i);
-      QTest::qWait(50);
-      controls.show({});
+      // Again and again: it only tries once it knows that the time before failed.
+      QVERIFY(QTest::qWaitFor([&] {
+        controls.show(film());
+        controls.setPosition(i, true);
+        controls.show({});
+        return connections.load() >= i;
+      }));
     }
   }
 

@@ -23,6 +23,8 @@ class ScreenshotNameTest : public QObject {
     row("AC/DC: Live? <\"a\\b\"|*>", "AC DC Live a b");
     row("line\nbreak\ttab\x7f", "line break tab");
     row("../../etc/passwd", "etc passwd");
+    row("a\u202Egnp.exe\u202C \u2066b\u2069\u200F", "agnp.exe b");  // turn the writing around
+    row("a\u0085b\u009F", "ab");
     row("C:\\Windows\\x", "C Windows x");
     row("...hidden. . ", "hidden");
     row("${path} %n", "${path} %n");

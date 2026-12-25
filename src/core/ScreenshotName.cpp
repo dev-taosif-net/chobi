@@ -18,6 +18,20 @@ bool allowed(char c) {
   return u >= 0x20 && u != 0x7f && std::string_view("<>:\"/\\|?*").find(c) == std::string_view::npos;
 }
 
+// Bytes at the start of `text` that make up a character which only confuses: control characters
+// beyond ASCII, and the ones that turn the writing direction around ("gnp.exe" for "exe.png").
+std::size_t invisible(std::string_view text) {
+  const auto at = [text](std::size_t i) {
+    return i < text.size() ? static_cast<unsigned char>(text[i]) : 0u;
+  };
+  if (at(0) == 0xc2 && at(1) >= 0x80 && at(1) <= 0x9f) return 2;  // U+0080-009F
+  if (at(0) != 0xe2) return 0;
+  if (at(1) == 0x80 && (at(2) == 0x8e || at(2) == 0x8f || (at(2) >= 0xaa && at(2) <= 0xae))) {
+    return 3;  // U+200E, U+200F, U+202A-202E
+  }
+  return at(1) == 0x81 && at(2) >= 0xa6 && at(2) <= 0xa9 ? 3 : 0;  // U+2066-2069
+}
+
 bool isContinuation(char c) { return (static_cast<unsigned char>(c) & 0xc0) == 0x80; }
 
 // Windows ends names in neither, and on Linux a dot in front hides the file.
@@ -42,7 +56,12 @@ bool isDeviceName(std::string_view title) {
 
 std::string safeTitle(std::string_view title) {
   std::string out;
-  for (char c : title) {
+  for (std::size_t i = 0; i < title.size(); ++i) {
+    if (const std::size_t skip = invisible(title.substr(i))) {
+      i += skip - 1;
+      continue;
+    }
+    char c = title[i];
     if (!allowed(c)) c = ' ';
     if (c == ' ' && !out.empty() && out.back() == ' ') continue;
     out += c;

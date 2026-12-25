@@ -30,4 +30,9 @@ QThreadPool& checks() {
   return pool;
 }
 
+QThreadPool& pictures() {
+  static QThreadPool pool;
+  return pool;
+}
+
 }  // namespace chobi::background

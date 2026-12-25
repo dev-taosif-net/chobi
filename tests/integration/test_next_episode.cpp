@@ -104,8 +104,8 @@ class NextEpisodeTest : public QObject {
 
   void aRepeatedSectionAtTheEndNeverEndsTheVideo() {
     const double length = engine->state().duration;
-    engine->seekAbsolute(length - 1.5, true);
-    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > length - 1.4, 5000);
+    engine->seekAbsolute(length - 2, true);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > length - 1.9, 5000);
     QTest::keyClick(window.get(), Qt::Key_L);
     QTRY_VERIFY_WITH_TIMEOUT(!window->nextEpisodeText().isEmpty(), 5000);  // only half set: ends
     QTest::keyClick(window.get(), Qt::Key_L);

@@ -28,6 +28,7 @@
 #include "app/Settings.h"
 #include "app/SettingsDialog.h"
 #include "app/WakeLock.h"
+#include "core/MiniPlayer.h"
 #include "core/ResumeStore.h"
 #include "core/TimeFormat.h"
 
@@ -1389,6 +1390,33 @@ class MainWindowTest : public QObject {
     QTest::keyClick(window, Qt::Key_C);
     QTRY_COMPARE(window->osdText(), QStringLiteral("Could not save the screenshot"));
     QVERIFY(engine->screenshots.empty());
+  }
+
+  void screenshotOfAClosedWindowLeavesNoFile() {
+    const QString folder = dir.filePath("closed");
+    withScreenshots(folder);
+    openVideo("closed.mkv");
+    QTest::keyClick(window, Qt::Key_C);
+    // The name is taken, but the window only hears of it once events are handled.
+    QVERIFY(chobi::background::pictures().waitForDone(5000));
+    QCOMPARE(QDir(folder).entryList(QDir::Files).size(), 1);
+    delete window;
+    window = nullptr;
+    QCoreApplication::sendPostedEvents();
+    waitForBackground();
+    QVERIFY(QDir(folder).entryList(QDir::Files).isEmpty());
+    QVERIFY(engine->screenshots.empty());
+  }
+
+  void nextEpisodeNoticeFitsTheSmallestMiniPlayer() {
+    const QStringList v = makeFolder("small", {"Show S01E01.mkv", "Show S01E02.mkv"});
+    openAndLoad(v[0]);
+    window->setMiniPlayer(true);
+    window->resize(chobi::core::kMiniMinWidth, chobi::core::kMiniMinHeight);
+    endAndListFolder();
+    const auto* bar = window->findChild<chobi::NextEpisodeBar*>();
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(window->rect().contains(bar->geometry()));
   }
 
   void alwaysOnTopKeepsTheNativeWindow() {

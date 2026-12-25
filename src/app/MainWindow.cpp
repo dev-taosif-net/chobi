@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 #include <QActionGroup>
@@ -14,6 +15,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -25,6 +27,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QThreadPool>
 #include <QWheelEvent>
@@ -171,13 +174,24 @@ QString menuText(const std::string& text) {
 // The desktop may show the title to anyone, even on the lock screen. A stream without a title of its
 // own is named by (a part of) its address, which can hold a password or an access token.
 QString titleToShare(const QString& title, const QString& location, bool isFile) {
-  if (isFile) return title;
-  const QUrl url(location);
-  if (!title.isEmpty() && !location.contains(title) &&
+  const auto isVideoName = [](const QString& name) {
+    return core::isVideoExtension(QFileInfo(name).suffix().toLower().toStdString());
+  };
+  if (isFile && isVideoName(location)) return title;
+  // A playlist plays other addresses than its own. "film.mkv?token=..." is the end of one, while a
+  // question ends there or goes on after a space.
+  static const QRegularExpression query(QStringLiteral("\\?[\\w%&=-].*$"),
+                                        QRegularExpression::UseUnicodePropertiesOption |
+                                            QRegularExpression::DotMatchesEverythingOption);
+  const QString name = QString(title).remove(query);
+  if (isFile) return name.isEmpty() ? QFileInfo(location).fileName() : name;
+  if (!name.isEmpty() && !location.contains(title) &&
       !QUrl::fromPercentEncoding(location.toUtf8()).contains(title)) {
-    return title;
+    return name;
   }
-  return url.fileName().isEmpty() ? url.host() : url.fileName();
+  // The last part of an address can itself be the secret: rtmp://host/live/KEY
+  const QUrl url(location);
+  return isVideoName(url.fileName()) ? url.fileName() : url.host();
 }
 
 // Empties a menu that is about to be filled again. QMenu::clear() alone would leave the group of
@@ -203,6 +217,18 @@ core::Box toBox(const QRect& r) { return {r.x(), r.y(), r.width(), r.height()}; 
 QRect toRect(const core::Box& b) { return {b.x, b.y, b.width, b.height}; }
 
 constexpr QSize kMinimumSize(360, 220);
+
+// A file made for a screenshot. Goes again unless somebody takes the path out, also when the window
+// closes first and nobody ever hears of it.
+struct EmptyFile {
+  QString path;
+  explicit EmptyFile(QString p) : path(std::move(p)) {}
+  EmptyFile(EmptyFile&& other) noexcept : path(std::exchange(other.path, {})) {}
+  ~EmptyFile() {
+    if (path.isEmpty()) return;
+    background::saves().start([path = path] { QFile::remove(path); });
+  }
+};
 
 // Dims the window behind an open dialog.
 class Veil final : public QWidget {
@@ -471,6 +497,7 @@ void MainWindow::connectUpdater() {
   connect(updater_, &Updater::updateAvailable, this, [this, markChecked](const QString& version, bool) {
     markChecked();
     updateBar_->showAvailable(version, updater_->canInstallInApp());
+    sayWhatUpdateBarHides();
   });
   connect(updater_, &Updater::upToDate, this, [this, markChecked](bool userInitiated) {
     markChecked();
@@ -485,9 +512,13 @@ void MainWindow::connectUpdater() {
   connect(updater_, &Updater::installed, this, [this](const QString& version, const QString& path) {
     restartPath_ = path;
     updateBar_->showInstalled(version);
+    sayWhatUpdateBarHides();
   });
   connect(updater_, &Updater::installerStarted, this, &MainWindow::quitForInstaller);
-  connect(updater_, &Updater::installFailed, updateBar_, &UpdateBar::showError);
+  connect(updater_, &Updater::installFailed, this, [this](const QString& message) {
+    updateBar_->showError(message);
+    sayWhatUpdateBarHides();
+  });
 
   connect(updateBar_, &UpdateBar::installClicked, updater_, &Updater::install);
   connect(updateBar_, &UpdateBar::cancelClicked, updater_, &Updater::cancel);
@@ -501,6 +532,11 @@ void MainWindow::connectUpdater() {
       QDateTime::currentSecsSinceEpoch() - settings_.lastUpdateCheck >= kAutoUpdateCheckInterval) {
     QTimer::singleShot(kAutoUpdateCheckDelayMs, this, [this] { checkForUpdates(false); });
   }
+}
+
+// The mini player has no room for the bar.
+void MainWindow::sayWhatUpdateBarHides() {
+  if (mini_) showMessage(updateBar_->text().toStdString());
 }
 
 void MainWindow::checkForUpdates(bool userInitiated) {
@@ -795,7 +831,11 @@ void MainWindow::openLocation(const QString& location) {
 // Runs `job` on a worker thread and what it returns on this one, unless the window is gone by then.
 // The job itself must not touch the window.
 void MainWindow::lookUp(std::function<std::function<void()>()> job) {
-  background::lookups().start([mailbox = mailbox_, job = std::move(job)] {
+  lookUp(background::lookups(), std::move(job));
+}
+
+void MainWindow::lookUp(QThreadPool& pool, std::function<std::function<void()>()> job) {
+  pool.start([mailbox = mailbox_, job = std::move(job)] {
     std::function<void()> deliver = job();
     QMutexLocker lock(&mailbox->mutex);
     if (mailbox->window) {
@@ -907,9 +947,9 @@ void MainWindow::stopNextEpisode() {
 void MainWindow::layoutNextEpisode() {
   if (nextBar_->isHidden()) return;
   const QSize size = nextBar_->preferredSize(controls_->width());
-  nextBar_->setGeometry(QRect(QPoint(controls_->geometry().right() + 1 - size.width(),
-                                     controls_->y() - kBarGap - size.height()),
-                              size));
+  // In a small mini player there is no room above the controls: better over them than cut off.
+  const int top = std::max(edgeInset(), controls_->y() - kBarGap - size.height());
+  nextBar_->setGeometry(QRect(QPoint(controls_->geometry().right() + 1 - size.width(), top), size));
 }
 
 // While there is nothing to play: at the start, and after an error.
@@ -1200,14 +1240,15 @@ void MainWindow::takeScreenshot() {
   const core::PlaybackState& s = engine_->state();
   std::string title = screenshotTitle(currentLocation_, currentIsFile_,
                                       QString::fromStdString(s.mediaTitle));
-  lookUp([this, generation = generation_, folder = screenshotFolder_, title = std::move(title),
-          seconds = s.position] {
-    const QString path = createScreenshotFile(folder, title, seconds);
-    return [this, generation, path] {
-      if (!path.isEmpty() && generation == generation_) {
-        engine_->takeScreenshot(path.toStdString());
+  lookUp(background::pictures(), [this, generation = generation_, folder = screenshotFolder_,
+                                  title = std::move(title), seconds = s.position] {
+    auto file = std::make_shared<EmptyFile>(EmptyFile{createScreenshotFile(folder, title, seconds)});
+    return [this, generation, file] {
+      if (!file->path.isEmpty() && generation == generation_) {
+        // From here on the engine takes care of it.
+        engine_->takeScreenshot(std::exchange(file->path, {}).toStdString());
       } else {
-        onScreenshotFinished(path, false);
+        onScreenshotFinished({}, false);
       }
     };
   });

@@ -728,8 +728,9 @@ void MpvEngine::setPaused(bool paused) {
 void MpvEngine::seekAbsolute(double seconds, bool exact) {
   const QByteArray target = QByteArray::number(seconds, 'f', 3);
   command({"seek", target.constData(), exact ? "absolute+exact" : "absolute+keyframes"});
-  state_.position = seconds;
-  emit positionChanged(seconds);
+  // A stream may refuse to go there: then it is still where it was.
+  if (state_.seekable) state_.position = seconds;
+  emit positionChanged(state_.position);
 }
 
 void MpvEngine::seekRelative(double deltaSeconds) {

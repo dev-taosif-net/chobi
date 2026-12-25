@@ -282,6 +282,14 @@ class MediaSessionTest : public QObject {
                                         << "my film.mkv?token=secret" << "my film.mkv";
     QTest::newRow("no file name") << "https://example.com/?key=secret" << "?key=secret"
                                   << "example.com";
+    QTest::newRow("key at the end") << "rtmp://example.com/live/secret" << "secret" << "example.com";
+    QTest::newRow("playlist") << "https://example.com/list.m3u" << "film.mkv?token=secret"
+                              << "film.mkv";
+    QTest::newRow("playlist, no name") << "https://example.com/list.m3u" << "?token=secret"
+                                       << "example.com";
+    QTest::newRow("local playlist") << dir.filePath("list.m3u") << "film.mkv?token=secret"
+                                    << "film.mkv";
+    QTest::newRow("question") << "https://example.com/film.mkv" << "Who? Me?" << "Who? Me?";
     QTest::newRow("real title") << "https://example.com/film.mkv?token=secret" << "Real Title"
                                 << "Real Title";
   }
@@ -290,6 +298,10 @@ class MediaSessionTest : public QObject {
     QFETCH(QString, address);
     QFETCH(QString, title);
     QFETCH(QString, shown);
+    if (!address.contains("://")) {
+      QFile f(address);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+    }
     openAndLoad(address);
     engine->s.mediaTitle = title.toStdString();
     emit engine->mediaTitleChanged(title);

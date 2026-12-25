@@ -427,10 +427,10 @@ class MpvEngineTest : public QObject {
     REQUIRE_FIXTURE("two_subs.mkv");
     REQUIRE_FIXTURE("one_sub.mkv");
     const auto subtitleIn = [this](const char* name) {
-      return load(fixture(name)) &&
-                     QTest::qWaitFor([this] { return selectedOf(engine->tracks(), TrackType::Subtitle); }, 2000)
-                 ? selectedOf(engine->tracks(), TrackType::Subtitle)->id
-                 : std::int64_t{0};
+      if (!load(fixture(name))) return std::int64_t{0};
+      QTest::qWait(300);  // tracks() may still be the file before's
+      const Track* t = selectedOf(engine->tracks(), TrackType::Subtitle);
+      return t ? t->id : std::int64_t{0};
     };
     QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});  // Bangla
     QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});

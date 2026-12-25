@@ -116,7 +116,7 @@ void PlaybackController::seekBy(double delta) {
   // Never an exact seek here: those decode from the previous keyframe up to the target, which
   // made every press lag on real movies. This is what stock mpv's arrow keys do.
   engine_.seekRelative(target - base);
-  pendingSeek_ = target;
+  expectSeek(target);
   window_.showPosition();
 }
 
@@ -133,7 +133,13 @@ double PlaybackController::playhead() const {
 void PlaybackController::jumpTo(double seconds) {
   const double target = clampSeekTarget(seconds, 0, engine_.state().duration);
   engine_.seekAbsolute(target, true);
-  pendingSeek_ = target;
+  expectSeek(target);
+}
+
+// In a stream the player may refuse to go there and never says so. Waiting for it would leave the
+// seek keys counting from a place that was never reached.
+void PlaybackController::expectSeek(double target) {
+  if (engine_.state().seekable) pendingSeek_ = target;
 }
 
 void PlaybackController::nextChapter() {
@@ -253,7 +259,7 @@ void PlaybackController::pause() {
 
 void PlaybackController::stop() {
   pause();
-  seekTo(0);
+  if (engine_.state().seekable) seekTo(0);  // a live stream has no start to go back to
 }
 
 void PlaybackController::toggleMute() {

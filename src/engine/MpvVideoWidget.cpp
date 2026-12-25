@@ -13,6 +13,7 @@
 #include <QtGui/qguiapplication_platform.h>
 
 #include "core/PictureFit.h"
+#include "core/Track.h"
 #include "engine/MpvEngine.h"
 
 namespace chobi {
@@ -137,8 +138,9 @@ void MpvVideoWidget::renderScaled(const QSize& full, const QSize& picture) {
 
   // Scale so that the video, not the black around it, gets the place it has at this size.
   const core::PlaybackState& state = engine_->state();
+  const bool fill = state.fillScreen && core::showsVideo(engine_->tracks());  // never a cover
   const double scale =
-      core::standInScale({engine_->videoAspect(), state.fillScreen, state.zoom}, full.width(),
+      core::standInScale({engine_->videoAspect(), fill, state.zoom}, full.width(),
                          full.height(), picture.width(), picture.height());
   const int w = qRound(full.width() * scale), h = qRound(full.height() * scale);
   const int x = (picture.width() - w) / 2;

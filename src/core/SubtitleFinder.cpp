@@ -76,13 +76,21 @@ bool isDigits(std::string_view s) {
   return s.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
-// One word of a name like "3_English (SDH)". What isn't the language itself goes into the title.
-bool parseWord(std::string_view word, SubtitleCandidate* c, std::vector<std::string>* extras) {
+struct Words {
+  std::vector<std::string> extras;  // what isn't the language itself, for the title
+  bool hi = false;                  // Hindi if no other language comes, otherwise hearing-impaired
+};
+
+// One word of a name like "3_English (SDH)".
+bool parseWord(std::string_view word, SubtitleCandidate* c, Words* words) {
   const std::string lower = toLowerAscii(word);
+  if (lower == "hi" && c->language.empty()) {
+    words->hi = true;
+    return true;
+  }
   if (lower == "forced") {
     c->forced = true;
-  } else if (lower == "sdh" || lower == "cc" || (lower == "hi" && !c->language.empty())) {
-    // "hi" is Hindi when it stands alone.
+  } else if (lower == "sdh" || lower == "cc" || lower == "hi") {
     if (std::exchange(c->hearingImpaired, true)) return true;  // "SDH.eng.HI": once is enough
   } else if (lower == "default" || lower == "full") {
     return true;
@@ -95,7 +103,7 @@ bool parseWord(std::string_view word, SubtitleCandidate* c, std::vector<std::str
     c->language = tag.primary;
     return true;
   }
-  extras->emplace_back(word);
+  words->extras.emplace_back(word);
   return true;
 }
 
@@ -124,16 +132,23 @@ std::optional<SubtitleCandidate> matchLanguageName(std::string_view entry) {
     for (char digit : name.substr(0, digits)) c.number = c.number * 10 + (digit - '0');
     name.remove_prefix(digits);
   }
-  std::vector<std::string> extras;
+  Words words;
   const bool understood = everyPart(name, " .,()[]", [&](std::string_view part) {
     // "en-US" is one word, "English_SDH" is two.
-    if (parseLanguageTag(part, nullptr)) return parseWord(part, &c, &extras);
-    return everyPart(part, "-_", [&](std::string_view w) { return parseWord(w, &c, &extras); });
+    if (parseLanguageTag(part, nullptr)) return parseWord(part, &c, &words);
+    return everyPart(part, "-_", [&](std::string_view w) { return parseWord(w, &c, &words); });
   });
-  if (!understood || c.language.empty()) return std::nullopt;
+  if (!understood) return std::nullopt;
+  if (words.hi && (c.language.empty() || c.language == "hi")) {
+    c.language = "hi";
+    if (c.languageTag.empty()) c.languageTag = "hi";
+  } else if (words.hi && !std::exchange(c.hearingImpaired, true)) {
+    words.extras.emplace_back("HI");
+  }
+  if (c.language.empty()) return std::nullopt;
 
   c.title.clear();
-  for (const std::string& extra : extras) c.title += (c.title.empty() ? "" : " ") + extra;
+  for (const std::string& extra : words.extras) c.title += (c.title.empty() ? "" : " ") + extra;
   if (c.title.empty()) c.title = languageDisplayName(c.languageTag);
   return c;
 }

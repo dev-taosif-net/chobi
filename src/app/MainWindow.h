@@ -16,6 +16,7 @@
 #include "core/PlaybackController.h"
 
 class QMenu;
+class QThreadPool;
 
 namespace chobi {
 
@@ -137,6 +138,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildSpeedMenu();
   void rebuildPictureMenu();
   void lookUp(std::function<std::function<void()>()> job);
+  void lookUp(QThreadPool& pool, std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
   void onFolderListed(quint64 generation, const FolderListing& listing);
@@ -174,6 +176,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void triggerFromDesktop(core::Action action);
   void connectUpdater();
   void checkForUpdates(bool userInitiated);
+  void sayWhatUpdateBarHides();
   void restartIntoUpdate(const QString& executable);
   void quitForInstaller();
   void repeatSeek();

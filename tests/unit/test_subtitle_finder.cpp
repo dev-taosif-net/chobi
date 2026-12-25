@@ -176,6 +176,12 @@ class SubtitleFinderTest : public QObject {
     QTest::newRow("underscore") << "English_SDH.srt" << "en" << "SDH";
     QTest::newRow("forced") << "eng-forced.srt" << "en" << "forced";
     QTest::newRow("Hindi, not hearing-impaired") << "hi.srt" << "hi" << "Hindi";
+    QTest::newRow("hearing-impaired first") << "HI.eng.srt" << "en" << "HI";
+    QTest::newRow("Hindi twice") << "hi.Hindi.srt" << "hi" << "Hindi";
+    QTest::newRow("Hindi and another") << "Hindi.eng.srt" << "" << "";
+    QTest::newRow("less common name") << "12_Croatian.srt" << "hr" << "Croatian";
+    QTest::newRow("less common name and code") << "Bulgarian.bul.srt" << "bg" << "Bulgarian";
+    QTest::newRow("other name") << "Filipino.srt" << "tl" << "Tagalog";
     QTest::newRow("variant") << "Latin American.spa.srt" << "es" << "Latin American";
     QTest::newRow("script") << "Simplified.chi.srt" << "zh" << "Simplified";
     QTest::newRow("copy") << "English (2).srt" << "en" << "2";
@@ -198,7 +204,7 @@ class SubtitleFinderTest : public QObject {
     if (found.empty()) return;
     QCOMPARE(QString::fromStdString(found[0].languageTag), language);
     QCOMPARE(QString::fromStdString(found[0].title), title);
-    QCOMPARE(found[0].hearingImpaired, title == "SDH");
+    QCOMPARE(found[0].hearingImpaired, title == "SDH" || title == "HI");
     QCOMPARE(found[0].forced, title == "forced");
   }
 

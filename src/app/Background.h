@@ -17,4 +17,7 @@ QThreadPool& lookups();
 // thread may get stuck on a drive that is offline, and opening a video must not queue behind that.
 QThreadPool& checks();
 
+// Making room for screenshots, for the same reason.
+QThreadPool& pictures();
+
 }  // namespace chobi::background
