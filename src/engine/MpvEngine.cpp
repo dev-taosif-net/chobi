@@ -7,12 +7,15 @@
 #error "Chobi needs libmpv from mpv 0.38 or newer (client API 2.3)"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
 #include <QByteArray>
+#include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
 
 #include "core/AudioChoice.h"
@@ -38,10 +41,13 @@ enum PropertyId : std::uint64_t {
   kOsdDimensions,
   kSubDelay,
   kSubScale,
+  kSeekable,
+  kPartiallySeekable,
 };
 
-enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
-constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;  // + open() serial
+enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100, kReplyNightMode = 101 };
+constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
+constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
 
 const char* hwdecOption(bool headless) {
   if (headless) return "no";
@@ -142,6 +148,36 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
   return out;
 }
 
+std::vector<core::Chapter> parseChapterList(const mpv_node& node) {
+  std::vector<core::Chapter> out;
+  if (node.format != MPV_FORMAT_NODE_ARRAY) return out;
+  for (int i = 0; i < node.u.list->num; ++i) {
+    const mpv_node& item = node.u.list->values[i];
+    if (item.format != MPV_FORMAT_NODE_MAP) continue;
+    core::Chapter c;
+    for (int j = 0; j < item.u.list->num; ++j) {
+      const QByteArray key(item.u.list->keys[j]);
+      const mpv_node& v = item.u.list->values[j];
+      if (key == "title") c.title = nodeString(v).toStdString();
+      if (c.title == "(unnamed)") c.title.clear();  // mpv's word for a Matroska chapter without one
+      if (key == "time" && v.format == MPV_FORMAT_DOUBLE && std::isfinite(v.u.double_)) {
+        c.start = std::max(0.0, v.u.double_);
+      }
+    }
+    out.push_back(std::move(c));
+  }
+  std::stable_sort(out.begin(), out.end(), [](const core::Chapter& a, const core::Chapter& b) {
+    return a.start < b.start;
+  });
+  // Damaged MP4 chapter lists repeat an entry.
+  out.erase(std::unique(out.begin(), out.end(),
+                        [](const core::Chapter& a, const core::Chapter& b) {
+                          return a.start == b.start && a.title == b.title;
+                        }),
+            out.end());
+  return out;
+}
+
 // Whether to treat this as one video and nothing else. mpv goes by what is inside a file, so a
 // "Film.mkv" that is really a playlist would make it contact whatever server the file names. Files
 // that say they are something else (.m3u8, .zip) and streams still work as before.
@@ -152,13 +188,29 @@ bool selfContained(const std::string& pathOrUrl) {
          core::isVideoExtension(core::toLowerAscii(std::string_view(pathOrUrl).substr(dot + 1)));
 }
 
+// What night mode does to the sound. Above -35 dB only a quarter of the loudness stays, then
+// everything goes up by 15 dB; the limiter takes the peaks that come before the compressor reacts.
+// All channels move together, or the sound would wander between the speakers.
+// Not FFmpeg's dynaudnorm: it holds back 1.4 s of sound, which mpv replaces by seeking when the
+// filter goes, so switching it off froze the picture. This holds back 5 ms.
+// The filters are named one by one, not as one lavfi=[graph]: only then does mpv refuse them right
+// away if its FFmpeg lacks one. A graph would fail with the next file, and take its sound along.
+QByteArray nightModeFilters(double volumeBoost) {
+  // mpv mixes surround sound down to stereo and applies the volume boost after its filters. Leave
+  // room for both, or they would clip.
+  const QByteArray limit = QByteArray::number(-6 - volumeBoost, 'f', 1);
+  return "acompressor=threshold=-35dB:ratio=4:knee=6dB:attack=20:release=400:makeup=15dB:"
+         "link=maximum:detection=rms,"
+         "alimiter=limit=" + limit + "dB:attack=5:release=100:level=false";
+}
+
 // mpv keeps some options as float: 1.1 comes back as 1.10000002384.
 double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
 
-// Shape of the picture inside the black around it, from mpv's osd-dimensions; 0 if unknown.
-double shownAspect(const mpv_node& dimensions) {
-  if (dimensions.format != MPV_FORMAT_NODE_MAP) return 0;
-  double width = 0, height = 0, par = 1;
+// Margins are the black around the picture, or negative for what is cut off there.
+MpvEngine::Picture parsePicture(const mpv_node& dimensions) {
+  if (dimensions.format != MPV_FORMAT_NODE_MAP) return {};
+  double width = 0, height = 0, par = 1, window = 0, bottom = 0;
   for (int i = 0; i < dimensions.u.list->num; ++i) {
     const QByteArray key(dimensions.u.list->keys[i]);
     const mpv_node& v = dimensions.u.list->values[i];
@@ -167,17 +219,31 @@ double shownAspect(const mpv_node& dimensions) {
                                                          : 0;
     if (key == "w") width += value;
     if (key == "ml" || key == "mr") width -= value;
-    if (key == "h") height += value;
+    if (key == "h") {
+      window = value;
+      height += value;
+    }
+    if (key == "mb") bottom = value;
     if (key == "mt" || key == "mb") height -= value;
     if (key == "par" && value > 0) par = value;
   }
-  return width > 0 && height > 0 ? width * par / height : 0;
+  if (width <= 0 || height <= 0) return {};
+  return {width * par / height, window / height, std::max(0.0, -bottom / height)};
+}
+
+// Subtitles that are pictures, not text.
+bool isBitmapSubtitle(const core::Track& t) {
+  return t.type == core::TrackType::Subtitle &&
+         (t.codec == "hdmv_pgs_subtitle" || t.codec == "dvd_subtitle" ||
+          t.codec == "dvb_subtitle" || t.codec == "xsub");
 }
 
 }  // namespace
 
 MpvEngine::MpvEngine(const Options& options, QObject* parent)
-    : PlayerEngine(parent), verboseLog_(options.verboseLog) {
+    : PlayerEngine(parent),
+      verboseLog_(options.verboseLog),
+      nightModeFilter_(options.nightModeFilter) {
   mpv_ = mpv_create();
   if (!mpv_) {
     initError_ = QStringLiteral("mpv_create() failed (is LC_NUMERIC set to \"C\"?)");
@@ -238,6 +304,9 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
   // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
   set("sub-ass-override", "scale");
+  // Screenshots of 10-bit video would otherwise be 16-bit PNGs: far larger, slower to write, and
+  // many programs show them wrong.
+  set("screenshot-high-bit-depth", "no");
   if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
   if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
 
@@ -251,6 +320,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kMute, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
+  mpv_observe_property(mpv_, kSeekable, "seekable", MPV_FORMAT_FLAG);
+  mpv_observe_property(mpv_, kPartiallySeekable, "partially-seekable", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
@@ -277,14 +348,25 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
     mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
     mpv_terminate_destroy(mpv_);
     mpv_ = nullptr;
+    return;
+  }
+  // "-1" up to mpv 0.39; there "no" means square pixels. From 0.40 on "-2" or "no", and "-1" is
+  // deprecated. The value it starts with is right everywhere.
+  if (char* value = mpv_get_property_string(mpv_, "video-aspect-override")) {
+    fileAspect_ = value;
+    mpv_free(value);
   }
 }
 
 MpvEngine::~MpvEngine() {
   if (!mpv_) return;
   mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
-  mpv_terminate_destroy(mpv_);
+  mpv_terminate_destroy(mpv_);  // finishes writing screenshots
   mpv_ = nullptr;
+  // One taken right before quitting may have come too late for a picture.
+  for (const auto& [serial, path] : pendingScreenshots_) {
+    if (QFileInfo(path).size() == 0) QFile::remove(path);
+  }
 }
 
 void MpvEngine::processEvents() {
@@ -306,11 +388,14 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // Entries older than the one starting now were replaced before they ever played.
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
       state_.loaded = false;
-      switchingFile_ = false;
+      // After several quick open()s, files that are replaced already may still start.
+      switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
+      setChapters({});
       emit fileStarted();
       break;
     case MPV_EVENT_FILE_LOADED:
+      if (switchingFile_) break;  // about to be replaced
       state_.loaded = true;
       // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
       setFlag("access-references", true);
@@ -320,12 +405,21 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
                                MPV_FORMAT_NODE);
       }
+      // Not observed: such a report doesn't say which file it is about, and the previous file's
+      // may still be on its way.
+      mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "chapter-list",
+                             MPV_FORMAT_NODE);
       emit fileLoaded();
       break;
     case MPV_EVENT_GET_PROPERTY_REPLY:
       if (event.error >= 0 && state_.loaded &&
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
-        avoidCommentary(*static_cast<const mpv_event_property*>(event.data));
+        const auto& property = *static_cast<const mpv_event_property*>(event.data);
+        if (std::strcmp(property.name, "chapter-list") != 0) {
+          avoidCommentary(property);
+        } else if (property.format == MPV_FORMAT_NODE) {
+          setChapters(parseChapterList(*static_cast<const mpv_node*>(property.data)));
+        }
       }
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
@@ -334,8 +428,9 @@ void MpvEngine::handleEvent(const mpv_event& event) {
     case MPV_EVENT_END_FILE: {
       const auto* end = static_cast<const mpv_event_end_file*>(event.data);
       state_.loaded = false;
+      setChapters({});
       emit fileEnded();
-      if (end->reason == MPV_END_FILE_REASON_ERROR) {
+      if (end->reason == MPV_END_FILE_REASON_ERROR && !switchingFile_) {  // else nobody asks any more
         emit fileFailed(describeLoadError(end->error, lastLogError_));
       }
       break;
@@ -350,12 +445,28 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         emit warningRaised(QStringLiteral("A stream uses a codec this build cannot decode: ") +
                            text);
       }
+      // The filter is there but doesn't work.
+      if (state_.nightMode && (text.startsWith(QLatin1String("Audio filter initialized failed")) ||
+                               text.startsWith(QLatin1String("Disabling filter")))) {
+        nightModeFailed();
+      }
       break;
     }
+    case MPV_EVENT_SET_PROPERTY_REPLY:
+      if (event.error < 0 && event.reply_userdata == kReplyNightMode && state_.nightMode) {
+        nightModeFailed();
+      }
+      break;
     case MPV_EVENT_COMMAND_REPLY:
       if (event.reply_userdata >= kReplyLoadBase) {
         onLoadReply(event.reply_userdata - kReplyLoadBase, event.error,
                     static_cast<const mpv_event_command*>(event.data)->result);
+      } else if (event.reply_userdata >= kReplyScreenshotBase) {
+        const auto it = pendingScreenshots_.find(event.reply_userdata - kReplyScreenshotBase);
+        if (it == pendingScreenshots_.end()) break;
+        const QString path = it->second;
+        pendingScreenshots_.erase(it);
+        emit screenshotFinished(path, event.error >= 0);
       } else if (event.error < 0 && event.reply_userdata == kReplySubAdd) {
         emit warningRaised(QStringLiteral("Could not load the subtitle file."));
       }
@@ -414,7 +525,20 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       tracks_ = p.format == MPV_FORMAT_NODE
                     ? parseTrackList(*static_cast<const mpv_node*>(p.data))
                     : std::vector<core::Track>();
+      if (const bool cover = std::any_of(
+              tracks_.begin(), tracks_.end(),
+              [](const core::Track& t) { return t.selected && t.albumArt; });
+          cover != coverShown_) {
+        coverShown_ = cover;
+        placePicture();
+      }
+      placeSubtitles();
       emit tracksChanged();
+      break;
+    case kSeekable:
+    case kPartiallySeekable:
+      (id == kSeekable ? seekable_ : partiallySeekable_) = flag;
+      state_.seekable = seekable_ && !partiallySeekable_;
       break;
     case kSubVisibility:
       if (flag != state_.subtitlesVisible) {
@@ -452,7 +576,10 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       break;
     case kOsdDimensions:
       if (p.format == MPV_FORMAT_NODE) {
-        videoAspect_ = shownAspect(*static_cast<const mpv_node*>(p.data));
+        const double before = picture_.aspect;
+        picture_ = parsePicture(*static_cast<const mpv_node*>(p.data));
+        placeSubtitles();
+        if (picture_.aspect != before) emit videoAspectChanged();
       }
       break;
     case kHwdecCurrent: {
@@ -535,6 +662,7 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   // video would open paused. After loadfile: before it, a file at its end would pause again.
   setPaused(false);
   switchingFile_ = true;
+  openedEntry_ = -1;
   if (dropAudioPick_) {
     // Also after loadfile, or the old file would be heard switching back.
     setString("aid", "auto");
@@ -542,6 +670,9 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   }
   // It keeps "sub-delay" too, which corrected the previous video's subtitles.
   setSubtitleDelay(0);
+  setLoop(-1, -1);
+  setAspectRatio(0);
+  setZoom(1);
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -550,21 +681,29 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
 }
 
 void MpvEngine::onLoadReply(std::uint64_t serial, int error, const mpv_node& result) {
+  std::int64_t entry = -1;
+  if (error >= 0 && result.format == MPV_FORMAT_NODE_MAP) {
+    for (int i = 0; i < result.u.list->num; ++i) {
+      const mpv_node& v = result.u.list->values[i];
+      if (std::strcmp(result.u.list->keys[i], "playlist_entry_id") == 0 &&
+          v.format == MPV_FORMAT_INT64) {
+        entry = v.u.int64;
+      }
+    }
+  }
+  if (serial == openSerial_) {
+    openedEntry_ = entry;
+    // Normally the reply precedes start-file; handle the reverse order too.
+    if (entry < 0 || entry == currentEntry_) switchingFile_ = false;
+  }
+
   auto it = pendingBySerial_.find(serial);
   if (it == pendingBySerial_.end()) return;
   std::vector<core::SubtitleFile> subs = std::move(it->second);
   pendingBySerial_.erase(it);
-  if (error < 0 || result.format != MPV_FORMAT_NODE_MAP) return;
-
-  for (int i = 0; i < result.u.list->num; ++i) {
-    if (std::strcmp(result.u.list->keys[i], "playlist_entry_id") != 0) continue;
-    const mpv_node& v = result.u.list->values[i];
-    if (v.format != MPV_FORMAT_INT64) return;
-    pendingByEntry_[v.u.int64] = std::move(subs);
-    // Normally the reply precedes start-file; handle the reverse order too.
-    if (v.u.int64 == currentEntry_ && state_.loaded) attachSubtitles(currentEntry_);
-    return;
-  }
+  if (entry < 0) return;
+  pendingByEntry_[entry] = std::move(subs);
+  if (entry == currentEntry_ && state_.loaded) attachSubtitles(currentEntry_);
 }
 
 void MpvEngine::attachSubtitles(std::int64_t entryId) {
@@ -589,8 +728,9 @@ void MpvEngine::setPaused(bool paused) {
 void MpvEngine::seekAbsolute(double seconds, bool exact) {
   const QByteArray target = QByteArray::number(seconds, 'f', 3);
   command({"seek", target.constData(), exact ? "absolute+exact" : "absolute+keyframes"});
-  state_.position = seconds;
-  emit positionChanged(seconds);
+  // A stream may refuse to go there: then it is still where it was.
+  if (state_.seekable) state_.position = seconds;
+  emit positionChanged(state_.position);
 }
 
 void MpvEngine::seekRelative(double deltaSeconds) {
@@ -618,7 +758,13 @@ void MpvEngine::setMuted(bool muted) {
   setFlag("mute", muted);
 }
 
-void MpvEngine::setSpeed(double speed) { setDouble("speed", speed); }
+void MpvEngine::setSpeed(double speed) {
+  if (speed != state_.speed) {
+    state_.speed = speed;
+    emit speedChanged(speed);
+  }
+  setDouble("speed", speed);
+}
 
 void MpvEngine::setAudioLanguage(const std::string& language) {
   audioLanguage_ = language;
@@ -636,6 +782,12 @@ void MpvEngine::avoidCommentary(const mpv_event_property& trackList) {
   const std::int64_t id = core::replacementForCommentary(
       parseTrackList(*static_cast<const mpv_node*>(trackList.data)), audioLanguage_);
   if (id > 0) setString("aid", QByteArray::number(static_cast<qlonglong>(id)).constData());
+}
+
+void MpvEngine::setChapters(std::vector<core::Chapter> chapters) {
+  if (chapters.empty() && chapters_.empty()) return;
+  chapters_ = std::move(chapters);
+  emit chaptersChanged();
 }
 
 void MpvEngine::selectAudioTrack(std::int64_t id) {
@@ -705,11 +857,114 @@ void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std:
   }
 }
 
+void MpvEngine::setLoop(double start, double end) {
+  // mpv keeps this across files: a section of the one being replaced would repeat in the next.
+  if (start >= 0 && (switchingFile_ || !state_.loaded)) return;
+  if (start != state_.loopStart || end != state_.loopEnd) {
+    state_.loopStart = start;
+    state_.loopEnd = end;
+    emit loopChanged(start, end);
+  }
+  // With one end missing mpv would take the file's own, and repeat before the user asked for it.
+  const bool both = start >= 0 && end >= 0;
+  const auto time = [both](double s) {
+    return both ? QByteArray::number(s, 'f', 3) : QByteArray("no");
+  };
+  setString("ab-loop-a", time(start).constData());
+  setString("ab-loop-b", time(end).constData());
+}
+
+void MpvEngine::setFillScreen(bool fill) {
+  if (fill != state_.fillScreen) {
+    state_.fillScreen = fill;
+    emit fillScreenChanged(fill);
+  }
+  placePicture();
+}
+
+void MpvEngine::placePicture() {
+  setDouble("panscan", state_.fillScreen && !coverShown_ ? 1 : 0);  // no edges off a cover
+  setDouble("video-zoom", std::log2(state_.zoom));
+  // Styled subtitles belong to the picture and would be cut off with it. This keeps the dialogue
+  // inside the window, as plain text always is; signs stay where they are in the picture.
+  setFlag("sub-ass-force-margins", state_.fillScreen || state_.zoom > 1);
+}
+
+void MpvEngine::setAspectRatio(double ratio) {
+  if (ratio != state_.aspectRatio) {
+    state_.aspectRatio = ratio;
+    emit aspectRatioChanged(ratio);
+  }
+  setString("video-aspect-override",
+            (ratio > 0 ? QByteArray::number(ratio, 'f', 6) : fileAspect_).constData());
+}
+
+void MpvEngine::setZoom(double zoom) {
+  if (zoom != state_.zoom) {
+    state_.zoom = zoom;
+    emit zoomChanged(zoom);
+  }
+  placePicture();
+}
+
+void MpvEngine::setVolumeBoost(double decibels) {
+  if (decibels != state_.volumeBoost) {
+    state_.volumeBoost = decibels;
+    emit volumeBoostChanged(decibels);
+  }
+  setDouble("volume-gain", decibels);
+  if (state_.nightMode) applyNightMode();
+}
+
+void MpvEngine::setNightMode(bool on) {
+  if (on != state_.nightMode) {
+    state_.nightMode = on;
+    emit nightModeChanged(on);
+  }
+  applyNightMode();
+}
+
+void MpvEngine::applyNightMode() {
+  if (!mpv_) return;
+  QByteArray filters;
+  if (state_.nightMode) {
+    filters = nightModeFilter_.isEmpty() ? nightModeFilters(state_.volumeBoost) : nightModeFilter_;
+  }
+  const char* value = filters.constData();
+  mpv_set_property_async(mpv_, kReplyNightMode, "af", MPV_FORMAT_STRING, &value);
+}
+
+void MpvEngine::nightModeFailed() {
+  setNightMode(false);
+  emit warningRaised(QStringLiteral("Night mode doesn't work with this build of FFmpeg."));
+}
+
+void MpvEngine::takeScreenshot(const std::string& path) {
+  const std::uint64_t serial = ++screenshotSerial_;
+  pendingScreenshots_[serial] = QString::fromStdString(path);
+  command({"screenshot-to-file", path.c_str(), state_.subtitlesVisible ? "subtitles" : "video"},
+          kReplyScreenshotBase + serial);
+}
+
 void MpvEngine::setSubtitleFloor(int percent) {
   percent = qBound(0, percent, 100);
-  if (percent == subtitleFloor_) return;
   subtitleFloor_ = percent;
-  setString("sub-pos", QByteArray::number(percent).constData());
+  placeSubtitles();
+}
+
+void MpvEngine::placeSubtitles() {
+  double position = subtitleFloor_;
+  // mpv keeps text inside the window by itself, but not pictures: those move and grow with the
+  // video. For them the position counts in heights of the video, which has its bottom cut off.
+  if (picture_.cutBottom > 0 &&
+      std::any_of(tracks_.begin(), tracks_.end(),
+                  [](const core::Track& t) { return t.selected && isBitmapSubtitle(t); })) {
+    position = 100 - (100 - position) * picture_.windowShare - 100 * picture_.cutBottom;
+  }
+  const QByteArray value = QByteArray::number(std::max(0.0, position), 'f', 2);
+  if (value == subtitlePosition_) return;
+  subtitlePosition_ = value;
+  setString("sub-pos", value.constData());
 }
 
 }  // namespace chobi

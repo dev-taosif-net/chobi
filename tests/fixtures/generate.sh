@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v6"
+stamp=".generated-v8"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -37,6 +37,22 @@ try h264_aac.mp4 "${SRC_V[@]}" "${SRC_A[@]}" -t 12 -c:v libx264 -preset veryfast
 # --- Keyframes only at 0, 10 and 20 s, like a downloaded movie (arrow-key seek tests) -------
 try long_gop.mp4 "${SRC_V[@]}" "${SRC_A[@]}" -t 30 -c:v libx264 -preset veryfast \
   -pix_fmt yuv420p -x264-params keyint=250:scenecut=0 -c:a aac -b:a 96k -shortest long_gop.mp4
+
+# --- Chapters: a Bangla title, one without a title, one with characters menus treat specially ---
+printf ';FFMETADATA1\n' > chapters.txt
+chapter() {  # chapter START_MS END_MS [TITLE]
+  printf '[CHAPTER]\nTIMEBASE=1/1000\nSTART=%s\nEND=%s\n' "$1" "$2" >> chapters.txt
+  if [[ $# -gt 2 ]]; then printf 'title=%s\n' "$3" >> chapters.txt; fi
+}
+chapter 0 3000 "Intro"
+chapter 3000 6500 "সোনার বাংলা"
+chapter 6500 9000
+chapter 9000 12000 "Q&A <b>end</b>"
+if [[ -f h264_aac.mp4 ]]; then
+  for ext in mkv mp4; do
+    try "chapters.$ext" -i h264_aac.mp4 -i chapters.txt -map 0 -map_chapters 1 -c copy "chapters.$ext"
+  done
+fi
 
 # --- Multiple audio tracks: eng stereo AAC, ben 5.1 AC-3 (titled), untagged mono Opus ------
 try multi_audio.mkv "${SRC_V[@]}" \
@@ -81,6 +97,15 @@ try h263.3gp -f lavfi -i "testsrc2=size=176x144:rate=15" "${SRC_A[@]}" -t 2 -c:v
 try mjpeg.avi "${SMALL_V[@]}" -t 2 -c:v mjpeg mjpeg.avi
 try ffv1.nut "${SMALL_V[@]}" -t 2 -c:v ffv1 ffv1.nut
 try dnxhd.mxf -f lavfi -i "testsrc2=size=1920x1080:rate=25" -t 1 -c:v dnxhd -b:v 36M -pix_fmt yuv422p dnxhd.mxf
+
+# --- Night mode: 5 s of quiet "speech" (noise in syllables), 5 s of loud, 5 s of quiet ---------
+quiet_loud() {  # quiet_loud NAME AUDIO-FILTER
+  try "$1" "${SMALL_V[@]}" -f lavfi -i "anoisesrc=color=pink:sample_rate=48000:seed=1:amplitude=0.5" \
+    -t 15 -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 25 -c:a pcm_f32le -shortest \
+    -af "highpass=f=150,lowpass=f=5000,tremolo=f=4:d=0.8,volume='if(between(t,5,10),6,0.4)':eval=frame,$2" "$1"
+}
+quiet_loud quiet_loud.mkv "aformat=channel_layouts=stereo"
+quiet_loud quiet_loud_51.mkv "pan=5.1|c0=c0|c1=c0|c2=c0|c3=0.5*c0|c4=0.5*c0|c5=0.5*c0,adelay=0|37|71|0|113|151"
 
 # --- Sound only: a song with its album cover, which FFmpeg presents as a video track ----------
 try cover.jpg "${SMALL_V[@]}" -frames:v 1 -update 1 -pix_fmt yuvj420p cover.jpg

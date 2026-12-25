@@ -190,6 +190,30 @@ class LookTest : public QObject {
     }
   }
 
+  void controlBarOfTheMiniPlayer() {
+    ControlsBar bar;
+    bar.show();
+    const auto shown = [&bar] {
+      int n = 0;
+      for (QWidget* w : bar.findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) n += !w->isHidden();
+      return n;
+    };
+    const int all = shown();
+    bar.setMini(true);
+    for (double duration : {0.0, 5532.0, 36000.0}) {
+      bar.setDuration(duration);
+      for (int width = 224; width <= 1200; width += 13) {
+        bar.resize(width, bar.preferredHeight(width));
+        QCOMPARE(layoutProblem(&bar), QString());
+        QVERIFY2(bar.seekSlider()->width() >= 90, qPrintable(QString::number(width)));
+      }
+    }
+    bar.setMini(false);
+    bar.resize(900, bar.preferredHeight(900));
+    QCOMPARE(layoutProblem(&bar), QString());
+    QCOMPARE(shown(), all);
+  }
+
   void updateBarFitsEveryWidth() {
     UpdateBar bar;
     const std::vector<std::function<void()>> states = {
@@ -212,7 +236,7 @@ class LookTest : public QObject {
     for (const char* name : {"E2", "Show S01E02",
                              "A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB"}) {
       bar.start(name);
-      for (int width = 336; width <= 1400; width += 19) {
+      for (int width = 224; width <= 1400; width += 19) {
         const QSize size = bar.preferredSize(width);
         QVERIFY(size.width() <= width);
         bar.resize(size);
@@ -258,14 +282,108 @@ class LookTest : public QObject {
         if (!a->text().isEmpty()) texts << a->text();
       }
       QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
-                                   QStringLiteral("Speed\t1") + QChar(0x00D7),
-                                   QStringLiteral("Load subtitle file…"),
+                                   QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture",
+                                   "Repeat from here\tL", QStringLiteral("Load subtitle file…"),
+                                   "Screenshot\tC", "Always on top\tT", "Mini player\tI",
                                    QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
       QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
     });
+  }
+
+  void chaptersMenuFollowsTheVideo() {
+    play();
+    engine->c = {{0, "Intro"}, {60, ""}, {120, "Q&A\tpart\n<b>two</b>"}};
+    for (int i = 3; i < 120; ++i) engine->c.push_back({i * 45.0, std::string(200, 'x')});
+    emit engine->chaptersChanged();
+    engine->s.position = 121;
+    withContextMenu([&](GlassMenu* menu) {
+      QAction* entry = menu->actions().at(4);
+      QCOMPARE(entry->text(), QStringLiteral("Chapters\t3 of 120"));
+      GlassMenu* chapters = qobject_cast<GlassMenu*>(entry->menu());
+      QVERIFY(chapters);
+      menu->setActiveAction(entry);
+      QTest::keyClick(menu, Qt::Key_Right);
+      QTRY_VERIFY(chapters->isVisible());
+      const QList<QAction*> rows = chapters->actions();
+      QCOMPARE(rows.size(), 120);
+      QCOMPARE(rows.at(0)->text(), QStringLiteral("1. Intro\t0:00:00"));
+      QCOMPARE(rows.at(1)->text(), QStringLiteral("Chapter 2\t0:01:00"));
+      QCOMPARE(rows.at(2)->text(), QStringLiteral("3. Q&&A part <b>two</b>\t0:02:00"));
+      for (int i = 0; i < 120; ++i) QCOMPARE(rows.at(i)->isChecked(), i == 2);
+      // One column that scrolls, no wider or taller than the screen.
+      QCOMPARE(chapters->actionGeometry(rows.at(0)).x(), chapters->actionGeometry(rows.at(119)).x());
+      QVERIFY(chapters->screen()->geometry().contains(chapters->geometry()));
+      QVERIFY(chapters->width() < 560);
+      QTRY_COMPARE(chapters->activeAction(), rows.at(2));
+      rows.at(119)->trigger();
+      QCOMPARE(engine->seeks.back(), 119 * 45.0);
+
+      engine->c.clear();  // the next file, without chapters
+      emit engine->chaptersChanged();
+      QVERIFY(!chapters->isVisible());
+      QVERIFY(!entry->isVisible());
+    });
+    withContextMenu([&](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) QVERIFY(!a->text().startsWith("Chapters"));
+    });
+  }
+
+  void contextMenuRepeatsASection() {
+    play();
+    const auto choose = [&](const QString& text) {
+      withContextMenu([&](GlassMenu* menu) {
+        for (QAction* a : menu->actions()) {
+          if (a->text() == text) return a->trigger();
+        }
+        QFAIL(qPrintable(text));
+      });
+    };
+    engine->s.position = 10;
+    choose("Repeat from here\tL");
+    engine->s.position = 20;
+    choose("Repeat up to here\tL");
+    QCOMPARE(engine->s.loopStart, 10.0);
+    QCOMPARE(engine->s.loopEnd, 20.0);
+    choose("Stop repeating\tL");
+    QVERIFY(engine->s.loopStart < 0);
+  }
+
+  void pictureMenuIsForVideos() {
+    play();
+    const auto pictureAction = [](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) {
+        if (a->text().startsWith("Picture")) return a;
+      }
+      return static_cast<QAction*>(nullptr);
+    };
+    withContextMenu([&](GlassMenu* menu) { QVERIFY(!pictureAction(menu)->isEnabled()); });
+    engine->t.push_back(track(1, chobi::core::TrackType::Video, "", true));
+    engine->setAspectRatio(16.0 / 9);
+    withContextMenu([&](GlassMenu* menu) {
+      QAction* picture = pictureAction(menu);
+      QVERIFY(picture->isEnabled());
+      QCOMPARE(picture->text(), QStringLiteral("Picture\t16:9"));
+      QMenu* sub = picture->menu();
+      emit sub->aboutToShow();
+      const auto before = sub->findChildren<QObject*>().size();
+      emit sub->aboutToShow();
+      QCOMPARE(sub->findChildren<QObject*>().size(), before);
+      QStringList checked;
+      for (QAction* a : sub->actions()) {
+        if (a->isChecked()) checked << a->text();
+      }
+      QCOMPARE(checked, QStringList("16:9"));
+      auto* zoom = sub->findChild<chobi::MenuStepper*>();
+      emit zoom->stepped(1);
+      emit zoom->stepped(1);
+      QCOMPARE(zoom->value(), QStringLiteral("120%"));
+      sub->actions().at(0)->trigger();
+    });
+    QCOMPARE(engine->s.zoom, 1.2);
+    QVERIFY(engine->s.fillScreen);
   }
 
   void contextMenuOffersTheNeighboursOfAFile() {
@@ -310,7 +428,7 @@ class LookTest : public QObject {
     QTest::mousePress(audio, Qt::LeftButton);
     auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 2);
+    QCOMPARE(menu->actions().size(), 5);  // two tracks, a line, volume boost, night mode
     const int barTop = audio->parentWidget()->mapToGlobal(QPoint(0, 0)).y();
     QVERIFY(menu->geometry().bottom() < barTop);
     menu->actions().at(1)->trigger();
@@ -384,6 +502,70 @@ class LookTest : public QObject {
     QCOMPARE(QApplication::activePopupWidget(), menu);
     QTest::keyClick(size, Qt::Key_Escape);
     QVERIFY(!QApplication::activePopupWidget());
+  }
+
+  void audioMenuHasVolumeBoostAndNightMode() {
+    play();
+    engine->setVolumeBoost(9);
+    const auto open = [&] {
+      QTest::mousePress(button(QStringLiteral("Audio track (A)")), Qt::LeftButton);
+      return qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+    };
+    GlassMenu* menu = open();
+    QVERIFY(menu);
+    auto* boost = menu->findChild<chobi::MenuStepper*>();
+    QVERIFY(boost && boost->isEnabled());
+    QCOMPARE(boost->value(), QStringLiteral("+9 dB"));
+    QCOMPARE(layoutProblem(boost), QString());
+    while (!boost->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(boost, Qt::Key_Right);
+    QTest::keyClick(boost, Qt::Key_Right);
+    QCOMPARE(boost->value(), QStringLiteral("+12 dB"));
+    QCOMPARE(engine->s.volumeBoost, 12.0);
+    QTest::keyClick(boost, Qt::Key_Return);
+    QCOMPARE(boost->value(), QStringLiteral("Off"));
+    QCOMPARE(QApplication::activePopupWidget(), menu);  // still open
+
+    QAction* night = menu->actions().last();
+    QCOMPARE(night->text(), QStringLiteral("Night mode\tD"));
+    QVERIFY(night->isCheckable() && !night->isChecked());
+    night->trigger();
+    QVERIFY(engine->s.nightMode);
+    menu->close();
+    QTest::qWait(120);
+    menu = open();
+    QVERIFY(menu);
+    QVERIFY(menu->actions().last()->isChecked());
+    QVERIFY(menu->actions().at(0)->isChecked());  // the track, too
+    menu->close();
+
+    QTest::qWait(120);
+    engine->t.clear();  // nothing to choose from, but the rest is for every video
+    menu = open();
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 4);
+    QVERIFY(menu->findChild<chobi::MenuStepper*>()->isEnabled());
+    menu->close();
+  }
+
+  void speedMenuShowsTheKeys() {
+    engine->setSpeed(1.5);
+    QTest::mousePress(button(QStringLiteral("Playback speed")), Qt::LeftButton);
+    auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+    QVERIFY(menu);
+    const auto texts = [menu] {
+      QStringList out;
+      for (QAction* a : menu->actions()) out << a->text().remove(QChar(0x00D7));
+      return out;
+    };
+    QCOMPARE(texts(), (QStringList{"0.5", "0.75", "1\t\\", "1.25\t[", "1.5", "1.75\t]", "2"}));
+    engine->setSpeed(0.75);
+    emit menu->aboutToShow();
+    QCOMPARE(texts(), (QStringList{"0.5\t[", "0.75", "1\t]  \\", "1.25", "1.5", "1.75", "2"}));
+    engine->setSpeed(2);  // no faster one
+    emit menu->aboutToShow();
+    QCOMPARE(texts().last(), QStringLiteral("2"));
+    menu->close();
   }
 
   void subtitleMenuWithoutSubtitlesHasNothingToAdjust() {

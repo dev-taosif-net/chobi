@@ -15,8 +15,13 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
 | `test_language`, `test_track_label` | Language-tag parsing and comparison (`hi`, `hin`, `hi-IN`), labels with missing metadata |
 | `test_audio_choice` | Remembered audio language: which picks count, when a pick may carry over to the next file, never a commentary |
-| `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1→v2 file migration, file format, time display, time left (played + left = total) |
+| `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1/v2→v3 file migration, file format, time display, time left (played + left = total) |
 | `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), audio language remembered when picked (key and menu) and kept by untagged tracks, commentaries and other windows, the screen kept on only while playing, settings file round trip, settings dialog, next/previous video, next-episode countdown and everything that stops it, subtitle delay and size keys and menu, size remembered |
+| `test_continue_watching` | Start screen list: order, limit, missing/replaced/unplugged videos, click opens at the position, × forgets one, forget all, the setting, never shown when a video is given, stuck drives, errors, every window size from 360x220, wheel/keys/drop |
+| `test_chapter`, `test_now_playing` | Which chapter comes next or before; what the desktop is told about the video, and when |
+| `test_media_controls` | Linux: MPRIS through a client's own connection on a private bus (properties, methods, signals, name taken, slow or no bus). Windows: the controls come and go safely |
+| `test_media_session` | Media keys and controls with the real window and a fake desktop; no key press counts twice |
+| `test_mini_player`, `test_picture_fit`, `test_screenshot_name` | Where the mini player goes and how large it is; aspect ratios and what fill screen and zoom cut off; file names that are safe everywhere |
 | `test_seek_slider` | A click seeks exactly once, a drag scrubs by keyframe, the time under the mouse is what a click there seeks to |
 | `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
 | `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
@@ -63,7 +68,51 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] In the smallest window the notice fits above the controls
 - [ ] On a slow network share, the window stays responsive while N looks for the next video
 
+**Continue watching**
+- [ ] Watch two videos for over 30 s each, close, open Chobi from the app menu: both are listed, newest
+      first; a click continues at the right place
+- [ ] The × removes one; "Forget saved positions" empties the list at once
+- [ ] Double-click a video in the file manager: the list never flashes up
+- [ ] With an unfinished video on an offline network share: the window opens and closes at once, and
+      the other videos are listed
+
+**Media keys** (GNOME, KDE Plasma, Windows 10/11)
+- [ ] Play/pause key with Chobi in front: exactly one toggle. The same with another window in front,
+      and with Chobi minimized
+- [ ] Next, previous and stop keys; headphone buttons
+- [ ] The desktop's media panel shows title, status and position; pause, skip and seek there work
+- [ ] At the end of a video the panel shows it paused, and play starts it over
+- [ ] Closing Chobi removes it from the panel
+
+**Chapters and repeating a section**
+- [ ] A film with chapters: marks, names over the seek bar and the Chapters menu match the film
+- [ ] Ctrl+→ three times quickly lands three chapters on; Ctrl+← goes to the start of the chapter,
+      again to the one before
+- [ ] L, wait, L: the section repeats and shows on the seek bar. Click past it: playback goes on
+- [ ] L near the end of an episode and again during the countdown: it repeats, no next episode
+
+**Picture and window** (Windows first)
+- [ ] T in a normal, a maximized and a fullscreen window: no black flash, Chobi stays above others; T
+      again ends it
+- [ ] I from a normal, a maximized and a fullscreen window: the mini player sits in the corner above
+      the taskbar; I, F and a double-click each bring back what was before
+- [ ] In the mini player: minimize and restore, next video of another shape, close. Again on a second
+      monitor with different scaling
+- [ ] W with a 21:9 film on a 16:9 screen and the other way round, with SRT, ASS and PGS subtitles,
+      in and out of fullscreen
+- [ ] Aspect ratio and zoom go back to normal with the next video; fill screen stays
+- [ ] C several times quickly, on a film with a Bangla name, on a 10-bit film and on a stream; quit
+      right after C
+- [ ] With `Pictures/Chobi` read-only, C says that it could not save
+
+**Sound and speed**
+- [ ] A 5.1 film on stereo speakers: D during dialogue and during an explosion makes no gap, jump or
+      distortion, also with +12 dB
+- [ ] Restart Chobi: night mode is still on, the boost is off
+- [ ] `[`, `]` and `\` on your keyboard layout
+
 **Tracks and subtitles**
+- [ ] A film with a `Subs` folder, and an episode with `Subs/<episode>/`, also from a network share
 - [ ] Multi-audio MKV: menu lists language, codec, channels; switching keeps position
 - [ ] Dual-audio film: pick the second language, open another dual-audio film: it starts in that
       language. Restart Chobi and open a third: same. A film without that language has sound too
@@ -106,7 +155,7 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 
 **UI**
 - [ ] Controls auto-hide after about 2.5 s of playback without mouse movement, cursor hides; any mouse
-      movement brings them back; paused = always visible
+      movement brings them back. Paused: the same in fullscreen, always visible in a window
 - [ ] "Loading…" only appears for slow opens (network/slow disk), never as a flash
 - [ ] Press and drag on the picture moves the window (windowed and maximized); a click or a
       double-click (fullscreen) does not move it; dragging on the control bar does not move it

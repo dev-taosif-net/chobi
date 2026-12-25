@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QMargins>
 #include <QTimer>
 #include <QWidget>
 
@@ -15,21 +16,26 @@
 #include "core/PlaybackController.h"
 
 class QMenu;
+class QThreadPool;
 
 namespace chobi {
 
+class ContinueList;
 class ControlsBar;
 class FullscreenTransition;
 class GlassLabel;
 class GlassMenu;
 class GlassTracker;
 class InstanceServer;
+class MediaControls;
+class MediaSession;
 class NextEpisodeBar;
 class PlayerEngine;
 class ResumeService;
 class SettingsStore;
 class StageView;
 class TitleBar;
+class UnfinishedVideos;
 class UpdateBar;
 class Updater;
 class WakeLock;
@@ -47,6 +53,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
     InstanceServer* instance = nullptr;            // null: other launches open their own window
     WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
     int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
+    MediaControls* mediaControls = nullptr;  // null: media keys work only with the focus
+    QString screenshotFolder = {};  // "": Chobi in the user's Pictures folder
   };
 
   // `videoSurface` becomes a child of the window.
@@ -75,6 +83,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void showMessage(const std::string& text) override;
   void showPosition() override;
   void rememberAudioLanguage(const std::string& language) override;
+  void takeScreenshot() override;
+  bool canStayOnTop() const override;
+  bool isAlwaysOnTop() const override { return onTop_; }
+  void setAlwaysOnTop(bool onTop) override;
+  bool isMiniPlayer() const override { return mini_; }
+  void setMiniPlayer(bool mini) override;
 
   // Introspection for tests.
   QString currentLocation() const { return currentLocation_; }
@@ -112,8 +126,19 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildAudioMenu();
   void rebuildSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
+  void addSoundControls();  // volume boost and night mode
+  void rebuildChapterMenu();
+  void onChaptersChanged();
+  void onScreenshotFinished(const QString& path, bool saved);
+  void enterMiniPlayer();
+  void leaveMiniPlayer();
+  void rememberFrame();
+  QRect miniPlayerArea();        // for the contents: the frame fits around it
+  void fitMiniPlayer();          // to the shape of the video now playing
   void rebuildSpeedMenu();
+  void rebuildPictureMenu();
   void lookUp(std::function<std::function<void()>()> job);
+  void lookUp(QThreadPool& pool, std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
   void onFolderListed(quint64 generation, const FolderListing& listing);
@@ -121,16 +146,20 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void lookForNextEpisode();
   void stopNextEpisode();
   void layoutNextEpisode();
+  bool canOfferUnfinished() const;
+  void offerUnfinished();
+  void layoutContinueList();
   void onFileLoaded();
   void onFileFailed(const QString& message);
   void openFileDialog();
   void openSubtitleDialog();
   void loadSubtitleFile(const QString& path);
   void saveResumePosition();
-  void saveSession();  // resume position, volume and subtitle size, written off the UI thread
+  void saveSession();  // resume position, volume, subtitle size and night mode, written off the UI thread
   void persistSettings();
   void showControls();
   void maybeHideControls();
+  bool controlsMayHide() const;
   void updateFullscreenControls();
   void setTitleBarVisible(bool visible);
   void setOsdText(const QString& text);
@@ -142,8 +171,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
   int edgeInset() const;  // between the floating bars and the window's edge
   void updateSubtitleFloor();
   std::unique_ptr<GlassMenu> buildContextMenu();
+  void connectMediaControls();
+  void updateMediaSession(const QString& title);
+  void triggerFromDesktop(core::Action action);
   void connectUpdater();
   void checkForUpdates(bool userInitiated);
+  void sayWhatUpdateBarHides();
   void restartIntoUpdate(const QString& executable);
   void quitForInstaller();
   void repeatSeek();
@@ -164,6 +197,11 @@ class MainWindow final : public QWidget, public core::IWindowController {
   InstanceServer* instance_;
   UpdateBar* updateBar_ = nullptr;
   NextEpisodeBar* nextBar_;
+  UnfinishedVideos* unfinished_;
+  ContinueList* continueList_;  // the above, while there is nothing else to show
+  QElapsedTimer listClicked_;
+  MediaControls* mediaControls_;
+  MediaSession* mediaSession_ = nullptr;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
@@ -173,6 +211,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   GlassMenu* audioMenu_;
   GlassMenu* subtitleMenu_;
   GlassMenu* speedMenu_;
+  GlassMenu* chapterMenu_;  // in the context menu only
+  GlassMenu* pictureMenu_;
   QTimer hideTimer_;
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;
@@ -197,12 +237,24 @@ class MainWindow final : public QWidget, public core::IWindowController {
   QString displayName_;
   std::string resumeKey_;
   QString resumePath_;
+  bool positionKnown_ = false;  // the engine reported one for this video
   std::vector<ExternalSubtitle> pendingSubtitles_;
   QString lastError_;
   QString lastDirectory_;
   FullscreenTransition* fullscreenTransition_;
   QSize contentSize_;  // invalid: the window's
   bool wasMaximized_ = false;
+  bool onTop_ = false;
+  bool mini_ = false;
+  bool updateBarWaits_ = false;  // hidden while mini
+  double miniAspect_ = 0;  // the video's shape the mini player has now
+  QSize miniSize_;  // to go back to once; empty: nothing to do
+  struct {
+    QRect geometry;  // of the contents, neither maximized nor fullscreen
+    bool maximized = false, fullscreen = false, onTop = false;
+  } beforeMini_;
+  QMargins frame_;  // the window's title bar and borders
+  QString screenshotFolder_;
   bool sessionSaved_ = false;
   QString restartPath_;  // updated AppImage waiting for "Restart now"
   bool firstFramePending_ = false;

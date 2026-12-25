@@ -6,6 +6,50 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **Continue watching.** Open Chobi without a video and it lists the ones you haven't finished, with
+  how much is left. Click one to go on where you stopped, or the × to take it off the list and
+  forget its position. Settings can turn the list off.
+- **Media keys.** Play/pause, stop, next and previous on keyboards and headphones work, also while
+  another window is in front. The desktop's own media controls show what is playing and can pause,
+  skip and seek: the media panel on Windows, and GNOME, KDE Plasma and others on Linux.
+- **Chapters.** Marks on the seek bar, the chapter's name when you point at it, a Chapters list in
+  the right-click menu, and Ctrl+→ and Ctrl+← for the next and previous chapter.
+- **Repeat a section.** Press L where it starts and L again where it ends; L once more stops it.
+- **Subtitles in a `Subs`, `Subtitles` or `Sub` folder** next to the video are found, including
+  `2_English.srt` and a folder for each episode.
+- **Fill screen (W)** cuts off the edges of the picture to get rid of black bars, for example with a
+  wide film on a wide monitor. Subtitles stay visible.
+- **A Picture menu** with other aspect ratios and zoom up to 300%. Both go back to normal with the
+  next video.
+- **Screenshots (C)** save the picture, with its subtitles, in the Chobi folder in your Pictures.
+- **Mini player (I):** a small window in the corner of the screen. I, F or a double-click go back.
+- **Always on top (T)** keeps Chobi above other windows (not on Wayland, which doesn't allow it).
+- **Night mode (D):** quiet dialogue louder, loud scenes quieter. Chobi remembers it.
+- **Volume boost** in the audio menu: up to +12 dB for quiet films, until you close Chobi.
+- **Speed keys:** `[` slower, `]` faster, `\` normal.
+
+### Changed
+- **The bars also go away in fullscreen while a video is paused,** 2.5 seconds after the last mouse
+  movement. Move the mouse to bring them back.
+- Menus taller than the screen scroll instead of splitting into columns.
+- Going back to 0.6 or older after this version forgets the saved positions: older versions can't
+  read the new file.
+
+### Fixed
+- Closing Chobi, or switching to another video, right after opening one no longer forgets where you
+  had stopped.
+- Skipping quickly through videos no longer loses or mixes up where you had stopped, and a broken
+  file you already left no longer disturbs the next one.
+- "Load subtitle file…" stops the countdown to the next episode, so the subtitles go to the right one.
+- Subtitle files named after more languages are found, such as `Movie.Croatian.srt`.
+- In a live stream the arrow keys no longer stop working after a jump the stream refuses.
+- An offline network drive can no longer keep Chobi from opening a video on computers with one
+  processor core.
+- The icon of a menu entry that is off no longer looks as if it were on.
+- The title no longer shows the previous video's name while the next one is opening, and an error of
+  the previous video no longer counts as one of the next.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

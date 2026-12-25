@@ -48,20 +48,10 @@ constexpr Pair kIso6392[] = {
     {"tur", "tr"}, {"ukr", "uk"}, {"urd", "ur"}, {"uzb", "uz"}, {"vie", "vi"}, {"wel", "cy"},
     {"xho", "xh"}, {"yor", "yo"}, {"zho", "zh"}, {"zul", "zu"}};
 
-// English names commonly used in subtitle filenames ("Movie.English.srt").
-constexpr Pair kNames[] = {
-    {"arabic", "ar"},     {"bangla", "bn"},     {"bengali", "bn"},    {"chinese", "zh"},
-    {"czech", "cs"},      {"danish", "da"},     {"dutch", "nl"},      {"english", "en"},
-    {"farsi", "fa"},      {"finnish", "fi"},    {"french", "fr"},     {"german", "de"},
-    {"greek", "el"},      {"gujarati", "gu"},   {"hebrew", "he"},     {"hindi", "hi"},
-    {"hungarian", "hu"},  {"indonesian", "id"}, {"italian", "it"},    {"japanese", "ja"},
-    {"kannada", "kn"},    {"korean", "ko"},     {"malay", "ms"},      {"malayalam", "ml"},
-    {"marathi", "mr"},    {"nepali", "ne"},     {"norwegian", "no"},  {"persian", "fa"},
-    {"polish", "pl"},     {"portuguese", "pt"}, {"punjabi", "pa"},    {"romanian", "ro"},
-    {"russian", "ru"},    {"sinhala", "si"},    {"spanish", "es"},    {"swedish", "sv"},
-    {"tamil", "ta"},      {"telugu", "te"},     {"thai", "th"},       {"turkish", "tr"},
-    {"ukrainian", "uk"},  {"urdu", "ur"},       {"vietnamese", "vi"}};
+// Other English names for the languages below.
+constexpr Pair kOtherNames[] = {{"bengali", "bn"}, {"farsi", "fa"}, {"filipino", "tl"}};
 
+// These are also what subtitle files are called ("Movie.English.srt").
 constexpr Pair kDisplayNames[] = {
     {"ar", "Arabic"},     {"as", "Assamese"},   {"bg", "Bulgarian"}, {"bn", "Bangla"},
     {"ca", "Catalan"},    {"cs", "Czech"},      {"da", "Danish"},    {"de", "German"},
@@ -77,7 +67,11 @@ constexpr Pair kDisplayNames[] = {
     {"ru", "Russian"},    {"si", "Sinhala"},    {"sk", "Slovak"},    {"sl", "Slovenian"},
     {"sr", "Serbian"},    {"sv", "Swedish"},    {"ta", "Tamil"},     {"te", "Telugu"},
     {"th", "Thai"},       {"tl", "Tagalog"},    {"tr", "Turkish"},   {"uk", "Ukrainian"},
-    {"ur", "Urdu"},       {"vi", "Vietnamese"}, {"zh", "Chinese"}};
+    {"ur", "Urdu"},       {"vi", "Vietnamese"}, {"zh", "Chinese"},
+    {"af", "Afrikaans"},  {"az", "Azerbaijani"}, {"be", "Belarusian"}, {"bs", "Bosnian"},
+    {"cy", "Welsh"},      {"ga", "Irish"},      {"hy", "Armenian"},  {"ka", "Georgian"},
+    {"kk", "Kazakh"},     {"lo", "Lao"},        {"mk", "Macedonian"}, {"mn", "Mongolian"},
+    {"sq", "Albanian"},   {"sw", "Swahili"},    {"uz", "Uzbek"}};
 
 template <std::size_t N>
 std::string_view lookup(const Pair (&table)[N], std::string_view key) {
@@ -110,6 +104,13 @@ std::string primaryCode(std::string_view lower) {
   return {};
 }
 
+std::string_view codeOfName(std::string_view lower) {
+  for (const auto& [code, name] : kDisplayNames) {
+    if (toLowerAscii(name) == lower) return code;
+  }
+  return lookup(kOtherNames, lower);
+}
+
 }  // namespace
 
 std::string toLowerAscii(std::string_view s) {
@@ -125,7 +126,7 @@ bool parseLanguageTag(std::string_view token, LanguageTag* out) {
   if (lower.empty() || lower.size() > 16) return false;
 
   // Whole-word English names never carry subtags.
-  if (std::string_view name = lookup(kNames, lower); !name.empty()) {
+  if (std::string_view name = codeOfName(lower); !name.empty()) {
     if (out) *out = {std::string(name), std::string(name)};
     return true;
   }

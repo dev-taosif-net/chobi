@@ -311,6 +311,15 @@ class UpdaterTest : public QObject {
     u.check(true);
     QVERIFY(available.wait(5000));
     QTRY_VERIFY(window.updateBarText().contains("0.3.0"));
+
+    // The mini player is too small for it.
+    window.setMiniPlayer(true);
+    QCOMPARE(window.updateBarText(), QString());
+    u.check(true);
+    QVERIFY(available.wait(5000));
+    QTRY_VERIFY(window.osdText().contains("0.3.0"));  // so it says it like this
+    window.setMiniPlayer(false);
+    QTRY_VERIFY(window.updateBarText().contains("0.3.0"));
   }
 };
 

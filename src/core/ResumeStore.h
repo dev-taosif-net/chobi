@@ -27,6 +27,7 @@ class ResumeStore {
     std::string path;        // UTF-8, last place the file was played from ("" if unknown)
     double position = 0;     // seconds
     std::int64_t updatedAt = 0;  // Unix seconds of the last save
+    double duration = 0;         // seconds, 0 if unknown
   };
 
   explicit ResumeStore(std::size_t capacity = kDefaultCapacity);
@@ -35,8 +36,9 @@ class ResumeStore {
   static bool shouldRemember(double position, double duration);
 
   // Text format, one entry per line, oldest first:
-  //   "chobi-resume 2" header, then "<seconds>\t<updatedAt>\t<key>\t<path>".
-  // Version 1 files (no time, no path) are migrated with updatedAt = now.
+  //   "chobi-resume 3" header, then "<seconds>\t<updatedAt>\t<key>\t<path>\t<duration>".
+  // Older files are migrated: version 2 has no duration, version 1 also no time (updatedAt = now)
+  // and no path.
   void parse(std::string_view text, std::int64_t now);
   std::string serialize() const;
 
@@ -46,6 +48,9 @@ class ResumeStore {
   // forgets the entry.
   void record(std::string_view key, std::string_view path, double position, double duration,
               std::int64_t now);
+  // What can be offered to continue with, newest first: neither expired nor watched to the end,
+  // and it is known where the file was.
+  std::vector<Entry> unfinished(std::int64_t now) const;
   void remove(std::string_view key);
   bool pruneExpired(std::int64_t now);  // true if anything was removed
 

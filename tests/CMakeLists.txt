@@ -15,13 +15,16 @@ function(chobi_add_test name)
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t awake audio_choice episodes language subtitle_finder keymap playback_controller resume_store
-          time_format track_label version)
+foreach(t awake audio_choice chapter episodes language subtitle_finder keymap mini_player now_playing
+          picture_fit playback_controller resume_store screenshot_name time_format track_label version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
 
 # UI test: real MainWindow, fake engine, offscreen platform.
 chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h
+  LIBS chobi_app LABELS ui)
+
+chobi_add_test(test_continue_watching SOURCES ui/test_continue_watching.cpp ui/FakeEngine.h
   LIBS chobi_app LABELS ui)
 
 chobi_add_test(test_seek_slider SOURCES ui/test_seek_slider.cpp LIBS chobi_app LABELS ui)
@@ -48,6 +51,12 @@ if(CHOBI_DBUS_RUN_SESSION AND NOT WIN32)
 endif()
 chobi_add_test(test_wake_lock SOURCES ui/test_wake_lock.cpp LIBS chobi_app LABELS ui
   WRAPPER ${private_bus})
+
+chobi_add_test(test_media_controls SOURCES ui/test_media_controls.cpp LIBS chobi_app LABELS ui
+  WRAPPER ${private_bus})
+
+chobi_add_test(test_media_session SOURCES ui/test_media_session.cpp ui/FakeEngine.h
+  ui/FakeMediaControls.h LIBS chobi_app LABELS ui)
 
 # Integration tests: real libmpv (headless) on generated media.
 find_program(CHOBI_BASH bash)

@@ -22,12 +22,18 @@ class FakeEngine final : public chobi::PlayerEngine {
   std::vector<Opened> opened;
   std::vector<double> seeks;
   int subtitleFloor = 100;
+  double aspect = 0;
   std::string audioLanguage;
+  std::vector<chobi::core::Chapter> c;
+  std::vector<std::string> screenshots;  // answer with emit screenshotFinished()
 
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
     opened.push_back({location, start, std::move(subs)});
     setSubtitleDelay(0);
+    setLoop(-1, -1);
+    setAspectRatio(0);
+    setZoom(1);
   }
   void stop() override {
     s.loaded = false;
@@ -81,9 +87,37 @@ class FakeEngine final : public chobi::PlayerEngine {
     emit subtitleScaleChanged(v);
   }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
+  void setLoop(double start, double end) override {
+    s.loopStart = start;
+    s.loopEnd = end;
+    emit loopChanged(start, end);
+  }
+  void setFillScreen(bool v) override {
+    s.fillScreen = v;
+    emit fillScreenChanged(v);
+  }
+  void setAspectRatio(double v) override {
+    s.aspectRatio = v;
+    emit aspectRatioChanged(v);
+  }
+  void setZoom(double v) override {
+    s.zoom = v;
+    emit zoomChanged(v);
+  }
+  void setVolumeBoost(double v) override {
+    s.volumeBoost = v;
+    emit volumeBoostChanged(v);
+  }
+  void setNightMode(bool v) override {
+    s.nightMode = v;
+    emit nightModeChanged(v);
+  }
+  void takeScreenshot(const std::string& path) override { screenshots.push_back(path); }
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }
+  double videoAspect() const override { return aspect; }
   const chobi::core::PlaybackState& state() const override { return s; }
   const std::vector<chobi::core::Track>& tracks() const override { return t; }
+  const std::vector<chobi::core::Chapter>& chapters() const override { return c; }
 
   // Test helper: pretend the last opened file finished loading.
   void finishLoading(double duration) {

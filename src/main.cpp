@@ -18,6 +18,7 @@
 #include "app/Background.h"
 #include "app/Bench.h"
 #include "app/MainWindow.h"
+#include "app/MediaControls.h"
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
 #include "app/Settings.h"
@@ -196,18 +197,21 @@ int main(int argc, char* argv[]) {
   auto resume = std::make_shared<chobi::ResumeService>(dataDir + QStringLiteral("/resume.tsv"));
   // Drop saved positions of videos deleted since the last run (expired ones go on load).
   chobi::Updater updater(chobi::Updater::defaultConfig());
-  chobi::background::lookups().start([resume, downloads = updater.downloadDir()] {
+  chobi::background::checks().start([resume, downloads = updater.downloadDir()] {
     resume->pruneDeletedVideos();
     chobi::Updater::removeOldDownloads(downloads);
   });
   const std::unique_ptr<chobi::WakeLock> wakeLock = chobi::WakeLock::create();
+  const std::unique_ptr<chobi::MediaControls> mediaControls = chobi::MediaControls::create();
 
   int rc = 0;
   {
     auto* video = new chobi::MpvVideoWidget(engine.get());
-    chobi::MainWindow window(engine.get(), video,
-                             {resume, settingsStore, settings, languages, &updater,
-                              instance.isListening() ? &instance : nullptr, wakeLock.get()});
+    chobi::MainWindow::Services services{
+        resume, settingsStore, settings, languages, &updater,
+        instance.isListening() ? &instance : nullptr, wakeLock.get()};
+    services.mediaControls = mediaControls.get();
+    chobi::MainWindow window(engine.get(), video, services);
 
     QObject::connect(engine.get(), &chobi::PlayerEngine::playbackRestarted, &window,
                      [&audio] { audio.release(); });

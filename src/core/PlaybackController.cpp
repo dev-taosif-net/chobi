@@ -6,6 +6,10 @@
 #include <vector>
 
 #include "core/AudioChoice.h"
+#include "core/Chapter.h"
+#include "core/PictureFit.h"
+#include "core/PlaybackSpeed.h"
+#include "core/TimeFormat.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -48,6 +52,16 @@ double clampSubtitleScale(double scale) {
   return std::clamp(scale, kMinSubtitleScale, kMaxSubtitleScale);
 }
 
+double clampVolumeBoost(double decibels) {
+  if (!std::isfinite(decibels)) return 0;
+  return std::clamp(decibels, 0.0, kMaxVolumeBoost);
+}
+
+double clampZoom(double zoom) {
+  if (!std::isfinite(zoom)) return 1;
+  return std::clamp(zoom, 1.0, kMaxZoom);
+}
+
 PlaybackController::PlaybackController(IPlayerEngine& engine, IWindowController& window)
     : engine_(engine), window_(window) {}
 
@@ -71,6 +85,24 @@ void PlaybackController::trigger(Action action) {
     case Action::NextFile: window_.requestAdjacentFile(true); break;
     case Action::PreviousFile: window_.requestAdjacentFile(false); break;
     case Action::Quit: window_.requestQuit(); break;
+    // chapters and loop
+    case Action::NextChapter: nextChapter(); break;
+    case Action::PreviousChapter: previousChapter(); break;
+    case Action::LoopSection: cycleLoop(); break;
+    // speed and sound
+    case Action::Slower: setSpeed(slowerSpeed(engine_.state().speed)); break;
+    case Action::Faster: setSpeed(fasterSpeed(engine_.state().speed)); break;
+    case Action::NormalSpeed: setSpeed(1); break;
+    case Action::ToggleNightMode: toggleNightMode(); break;
+    // picture and window
+    case Action::ToggleFillScreen: toggleFillScreen(); break;
+    case Action::TakeScreenshot: takeScreenshot(); break;
+    case Action::ToggleAlwaysOnTop: toggleAlwaysOnTop(); break;
+    case Action::ToggleMiniPlayer: toggleMiniPlayer(); break;
+    // media keys and the desktop's media controls
+    case Action::Play: play(); break;
+    case Action::Pause: pause(); break;
+    case Action::Stop: stop(); break;
     case Action::None: break;
   }
 }
@@ -78,23 +110,124 @@ void PlaybackController::trigger(Action action) {
 void PlaybackController::seekBy(double delta) {
   const PlaybackState& s = engine_.state();
   if (!s.loaded) return;
-  const double base = pendingSeek_.value_or(s.position);
+  const double base = playhead();
   const double target = clampSeekTarget(base, delta, s.duration);
   if (std::fabs(target - base) < kEpsilon) return;  // already at a boundary
   // Never an exact seek here: those decode from the previous keyframe up to the target, which
   // made every press lag on real movies. This is what stock mpv's arrow keys do.
   engine_.seekRelative(target - base);
-  pendingSeek_ = target;
+  expectSeek(target);
   window_.showPosition();
 }
 
 void PlaybackController::seekTo(double seconds) {
+  if (!engine_.state().loaded) return;
+  jumpTo(seconds);
+  window_.showPosition();
+}
+
+double PlaybackController::playhead() const {
+  return pendingSeek_.value_or(engine_.state().position);
+}
+
+void PlaybackController::jumpTo(double seconds) {
+  const double target = clampSeekTarget(seconds, 0, engine_.state().duration);
+  engine_.seekAbsolute(target, true);
+  expectSeek(target);
+}
+
+// In a stream the player may refuse to go there and never says so. Waiting for it would leave the
+// seek keys counting from a place that was never reached.
+void PlaybackController::expectSeek(double target) {
+  if (engine_.state().seekable) pendingSeek_ = target;
+}
+
+void PlaybackController::nextChapter() {
   const PlaybackState& s = engine_.state();
   if (!s.loaded) return;
-  const double target = clampSeekTarget(seconds, 0, s.duration);
-  engine_.seekAbsolute(target, true);
-  pendingSeek_ = target;
-  window_.showPosition();
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (chapters.empty()) {
+    window_.showMessage("No chapters");
+    return;
+  }
+  const std::optional<std::size_t> next = chapterAfter(chapters, playhead());
+  // Some files mark their very end too: going there would only end the video.
+  if (!next || (s.duration > 0 && chapters[*next].start >= s.duration - kNearEndSeconds)) {
+    window_.showMessage("This is the last chapter");
+    return;
+  }
+  goToChapter(*next);
+}
+
+void PlaybackController::previousChapter() {
+  if (!engine_.state().loaded) return;
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (chapters.empty()) {
+    window_.showMessage("No chapters");
+    return;
+  }
+  const std::optional<std::size_t> current = chapterAt(chapters, playhead());
+  if (!current) {  // before the first one
+    seekTo(0);
+    return;
+  }
+  if (playhead() - chapters[*current].start >= kChapterRestartSeconds) {
+    goToChapter(*current);
+  } else if (const auto before = chapterBefore(chapters, *current)) {
+    goToChapter(*before);
+  } else if (chapters[*current].start < kChapterRestartSeconds) {
+    goToChapter(*current);  // the first one, from its start again
+  } else {
+    seekTo(0);
+  }
+}
+
+void PlaybackController::goToChapter(std::size_t index) {
+  const std::vector<Chapter>& chapters = engine_.chapters();
+  if (!engine_.state().loaded || index >= chapters.size()) return;
+  jumpTo(chapters[index].start);
+  window_.showMessage(chapterName(chapters, index));
+}
+
+void PlaybackController::cycleLoop() {
+  const PlaybackState& s = engine_.state();
+  if (!s.loaded) return;
+  if (s.loopStart >= 0 && s.loopEnd >= 0) {
+    engine_.setLoop(-1, -1);
+    window_.showMessage("Repeat off");
+    return;
+  }
+  // mpv would get stuck at the end of the section, trying to go back over and over.
+  if (!s.seekable || s.duration <= 0) {
+    window_.showMessage("This stream can't repeat a section");
+    return;
+  }
+  const bool hours = s.duration >= 3600;
+  const double here = clampSeekTarget(playhead(), 0, s.duration);
+  if (s.loopStart < 0) {
+    engine_.setLoop(here, -1);
+    window_.showMessage("Repeat from " + formatTime(here, hours) + ". Press L again at the end");
+    return;
+  }
+  const double start = std::min(here, s.loopStart);
+  double end = std::max(here, s.loopStart);
+  // The last frame starts a little before the end. A section up to there has to include the very
+  // end, or seeking there would leave it and end the video.
+  if ((s.eofReached && here >= s.loopStart) || end > s.duration - kNearEndSeconds) {
+    end = s.duration;
+  }
+  if (end - start < kMinLoopSeconds) {
+    window_.showMessage("Too short to repeat: at least 1 second");
+    return;
+  }
+  const bool ended = s.eofReached && s.paused;
+  engine_.setLoop(start, end);
+  // Not only to show what was set: mpv repeats nothing while playback is already past the end,
+  // and by now it is.
+  jumpTo(start);
+  if (ended) engine_.setPaused(false);  // paused by the end, not by the user
+  window_.showMessage("Repeating " + formatTime(start, hours) + " \u2013 " +
+                      formatTime(end, hours));
 }
 
 void PlaybackController::changeVolume(double delta) {
@@ -113,6 +246,20 @@ void PlaybackController::togglePause() {
     return;
   }
   engine_.setPaused(!s.paused);
+}
+
+void PlaybackController::play() {
+  if (engine_.state().paused) togglePause();
+}
+
+void PlaybackController::pause() {
+  const PlaybackState& s = engine_.state();
+  if (s.loaded && !s.paused) engine_.setPaused(true);
+}
+
+void PlaybackController::stop() {
+  pause();
+  if (engine_.state().seekable) seekTo(0);  // a live stream has no start to go back to
 }
 
 void PlaybackController::toggleMute() {
@@ -180,6 +327,31 @@ void PlaybackController::setSubtitleScale(double value) {
   window_.showMessage("Subtitle size " + std::to_string(std::lround(scale * 100)) + "%");
 }
 
+void PlaybackController::setSpeed(double speed) {
+  engine_.setSpeed(speed);
+  window_.showMessage("Speed " + speedText(speed));
+}
+
+void PlaybackController::changeVolumeBoost(double delta) {
+  setVolumeBoost(engine_.state().volumeBoost + delta);
+}
+
+void PlaybackController::resetVolumeBoost() { setVolumeBoost(0); }
+
+void PlaybackController::setVolumeBoost(double decibels) {
+  const double boost = clampVolumeBoost(decibels);
+  engine_.setVolumeBoost(boost);
+  window_.showMessage(boost > 0 ? "Volume boost +" + std::to_string(std::lround(boost)) + " dB"
+                                : "Volume boost off");
+}
+
+void PlaybackController::toggleNightMode() {
+  const bool on = !engine_.state().nightMode;
+  // First the message: the engine may answer that this can't be done.
+  window_.showMessage(on ? "Night mode on" : "Night mode off");
+  engine_.setNightMode(on);
+}
+
 void PlaybackController::cycleAudioTrack() {
   const auto audio = tracksOfType(engine_.tracks(), TrackType::Audio);
   if (audio.empty()) {
@@ -219,7 +391,63 @@ void PlaybackController::pauseAndMinimize() {
   window_.minimize();
 }
 
-void PlaybackController::toggleFullscreen() { window_.setFullscreen(!window_.isFullscreen()); }
+void PlaybackController::toggleFullscreen() {
+  if (window_.isMiniPlayer()) {
+    window_.setMiniPlayer(false);
+  } else {
+    window_.setFullscreen(!window_.isFullscreen());
+  }
+}
+
+bool PlaybackController::hasVideo() {
+  if (engine_.state().loaded && showsVideo(engine_.tracks())) return true;
+  window_.showMessage("No video");
+  return false;
+}
+
+void PlaybackController::toggleFillScreen() {
+  if (!hasVideo()) return;
+  const bool fill = !engine_.state().fillScreen;
+  engine_.setFillScreen(fill);
+  window_.showMessage(fill ? "Fill screen on" : "Fill screen off");
+}
+
+void PlaybackController::setAspectRatio(double ratio) {
+  if (!hasVideo()) return;
+  for (const AspectRatio& a : kAspectRatios) {
+    if (a.value != ratio) continue;
+    engine_.setAspectRatio(ratio);
+    window_.showMessage(ratio > 0 ? std::string("Aspect ratio ") + a.name
+                                  : "Aspect ratio as in the file");
+  }
+}
+
+void PlaybackController::changeZoom(double delta) { setZoom(engine_.state().zoom + delta); }
+
+void PlaybackController::resetZoom() { setZoom(1); }
+
+void PlaybackController::setZoom(double value) {
+  if (!hasVideo()) return;
+  const double zoom = clampZoom(roundToTenth(value));
+  engine_.setZoom(zoom);
+  window_.showMessage("Zoom " + std::to_string(std::lround(zoom * 100)) + "%");
+}
+
+void PlaybackController::takeScreenshot() {
+  if (hasVideo()) window_.takeScreenshot();
+}
+
+void PlaybackController::toggleAlwaysOnTop() {
+  if (!window_.canStayOnTop()) {
+    window_.showMessage("Wayland doesn't allow this, but the desktop's window menu may");
+    return;
+  }
+  const bool onTop = !window_.isAlwaysOnTop();
+  window_.setAlwaysOnTop(onTop);
+  window_.showMessage(onTop ? "Always on top" : "No longer on top");
+}
+
+void PlaybackController::toggleMiniPlayer() { window_.setMiniPlayer(!window_.isMiniPlayer()); }
 
 void PlaybackController::onSeekFinished() { pendingSeek_.reset(); }
 

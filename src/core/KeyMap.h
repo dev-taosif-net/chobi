@@ -15,18 +15,33 @@ enum class Key {
   Backspace,
   Plus,  // also '=', the same key without Shift on many layouts
   Minus,
+  BracketLeft,
+  BracketRight,
+  Backslash,
   A,
+  C,
+  D,
   F,
+  I,
+  L,
   M,
   N,
   O,
   P,
   Q,
   S,
+  T,
+  W,
   PageUp,
   PageDown,
   X,
   Z,
+  // On keyboards and headphones.
+  MediaPlayPause,
+  MediaPause,
+  MediaStop,
+  MediaNext,
+  MediaPrevious,
 };
 
 struct KeyModifiers {
@@ -55,6 +70,20 @@ enum class Action {
   OpenFile,
   NextFile,
   PreviousFile,
+  NextChapter,
+  PreviousChapter,
+  LoopSection,  // A, then B, then off
+  Slower,
+  Faster,
+  NormalSpeed,
+  ToggleNightMode,
+  ToggleFillScreen,
+  TakeScreenshot,
+  ToggleAlwaysOnTop,
+  ToggleMiniPlayer,
+  Play,  // unlike TogglePause, leaves a video that plays alone
+  Pause,
+  Stop,  // back to the start, paused; the video stays open
   Quit,
 };
 
@@ -62,6 +91,8 @@ enum class Action {
 // that e.g. Shift+F or Alt+Left never trigger an action by accident. Shift is ignored for + and -:
 // whether typing them needs it depends on the keyboard layout.
 Action actionForKey(Key key, KeyModifiers modifiers);
+
+bool isMediaKey(Key key);
 
 const char* actionName(Action action);
 

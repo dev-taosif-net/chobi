@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "core/Chapter.h"
 #include "core/Track.h"
 
 namespace chobi::core {
@@ -16,12 +17,20 @@ struct PlaybackState {
   bool eofReached = false;
   bool subtitlesVisible = true;
   bool buffering = false;
+  bool seekable = true;  // anywhere, not only in the part of a stream that is still in memory
   double position = 0;  // seconds
   double duration = 0;  // seconds, 0 when unknown (live streams, broken files)
   double volume = 100;  // 0..100
   double speed = 1;
   double subtitleDelay = 0;  // seconds; positive shows subtitles later
   double subtitleScale = 1;  // 1 is the normal size
+  double loopStart = -1;     // section played over and over, seconds; negative: not set
+  double loopEnd = -1;       // it only repeats once both are set
+  bool fillScreen = false;   // cut the picture's edges off instead of showing black bars
+  double aspectRatio = 0;    // width / height forced on the picture; 0: as the file says
+  double zoom = 1;           // 1 is the normal size
+  double volumeBoost = 0;    // dB on top of the volume
+  bool nightMode = false;    // quiet dialogue louder, loud scenes quieter
   std::string mediaTitle;
   std::string hwdec;  // active hardware decoder, "" for software decoding
 };
@@ -43,7 +52,8 @@ class IPlayerEngine {
 
   // Subtitles are bound to this particular load, so rapid file switching can never attach
   // one video's subtitles to another. Playback starts even if the previous video was paused,
-  // and the subtitle delay goes back to 0: it corrected the previous video's subtitles.
+  // and what belonged to the previous video goes back to normal: the subtitle delay, the loop, the
+  // aspect ratio and the zoom.
   virtual void open(const std::string& pathOrUrl, double startSeconds,
                     std::vector<SubtitleFile> subtitles) = 0;
   virtual void stop() = 0;
@@ -67,8 +77,20 @@ class IPlayerEngine {
   virtual void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                                const std::string& language) = 0;
 
+  // Both negative: off. With only `start`, playback goes on normally until there is an end too.
+  virtual void setLoop(double start, double end) = 0;
+  virtual void setFillScreen(bool fill) = 0;      // kept across files
+  virtual void setAspectRatio(double ratio) = 0;  // 0: as the file says
+  virtual void setZoom(double zoom) = 0;
+  virtual void setVolumeBoost(double decibels) = 0;  // kept across files
+  virtual void setNightMode(bool on) = 0;            // kept across files
+  // Saves the picture on show, with its subtitles if they are visible, in the video's own size.
+  // The extension of `path` decides the format. Reports back when the file is written.
+  virtual void takeScreenshot(const std::string& path) = 0;
+
   virtual const PlaybackState& state() const = 0;
   virtual const std::vector<Track>& tracks() const = 0;
+  virtual const std::vector<Chapter>& chapters() const = 0;  // by time; empty: the file has none
 };
 
 }  // namespace chobi::core

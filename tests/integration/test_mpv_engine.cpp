@@ -5,6 +5,8 @@
 
 #include <mpv/client.h>
 
+#include <algorithm>
+#include <array>
 #include <clocale>
 #include <cmath>
 #include <memory>
@@ -14,7 +16,9 @@
 #include <QFile>
 #include <QImage>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include "core/Awake.h"
 #include "engine/MpvEngine.h"
@@ -99,6 +103,62 @@ class MpvEngineTest : public QObject {
     const char* args[] = {"screenshot-to-file", file.constData(), "subtitles", nullptr};
     if (mpv_command(engine->handle(), args) < 0) return {};
     return QImage(QString::fromUtf8(file)).convertToFormat(QImage::Format_RGB32);
+  }
+
+  // A second of sound as it would reach the speakers, over all channels, in dB of full scale.
+  struct Level {
+    double rms = -200, peak = -200;
+  };
+
+  // Plays the file into a WAV file, as fast as it goes, and measures it second by second.
+  std::vector<Level> levels(const QString& path) {
+    QTemporaryDir dir;
+    const QByteArray wav = dir.filePath(QStringLiteral("out.wav")).toUtf8();
+    mpv_set_property_string(engine->handle(), "vid", "no");  // or it would play at normal speed
+    mpv_set_property_string(engine->handle(), "ao", "pcm");
+    mpv_set_property_string(engine->handle(), "ao-pcm-file", wav.constData());
+    std::vector<Level> out;
+    if (!load(path)) return out;
+    if (!QTest::qWaitFor([&] { return engine->state().eofReached; }, 30000)) return out;
+    QSignalSpy ended(engine.get(), &PlayerEngine::fileEnded);
+    engine->stop();
+    if (ended.isEmpty() && !ended.wait(5000)) return out;
+    mpv_set_property_string(engine->handle(), "ao", "null");  // closes the file
+
+    QFile f(QString::fromUtf8(wav));
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    const QByteArray bytes = f.readAll();
+    const qsizetype format = bytes.indexOf("fmt ") + 8, data = bytes.indexOf("data") + 8;
+    if (format < 8 || data < 8) return out;
+    const auto u16 = [&](qsizetype at) { return qFromLittleEndian<quint16>(bytes.constData() + at); };
+    const int channels = u16(format + 2), bits = u16(format + 14);
+    const auto rate = qFromLittleEndian<quint32>(bytes.constData() + format + 4);
+    const auto sample = [&](qsizetype i) -> double {
+      const char* p = bytes.constData() + data + i * bits / 8;
+      return bits == 16 ? qFromLittleEndian<qint16>(p) / 32768.0
+                        : static_cast<double>(qFromLittleEndian<float>(p));
+    };
+    if (bits != 16 && bits != 32) return out;
+    const qsizetype second = static_cast<qsizetype>(rate) * channels;
+    const qsizetype count = (bytes.size() - data) / (bits / 8);
+    for (qsizetype start = 0; start + second <= count; start += second) {
+      double sum = 0, peak = 0;
+      for (qsizetype i = start; i < start + second; ++i) {
+        const double v = sample(i);
+        sum += v * v;
+        peak = std::max(peak, std::fabs(v));
+      }
+      out.push_back({10 * std::log10(sum / static_cast<double>(second) + 1e-20),
+                     20 * std::log10(peak + 1e-10)});
+    }
+    return out;
+  }
+
+  QByteArray mpvText(const char* name) const {
+    char* value = mpv_get_property_string(engine->handle(), name);
+    const QByteArray out(value);
+    mpv_free(value);
+    return out;
   }
 
  private slots:
@@ -367,10 +427,10 @@ class MpvEngineTest : public QObject {
     REQUIRE_FIXTURE("two_subs.mkv");
     REQUIRE_FIXTURE("one_sub.mkv");
     const auto subtitleIn = [this](const char* name) {
-      return load(fixture(name)) &&
-                     QTest::qWaitFor([this] { return selectedOf(engine->tracks(), TrackType::Subtitle); }, 2000)
-                 ? selectedOf(engine->tracks(), TrackType::Subtitle)->id
-                 : std::int64_t{0};
+      if (!load(fixture(name))) return std::int64_t{0};
+      QTest::qWait(300);  // tracks() may still be the file before's
+      const Track* t = selectedOf(engine->tracks(), TrackType::Subtitle);
+      return t ? t->id : std::int64_t{0};
     };
     QCOMPARE(subtitleIn("two_subs.mkv"), std::int64_t{2});  // Bangla
     QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
@@ -378,6 +438,137 @@ class MpvEngineTest : public QObject {
     engine->selectSubtitleTrack(2);
     QTest::qWait(200);
     QCOMPARE(subtitleIn("one_sub.mkv"), std::int64_t{1});
+  }
+
+  void readsChapters() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_COMPARE_WITH_TIMEOUT(engine->chapters().size(), std::size_t{4}, 5000);
+    const auto chapters = engine->chapters();
+    const char* titles[] = {"Intro", u8"সোনার বাংলা", "", "Q&A <b>end</b>"};
+    const double starts[] = {0, 3, 6.5, 9};
+    for (std::size_t i = 0; i < 4; ++i) {
+      QCOMPARE(chapters[i].title, std::string(titles[i]));
+      QVERIFY(chapters[i].start >= 0 && std::fabs(chapters[i].start - starts[i]) < 0.05);
+    }
+  }
+
+  // Never the previous file's: not at the start of the next one, nor later.
+  void chaptersGoWithTheirFile() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    REQUIRE_FIXTURE("chapters.mp4");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    for (int i = 0; i < 6; ++i) {
+      QVERIFY(load(fixture(i % 2 ? "chapters.mkv" : "chapters.mp4")));
+      QTRY_VERIFY_WITH_TIMEOUT(!engine->chapters().empty(), 5000);
+      QObject context;
+      bool switched = false, stale = false;
+      connect(engine.get(), &PlayerEngine::fileStarted, &context, [&] { switched = true; });
+      for (auto signal : {&PlayerEngine::fileStarted, &PlayerEngine::fileLoaded,
+                          &PlayerEngine::chaptersChanged, &PlayerEngine::tracksChanged}) {
+        connect(engine.get(), signal, &context,
+                [&] { stale |= switched && !engine->chapters().empty(); });
+      }
+      QVERIFY(load(fixture("h264_aac.mp4")));
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+      QVERIFY(switched && !stale);
+    }
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_VERIFY_WITH_TIMEOUT(!engine->chapters().empty(), 5000);
+    engine->stop();
+    QTRY_VERIFY_WITH_TIMEOUT(engine->chapters().empty(), 5000);
+  }
+
+  // Seeks and waits: until then a report from before the seek may still arrive. The file must be
+  // playing already, or this would take its start for the end of the seek.
+  bool seekAndWait(double seconds) {
+    QSignalSpy restarted(engine.get(), &PlayerEngine::playbackRestarted);
+    engine->seekAbsolute(seconds, true);
+    return restarted.wait(5000);
+  }
+
+  // Lowest and highest position over the next `rounds` jumps back.
+  std::pair<double, double> watchLoop(int rounds) {
+    double last = engine->state().position, low = last, high = last;
+    QObject context;
+    connect(engine.get(), &PlayerEngine::positionChanged, &context, [&](double s) {
+      if (s < last - 0.4) --rounds;
+      last = s;
+      low = std::min(low, s);
+      high = std::max(high, s);
+    });
+    return QTest::qWaitFor([&] { return rounds <= 0; }, 20000) ? std::pair{low, high}
+                                                               : std::pair{-1.0, -1.0};
+  }
+
+  void sectionRepeats() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4"), 5));
+    engine->setLoop(5, -1);  // only a start: goes on
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 6.3, 8000);
+    engine->setLoop(5, 6);
+    QVERIFY(seekAndWait(5));
+    const auto [low, high] = watchLoop(3);
+    QVERIFY2(low > 4.9 && high < 6.1, qPrintable(QStringLiteral("%1 %2").arg(low).arg(high)));
+
+    QVERIFY(seekAndWait(7));  // past it: plays on
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 8, 8000);
+    QVERIFY(seekAndWait(4.5));  // before it: plays into it and repeats
+    const auto [low2, high2] = watchLoop(2);
+    QVERIFY2(low2 > 4.4 && high2 < 6.1,
+             qPrintable(QStringLiteral("%1 %2").arg(low2).arg(high2)));
+
+    QVERIFY(load(fixture("multi_audio.mkv"), 4.5));
+    QVERIFY(engine->state().loopStart < 0 && engine->state().loopEnd < 0);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 6.5, 8000);
+
+    engine->setLoop(7, 9);  // set while the next file is opening: not for that one
+    engine->open(fixture("h264_aac.mp4").toStdString(), 6, {});
+    engine->setLoop(7, 9);
+    QVERIFY(engine->state().loopStart < 0);
+  }
+
+  void sectionRepeatsAtTheEnd() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4"), 10));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().duration > 0 && engine->state().position > 10.1, 5000);
+    QSignalSpy ended(engine.get(), &PlayerEngine::eofReachedChanged);
+    engine->setLoop(11, engine->state().duration);
+    QVERIFY(seekAndWait(11));
+    const auto [low, high] = watchLoop(3);
+    QVERIFY2(low > 10.9 && high > 11.8, qPrintable(QStringLiteral("%1 %2").arg(low).arg(high)));
+    QVERIFY(!engine->state().paused);
+    QVERIFY(ended.isEmpty());
+    engine->setLoop(-1, -1);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+  }
+
+  // Such a stream can't repeat a section: mpv would hang at its end.
+  void tellsWhetherSeekingWorks() {
+    REQUIRE_FIXTURE("chapters.mkv");
+    QVERIFY(load(fixture("chapters.mkv")));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().seekable, 5000);
+
+    QFile file(fixture("chapters.mkv"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray body = file.readAll();
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+      QTcpSocket* socket = server.nextPendingConnection();
+      connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+      connect(socket, &QTcpSocket::readyRead, socket, [socket, &body] {
+        if (!socket->readAll().contains("\r\n\r\n")) return;
+        socket->write("HTTP/1.0 200 OK\r\nContent-Type: video/x-matroska\r\n\r\n" + body);
+        socket->disconnectFromHost();
+      });
+    });
+    QVERIFY(load(QStringLiteral("http://127.0.0.1:%1/film.mkv").arg(server.serverPort())));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.5, 5000);
+    QVERIFY(!engine->state().seekable);
+    engine->stop();
   }
 
   void startOptionResumes() {
@@ -447,6 +638,89 @@ class MpvEngineTest : public QObject {
     QVERIFY(load(fixture("h264_aac.mp4")));
     QTest::qWait(100);
     QCOMPARE(engine->state().subtitleScale, 1.7);
+  }
+
+  void pictureOptionsAndTheNextVideo() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    REQUIRE_FIXTURE("cover.mp3");
+    const double fromTheFile = mpvValue("video-aspect-override");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setFillScreen(true);
+    engine->setZoom(2);
+    engine->setAspectRatio(4.0 / 3);
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+    QTRY_COMPARE(mpvValue("video-zoom"), 1.0);  // in powers of two
+    QTRY_VERIFY(std::fabs(mpvValue("video-aspect-override") - 4.0 / 3) < 1e-3);
+    engine->setAspectRatio(0);
+    QTRY_COMPARE(mpvValue("video-aspect-override"), fromTheFile);
+    engine->setAspectRatio(2.35);
+    QTRY_VERIFY(std::fabs(mpvValue("video-aspect-override") - 2.35) < 1e-3);
+
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTRY_COMPARE(mpvValue("video-aspect-override"), fromTheFile);
+    QTRY_COMPARE(mpvValue("video-zoom"), 0.0);
+    QCOMPARE(engine->state().aspectRatio, 0.0);
+    QCOMPARE(engine->state().zoom, 1.0);
+    QVERIFY(engine->state().fillScreen);  // for every video of the session
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+
+    QVERIFY(load(fixture("cover.mp3")));
+    QTRY_COMPARE(mpvValue("panscan"), 0.0);  // a cover is shown whole
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_COMPARE(mpvValue("panscan"), 1.0);
+  }
+
+  void screenshots() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO\n");
+    srt.close();
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, {{srt.fileName().toStdString(), "", "", true}}));
+    engine->setPaused(true);
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr);
+    QTRY_VERIFY(!picture(true).isNull() && picture(true) != picture(false));  // both are there
+    engine->setSubtitlesVisible(true);
+
+    QSignalSpy finished(engine.get(), &PlayerEngine::screenshotFinished);
+    const auto take = [&](const QString& name) {
+      const QString path = dir.filePath(name);
+      finished.clear();
+      engine->takeScreenshot(path.toStdString());
+      if (!QTest::qWaitFor([&] { return !finished.isEmpty(); }, 10000)) return QImage();
+      if (finished.first().at(0).toString() != path) return QImage();
+      if (!finished.first().at(1).toBool()) return QImage();
+      return QImage(path).convertToFormat(QImage::Format_RGB32);
+    };
+    // mpv must take the name as it is, not as one of its patterns.
+    const QImage with = take(kUnicodeBase + QStringLiteral(" ${path} %n $$.png"));
+    QVERIFY(!with.isNull());
+    engine->setSubtitlesVisible(false);
+    const QImage without = take(QStringLiteral("without.png"));
+    QCOMPARE(without.size(), with.size());
+    QVERIFY(without != with);
+
+    QVERIFY(take(QStringLiteral("no such folder/x.png")).isNull());
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(1).toBool(), false);
+  }
+
+  void quittingLeavesNoEmptyScreenshot() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    for (int i = 0; i < 5; ++i) {
+      QFile file(dir.filePath(QStringLiteral("%1.png").arg(i)));
+      QVERIFY(file.open(QIODevice::WriteOnly));  // as the app reserves a name
+      file.close();
+      engine->takeScreenshot(file.fileName().toStdString());
+    }
+    engine.reset();
+    for (const QFileInfo& file : QDir(dir.path()).entryInfoList(QDir::Files)) {
+      QVERIFY2(!QImage(file.filePath()).isNull(), qPrintable(file.fileName()));
+    }
   }
 
   void subtitleSizeKeepsSignsInPlace() {
@@ -577,6 +851,27 @@ class MpvEngineTest : public QObject {
     QVERIFY(load(fixture("h264_aac.mp4")));
   }
 
+  // Files opened in quick succession: what becomes of the replaced ones is not reported any more.
+  void replacedFilesReportNothing() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("garbage.mkv");
+    const std::string good = fixture("h264_aac.mp4").toStdString();
+    const std::string bad = fixture("garbage.mkv").toStdString();
+    for (int ms = 0; ms <= 24; ms += 2) {
+      engine->open(bad, 0, {});
+      QTest::qWait(ms);
+      engine->open(bad, 0, {});
+      engine->open(good, 0, {});
+      QSignalSpy failed(engine.get(), &PlayerEngine::fileFailed);
+      QSignalSpy loaded(engine.get(), &PlayerEngine::fileLoaded);
+      QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 15000);
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0, 15000);
+      QCOMPARE(failed.size(), 0);
+      QCOMPARE(loaded.size(), 1);
+      QCOMPARE(engine->state().mediaTitle, std::string("h264_aac.mp4"));
+    }
+  }
+
   void partialDownloadPlays() {
     REQUIRE_FIXTURE("truncated.mkv");
     QVERIFY(load(fixture("truncated.mkv")));
@@ -599,6 +894,153 @@ class MpvEngineTest : public QObject {
     QVERIFY(load(fixture("multi_audio.mkv")));
     QTest::qWait(200);
     QCOMPARE(engine->state().volume, 55.0);  // kept when switching videos
+  }
+
+  void nightModeEvensOutQuietAndLoud_data() {
+    QTest::addColumn<QString>("file");
+    QTest::newRow("stereo") << "quiet_loud.mkv";
+    QTest::newRow("5.1") << "quiet_loud_51.mkv";
+    QTest::newRow("5.1 through stereo speakers") << "quiet_loud_51.mkv";
+  }
+
+  void nightModeEvensOutQuietAndLoud() {
+    QFETCH(QString, file);
+    REQUIRE_FIXTURE(file);
+    if (qstrcmp(QTest::currentDataTag(), "5.1 through stereo speakers") == 0) {
+      mpv_set_property_string(engine->handle(), "audio-channels", "stereo");
+    }
+    const auto measure = [&](bool night, double boost) {
+      engine->setNightMode(night);
+      engine->setVolumeBoost(boost);
+      std::vector<Level> all = levels(fixture(file));
+      if (all.size() < 14) {
+        qWarning("only %d s of sound", static_cast<int>(all.size()));
+        all.resize(15);
+      }
+      double peak = -200;
+      for (const Level& l : all) peak = std::max(peak, l.peak);
+      // quiet and loud after they have settled, quiet again right after the loud part
+      const std::array<double, 4> r{all[3].rms, all[8].rms, all[11].rms, peak};
+      qInfo("night %d, boost %+3.0f dB: quiet %.1f, loud %.1f, quiet again %.1f, peak %.1f dBFS",
+            night, boost, r[0], r[1], r[2], r[3]);
+      return r;
+    };
+    const auto plain = measure(false, 0);
+    const auto boosted = measure(false, 6);
+    const auto night = measure(true, 0);
+    const auto both = measure(true, 12);
+    QVERIFY(engine->state().nightMode);
+
+    QVERIFY(plain[1] - plain[0] > 20);
+    QVERIFY(std::fabs(boosted[0] - plain[0] - 6) < 0.3);
+    QVERIFY(night[0] > plain[0] + 8);         // quiet: clearly louder
+    QVERIFY(night[1] < plain[1] - 3);         // loud: quieter
+    QVERIFY(night[1] - night[0] < 12);        // and close together
+    QVERIFY(night[2] > plain[2] + 8);         // also soon after the loud part
+    QVERIFY(both[0] > night[0] + 7);          // the boost still helps
+    QVERIFY(night[3] < -1 && both[3] < -1);   // and nothing clips
+  }
+
+  void nightModeSwitchesWithoutInterrupting_data() {
+    QTest::addColumn<int>("track");
+    QTest::addColumn<double>("speed");
+    QTest::newRow("stereo") << 1 << 1.0;
+    QTest::newRow("5.1") << 2 << 1.0;
+    QTest::newRow("mono, faster") << 3 << 1.5;
+  }
+
+  void nightModeSwitchesWithoutInterrupting() {
+    QFETCH(int, track);
+    QFETCH(double, speed);
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    engine->selectAudioTrack(track);
+    engine->setSpeed(speed);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 1.0, 8000);
+    QSignalSpy restarted(engine.get(), &PlayerEngine::playbackRestarted);
+    QSignalSpy moved(engine.get(), &PlayerEngine::positionChanged);
+    QSignalSpy warned(engine.get(), &PlayerEngine::warningRaised);
+    double drift = 0;
+    for (int i = 0; i < 4; ++i) {
+      engine->setNightMode(i % 2 == 0);
+      const double before = engine->state().position;
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > before + 0.6, 8000);
+      QCOMPARE(mpvText("af").contains("acompressor"), i % 2 == 0);
+      drift = std::max(drift, std::fabs(mpvValue("avsync")));
+    }
+    qInfo("largest A/V difference: %.1f ms", drift * 1000);
+    QVERIFY(restarted.isEmpty());  // no seek, no restart
+    QVERIFY(warned.isEmpty());
+    double last = 0;
+    for (const auto& m : moved) {
+      QVERIFY(m.first().toDouble() >= last);
+      last = m.first().toDouble();
+    }
+    QCOMPARE(mpvValue("speed"), speed);
+    const Track* sel = selectedOf(engine->tracks(), TrackType::Audio);
+    QVERIFY(sel && sel->id == track);
+  }
+
+  void nightModeAndBoostCarryOver() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("hevc.mkv");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    engine->setNightMode(true);
+    engine->setVolumeBoost(12);
+    for (const char* file : {"h264_aac.mp4", "hevc.mkv" /* no sound */, "multi_audio.mkv"}) {
+      QVERIFY(load(fixture(file)));
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.3, 8000);
+      QVERIFY(mpvText("af").contains("acompressor"));
+      QCOMPARE(mpvValue("volume-gain"), 12.0);
+    }
+    QVERIFY(engine->state().nightMode);
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio));
+    // The most Chobi asks for is what mpv allows unless told otherwise, since 0.38.
+    QCOMPARE(mpvValue("volume-gain-max"), 12.0);
+    engine->setNightMode(false);
+    QTRY_VERIFY(mpvText("af").isEmpty());
+  }
+
+  // An FFmpeg can be built without some of its filters.
+  void nightModeWithoutItsFilterKeepsTheSound_data() {
+    QTest::addColumn<QByteArray>("filter");
+    QTest::addColumn<bool>("playing");
+    QTest::newRow("missing, before the first file") << QByteArray("nosuchfilter=a=1") << false;
+    QTest::newRow("missing, while playing") << QByteArray("nosuchfilter=a=1") << true;
+    QTest::newRow("one of two missing") << QByteArray("volume=volume=1,nosuchfilter=a=1") << true;
+    QTest::newRow("breaks on this sound") << QByteArray("channelmap=map=9") << true;
+    QTest::newRow("breaks on the first sound") << QByteArray("channelmap=map=9") << false;
+  }
+
+  void nightModeWithoutItsFilterKeepsTheSound() {
+    QFETCH(QByteArray, filter);
+    QFETCH(bool, playing);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    engine.reset();
+    MpvEngine::Options o;
+    o.headless = true;
+    o.nightModeFilter = filter;
+    engine = std::make_unique<MpvEngine>(o);
+    QSignalSpy warned(engine.get(), &PlayerEngine::warningRaised);
+    QSignalSpy changed(engine.get(), &PlayerEngine::nightModeChanged);
+    const auto play = [&] {
+      return load(fixture("h264_aac.mp4")) &&
+             QTest::qWaitFor([&] { return engine->state().position > 0.5; }, 8000);
+    };
+    if (playing) QVERIFY(play());
+    engine->setNightMode(true);
+    if (!playing) QVERIFY(play());
+    QTRY_COMPARE_WITH_TIMEOUT(warned.size(), 1, 5000);
+    QVERIFY(!engine->state().nightMode);
+    QCOMPARE(changed.size(), 2);  // on, and off again
+    QTRY_VERIFY(mpvText("af").isEmpty());
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio));
+    const double before = engine->state().position;
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > before + 0.5, 5000);
+    QVERIFY(mpvValue("audio-params/samplerate") > 0);  // sound is still being played
+    QVERIFY(play());  // and in the next file
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio));
+    QCOMPARE(warned.size(), 1);
   }
 
   void repeatedFileSwitchingIsStable() {

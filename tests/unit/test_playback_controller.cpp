@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/PlaybackController.h"
+#include "core/PlaybackSpeed.h"
 
 using namespace chobi::core;
 
@@ -12,6 +13,7 @@ namespace {
 struct RecordingEngine : IPlayerEngine {
   PlaybackState s;
   std::vector<Track> t;
+  std::vector<Chapter> c;
   std::vector<std::string> log;
 
   void open(const std::string& p, double, std::vector<SubtitleFile>) override {
@@ -46,8 +48,19 @@ struct RecordingEngine : IPlayerEngine {
   void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
   void setSubtitleScale(double v) override { s.subtitleScale = v; }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
+  void setLoop(double start, double end) override {
+    s.loopStart = start;
+    s.loopEnd = end;
+  }
+  void setFillScreen(bool v) override { s.fillScreen = v; }
+  void setAspectRatio(double v) override { s.aspectRatio = v; }
+  void setZoom(double v) override { s.zoom = v; }
+  void setVolumeBoost(double v) override { s.volumeBoost = v; }
+  void setNightMode(bool v) override { s.nightMode = v; }
+  void takeScreenshot(const std::string& p) override { log.push_back("screenshot " + p); }
   const PlaybackState& state() const override { return s; }
   const std::vector<Track>& tracks() const override { return t; }
+  const std::vector<Chapter>& chapters() const override { return c; }
 };
 
 struct RecordingWindow : IWindowController {
@@ -65,6 +78,16 @@ struct RecordingWindow : IWindowController {
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
   void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
+  void takeScreenshot() override { log.push_back("screenshot"); }
+  bool wayland = false, onTop = false, mini = false;
+  bool canStayOnTop() const override { return !wayland; }
+  bool isAlwaysOnTop() const override { return onTop; }
+  void setAlwaysOnTop(bool v) override { onTop = v; }
+  bool isMiniPlayer() const override { return mini; }
+  void setMiniPlayer(bool v) override {
+    mini = v;
+    log.push_back(v ? "mini" : "not mini");
+  }
 };
 
 Track audio(std::int64_t id, bool selected, std::string lang = {}) {
@@ -81,6 +104,14 @@ Track subtitle(std::int64_t id, bool selected) {
   t.id = id;
   t.type = TrackType::Subtitle;
   t.selected = selected;
+  return t;
+}
+
+Track video(bool cover = false) {
+  Track t;
+  t.id = 1;
+  t.selected = true;
+  t.albumArt = cover;
   return t;
 }
 
@@ -124,6 +155,71 @@ class PlaybackControllerTest : public QObject {
     engine.s.position = 55;
     c.trigger(Action::SeekBackward);
     QCOMPARE(engine.log.back(), std::string("seek -5.000000 relative"));
+  }
+
+  void pictureKeysNeedAVideo() {
+    PlaybackController c(engine, window);
+    engine.t = {audio(1, true), video(true)};  // music with a cover
+    c.trigger(Action::ToggleFillScreen);
+    c.trigger(Action::TakeScreenshot);
+    c.setAspectRatio(4.0 / 3);
+    c.changeZoom(kZoomStep);
+    QCOMPARE(window.log, std::vector<std::string>(4, "msg No video"));
+    engine.t = {video()};
+    engine.s.loaded = false;
+    c.trigger(Action::ToggleFillScreen);
+    QCOMPARE(window.log.size(), std::size_t{5});
+    QVERIFY(!engine.s.fillScreen && engine.s.aspectRatio == 0 && engine.s.zoom == 1);
+  }
+
+  void pictureActions() {
+    PlaybackController c(engine, window);
+    engine.t = {video()};
+    c.trigger(Action::ToggleFillScreen);
+    QVERIFY(engine.s.fillScreen);
+    c.trigger(Action::ToggleFillScreen);
+    QVERIFY(!engine.s.fillScreen);
+    c.setAspectRatio(4.0 / 3);
+    QCOMPARE(engine.s.aspectRatio, 4.0 / 3);
+    c.setAspectRatio(0);
+    QCOMPARE(engine.s.aspectRatio, 0.0);
+    c.changeZoom(-kZoomStep);
+    QCOMPARE(engine.s.zoom, 1.0);
+    for (int i = 0; i < 25; ++i) c.changeZoom(kZoomStep);
+    QCOMPARE(engine.s.zoom, 3.0);
+    c.resetZoom();
+    QCOMPARE(engine.s.zoom, 1.0);
+    c.trigger(Action::TakeScreenshot);
+    QCOMPARE(window.log.front(), std::string("msg Fill screen on"));
+    QCOMPARE(window.log[1], std::string("msg Fill screen off"));
+    QCOMPARE(window.log[2], std::string("msg Aspect ratio 4:3"));
+    QCOMPARE(window.log[3], std::string("msg Aspect ratio as in the file"));
+    QCOMPARE(window.log[5], std::string("msg Zoom 110%"));
+    QCOMPARE(window.log.back(), std::string("screenshot"));
+    QCOMPARE(clampZoom(std::nan("")), 1.0);
+  }
+
+  void alwaysOnTopSaysWhereItCannot() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(window.onTop);
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(!window.onTop);
+    window.wayland = true;
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(!window.onTop);
+    QVERIFY(window.log.back().find("Wayland") != std::string::npos);
+  }
+
+  void fullscreenKeyLeavesTheMiniPlayer() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleMiniPlayer);
+    c.trigger(Action::ToggleFullscreen);
+    c.trigger(Action::ToggleFullscreen);
+    c.trigger(Action::ToggleMiniPlayer);
+    c.trigger(Action::ToggleMiniPlayer);
+    QCOMPARE(window.log, (std::vector<std::string>{"mini", "not mini", "fullscreen", "mini",
+                                                   "not mini"}));
   }
 
   void nextAndPreviousFileGoToTheWindow() {
@@ -189,6 +285,141 @@ class PlaybackControllerTest : public QObject {
     QVERIFY(engine.log.empty());
   }
 
+  void chapterKeysJumpAndSayWhere() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::NextChapter);
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(window.log, (std::vector<std::string>{"msg No chapters", "msg No chapters"}));
+    QVERIFY(engine.log.empty());
+
+    engine.c = {{0, "Intro"}, {30, ""}, {60, "End"}};
+    engine.s.position = 10;
+    c.trigger(Action::NextChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 30.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg Chapter 2"));
+    c.trigger(Action::NextChapter);  // before the first seek is done
+    QCOMPARE(engine.log.back(), std::string("seek 60.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg End"));
+    const auto seeks = engine.log.size();
+    c.trigger(Action::NextChapter);
+    QCOMPARE(window.log.back(), std::string("msg This is the last chapter"));
+    QCOMPARE(engine.log.size(), seeks);
+    c.trigger(Action::PreviousChapter);
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("msg Intro"));
+  }
+
+  void previousChapterFirstGoesToTheStartOfThisOne() {
+    PlaybackController c(engine, window);
+    engine.c = {{10, "One"}, {40, "Two"}};
+    engine.s.position = 43;
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 40.000000 exact"));
+    c.onSeekFinished();
+    engine.s.position = 42.9;
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 10.000000 exact"));
+    c.trigger(Action::PreviousChapter);  // nothing before the first one but the start of the video
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+    QCOMPARE(window.log.back(), std::string("position"));
+    c.trigger(Action::PreviousChapter);
+    QCOMPARE(engine.log.back(), std::string("seek 0.000000 exact"));
+  }
+
+  void aChapterAtTheVeryEndIsNoneToGoTo() {
+    PlaybackController c(engine, window);
+    engine.c = {{0, "Film"}, {99.9, ""}};
+    c.trigger(Action::NextChapter);
+    QCOMPARE(window.log.back(), std::string("msg This is the last chapter"));
+    QVERIFY(engine.log.empty());
+    c.goToChapter(2);  // e.g. from a menu about another file
+    QVERIFY(engine.log.empty());
+    engine.s.loaded = false;
+    c.goToChapter(0);
+    c.trigger(Action::PreviousChapter);
+    QVERIFY(engine.log.empty());
+  }
+
+  void sectionStartEndOff() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 50.0);
+    QVERIFY(engine.s.loopEnd < 0);
+    QCOMPARE(window.log.back(), std::string("msg Repeat from 0:50. Press L again at the end"));
+    engine.s.position = 72.5;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 50.0);
+    QCOMPARE(engine.s.loopEnd, 72.5);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 50.000000 exact"}));
+    QCOMPARE(window.log.back(), std::string(u8"msg Repeating 0:50 \u2013 1:12"));
+    c.trigger(Action::LoopSection);
+    QVERIFY(engine.s.loopStart < 0 && engine.s.loopEnd < 0);
+    QCOMPARE(window.log.back(), std::string("msg Repeat off"));
+  }
+
+  void sectionSetBackwardsIsSwapped() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    engine.s.position = 20;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopStart, 20.0);
+    QCOMPARE(engine.s.loopEnd, 50.0);
+    QCOMPARE(engine.log.back(), std::string("seek 20.000000 exact"));
+  }
+
+  void sectionTooShortIsRefused() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::LoopSection);
+    engine.s.position = 50.9;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg Too short to repeat: at least 1 second"));
+    QCOMPARE(engine.s.loopStart, 50.0);  // the start stays: only the end was too early
+    QVERIFY(engine.s.loopEnd < 0);
+    QVERIFY(engine.log.empty());
+    engine.s.position = 51;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 51.0);
+  }
+
+  void sectionUpToTheEndTakesInAllOfIt() {
+    PlaybackController c(engine, window);
+    engine.s.position = 90;
+    c.trigger(Action::LoopSection);
+    engine.s.position = 97;  // the length in the file was a little too much
+    engine.s.eofReached = engine.s.paused = true;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 100.0);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 90.000000 exact", "play"}));
+
+    engine.setLoop(90, -1);
+    engine.log.clear();
+    c.onSeekFinished();
+    engine.s.eofReached = false;  // paused by the user, close to the end
+    engine.s.paused = true;
+    engine.s.position = 99.7;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(engine.s.loopEnd, 100.0);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 90.000000 exact"}));
+  }
+
+  void sectionNeedsAVideoThatCanGoBack() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = false;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't repeat a section"));
+    engine.s.seekable = true;
+    engine.s.duration = 0;
+    c.trigger(Action::LoopSection);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't repeat a section"));
+    engine.s.duration = 100;
+    engine.s.loaded = false;
+    window.log.clear();
+    c.trigger(Action::LoopSection);
+    QVERIFY(window.log.empty());
+    QVERIFY(engine.s.loopStart < 0);
+  }
+
   void volumeStepsAndClamps() {
     PlaybackController c(engine, window);
     engine.s.volume = 50;
@@ -232,6 +463,47 @@ class PlaybackControllerTest : public QObject {
     c.trigger(Action::TogglePause);
     QCOMPARE(engine.log[engine.log.size() - 2], std::string("seek 0.000000 exact"));
     QCOMPARE(engine.log.back(), std::string("play"));
+  }
+
+  void playPauseAndStop() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::Play);  // already does
+    QVERIFY(engine.log.empty());
+    c.trigger(Action::Pause);
+    c.trigger(Action::Pause);
+    QCOMPARE(engine.log, std::vector<std::string>{"pause"});
+    c.trigger(Action::Play);
+    QCOMPARE(engine.log.back(), std::string("play"));
+
+    engine.log.clear();
+    c.trigger(Action::Stop);
+    QCOMPARE(engine.log, (std::vector<std::string>{"pause", "seek 0.000000 exact"}));
+
+    engine.log.clear();
+    engine.s.eofReached = true;
+    c.trigger(Action::Play);  // at the end: from the start again
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 0.000000 exact", "play"}));
+
+    engine.log.clear();
+    engine.s = {};
+    engine.s.paused = true;
+    for (Action a : {Action::Play, Action::Pause, Action::Stop}) c.trigger(a);
+    QVERIFY(engine.log.empty());  // nothing open
+  }
+
+  void streamsMayRefuseToGoBack() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = false;
+    engine.s.position = 50;
+    c.trigger(Action::Stop);
+    QCOMPARE(engine.log, std::vector<std::string>{"pause"});
+
+    engine.log.clear();
+    c.seekTo(0);  // refused: nothing more is heard of it
+    c.seekBy(-5);
+    c.seekBy(-5);
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 0.000000 exact", "seek -5.000000 relative",
+                                                   "seek -5.000000 relative"}));
   }
 
   void cycleAudioWraps() {
@@ -350,6 +622,60 @@ class PlaybackControllerTest : public QObject {
     }
     QCOMPARE(engine.s.subtitleDelay, 0.0);
     QCOMPARE(engine.s.subtitleScale, 1.0);
+  }
+
+  void speedKeysGoThroughTheMenu() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::Faster);
+    QCOMPARE(window.log.back(), std::string("msg Speed 1.25×"));
+    for (int i = 0; i < 9; ++i) c.trigger(Action::Faster);
+    QCOMPARE(engine.s.speed, 2.0);
+    QCOMPARE(window.log.back(), std::string("msg Speed 2×"));
+    c.trigger(Action::NormalSpeed);
+    QCOMPARE(engine.s.speed, 1.0);
+    c.trigger(Action::Slower);
+    c.trigger(Action::Slower);
+    c.trigger(Action::Slower);
+    QCOMPARE(engine.s.speed, 0.5);
+    QCOMPARE(window.log.back(), std::string("msg Speed 0.5×"));
+  }
+
+  void speedInBetweenGoesToTheNearestStep() {
+    QCOMPARE(fasterSpeed(1.1), 1.25);
+    QCOMPARE(slowerSpeed(1.1), 1.0);
+    QCOMPARE(fasterSpeed(1.7500001), 2.0);  // float noise is no step
+    QCOMPARE(slowerSpeed(1.7499999), 1.5);
+    QCOMPARE(fasterSpeed(0.1), 0.5);
+    QCOMPARE(slowerSpeed(0.1), 0.5);
+    QCOMPARE(slowerSpeed(5), 2.0);
+    QCOMPARE(fasterSpeed(5), 2.0);
+  }
+
+  void volumeBoostStepsAndClamps() {
+    PlaybackController c(engine, window);
+    c.changeVolumeBoost(kVolumeBoostStep);
+    QCOMPARE(window.log.back(), std::string("msg Volume boost +3 dB"));
+    for (int i = 0; i < 9; ++i) c.changeVolumeBoost(kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 12.0);
+    c.changeVolumeBoost(-kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 9.0);
+    c.resetVolumeBoost();
+    c.changeVolumeBoost(-kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 0.0);
+    QCOMPARE(window.log.back(), std::string("msg Volume boost off"));
+    QCOMPARE(clampVolumeBoost(std::nan("")), 0.0);
+    c.trigger(Action::VolumeUp);  // the volume itself still ends at 100
+    QCOMPARE(engine.s.volume, 100.0);
+  }
+
+  void nightModeKey() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleNightMode);
+    QVERIFY(engine.s.nightMode);
+    QCOMPARE(window.log.back(), std::string("msg Night mode on"));
+    c.trigger(Action::ToggleNightMode);
+    QVERIFY(!engine.s.nightMode);
+    QCOMPARE(window.log.back(), std::string("msg Night mode off"));
   }
 
   void fullscreenMuteOpenQuit() {

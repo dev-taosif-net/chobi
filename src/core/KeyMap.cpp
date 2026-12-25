@@ -12,6 +12,8 @@ Action actionForKey(Key key, KeyModifiers m) {
     switch (key) {
       case Key::O: return Action::OpenFile;
       case Key::Q: return Action::Quit;
+      case Key::Right: return Action::NextChapter;
+      case Key::Left: return Action::PreviousChapter;
       default: return Action::None;
     }
   }
@@ -39,10 +41,35 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::PageDown: return Action::NextFile;
     case Key::P:
     case Key::PageUp: return Action::PreviousFile;
+    case Key::L: return Action::LoopSection;
+    case Key::BracketLeft: return Action::Slower;
+    case Key::BracketRight: return Action::Faster;
+    case Key::Backslash: return Action::NormalSpeed;
+    case Key::D: return Action::ToggleNightMode;
+    case Key::W: return Action::ToggleFillScreen;
+    case Key::C: return Action::TakeScreenshot;
+    case Key::T: return Action::ToggleAlwaysOnTop;
+    case Key::I: return Action::ToggleMiniPlayer;
+    case Key::MediaPlayPause: return Action::TogglePause;
+    case Key::MediaPause: return Action::Pause;
+    case Key::MediaStop: return Action::Stop;
+    case Key::MediaNext: return Action::NextFile;
+    case Key::MediaPrevious: return Action::PreviousFile;
     case Key::Q:
     case Key::Unknown: return Action::None;
   }
   return Action::None;
+}
+
+bool isMediaKey(Key key) {
+  switch (key) {
+    case Key::MediaPlayPause:
+    case Key::MediaPause:
+    case Key::MediaStop:
+    case Key::MediaNext:
+    case Key::MediaPrevious: return true;
+    default: return false;
+  }
 }
 
 const char* actionName(Action action) {
@@ -65,6 +92,20 @@ const char* actionName(Action action) {
     case Action::OpenFile: return "OpenFile";
     case Action::NextFile: return "NextFile";
     case Action::PreviousFile: return "PreviousFile";
+    case Action::NextChapter: return "NextChapter";
+    case Action::PreviousChapter: return "PreviousChapter";
+    case Action::LoopSection: return "LoopSection";
+    case Action::Slower: return "Slower";
+    case Action::Faster: return "Faster";
+    case Action::NormalSpeed: return "NormalSpeed";
+    case Action::ToggleNightMode: return "ToggleNightMode";
+    case Action::ToggleFillScreen: return "ToggleFillScreen";
+    case Action::TakeScreenshot: return "TakeScreenshot";
+    case Action::ToggleAlwaysOnTop: return "ToggleAlwaysOnTop";
+    case Action::ToggleMiniPlayer: return "ToggleMiniPlayer";
+    case Action::Play: return "Play";
+    case Action::Pause: return "Pause";
+    case Action::Stop: return "Stop";
     case Action::Quit: return "Quit";
   }
   return "?";

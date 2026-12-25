@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <QMutex>
 #include <QString>
@@ -26,7 +27,12 @@ class ResumeService {
   std::optional<double> lookup(const std::string& key);
   void record(const std::string& key, const QString& videoPath, double position,
               double duration);
+  void forget(const std::string& key);
   void clear();  // forget every saved position
+  // See core::ResumeStore::unfinished(). Doesn't look whether the files are there.
+  std::vector<core::ResumeStore::Entry> unfinished();
+  // Whether the file at `path` is gone or is no longer the one the key was made for.
+  static bool isDeletedOrReplaced(const std::string& key, const QString& path);
 
   // Drops positions whose video file was deleted or replaced by a different file. Entries
   // whose whole folder is missing (unplugged drive, offline share) are kept; the 7-day expiry
