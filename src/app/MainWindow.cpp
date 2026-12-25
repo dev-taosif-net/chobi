@@ -370,7 +370,7 @@ MainWindow::~MainWindow() {
 void MainWindow::connectEngine() {
   connect(engine_, &PlayerEngine::positionChanged, controls_, &ControlsBar::setPosition);
   connect(engine_, &PlayerEngine::positionChanged, this, [this](double seconds) {
-    if (seconds > 0 && engine_->state().loaded) positionKnown_ = true;
+    if (seconds > 0 && load_ == Load::Loaded) positionKnown_ = true;  // else the video before's
     if (!osdFollowsPosition_ || !osd_->isVisible()) return;
     setOsdText(QString::fromStdString(core::formatPosition(seconds, engine_->state().duration)));
   });
@@ -873,6 +873,7 @@ void MainWindow::onFolderListed(quint64 generation, const FolderListing& listing
     const QString name = QString::fromStdString(*listing.nextEpisode);
     nextEpisodePath_ = folder.filePath(name);
     osd_->hide();  // in the smallest window they would share one place
+    showControls();  // in fullscreen they may be gone by now
     nextBar_->start(QFileInfo(name).completeBaseName());
     layoutNextEpisode();
   }
@@ -980,6 +981,7 @@ void MainWindow::openFileDialog() {
 }
 
 void MainWindow::openSubtitleDialog() {
+  stopNextEpisode();
   const QString subs = extensionFilter(core::manualSubtitleExtensions());
   const QString path = QFileDialog::getOpenFileName(
       this, tr("Load subtitle file"), lastDirectory_,
@@ -1006,7 +1008,8 @@ void MainWindow::loadSubtitleFile(const QString& path) {
 void MainWindow::saveResumePosition() {
   if (resumeKey_.empty() || !resume_ || !settings_.resumePlayback) return;
   const core::PlaybackState& s = engine_->state();
-  if (!s.loaded) return;
+  // Until the video is open, the engine still tells about the one before.
+  if (!s.loaded || load_ != Load::Loaded) return;
   // Still on its way to where it continues: 0 would make the saved position be forgotten.
   if (s.position <= 0 && !positionKnown_) return;
   std::shared_ptr<ResumeService> resume = resume_;

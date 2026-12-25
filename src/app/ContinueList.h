@@ -38,6 +38,7 @@ class ContinueList final : public GlassPanel {
 
   std::vector<Row*> rows_;  // the first count_ are in use
   int count_ = 0;
+  Entry pressed_;
 };
 
 }  // namespace chobi

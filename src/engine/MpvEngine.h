@@ -123,6 +123,7 @@ class MpvEngine final : public PlayerEngine {
   std::string audioLanguage_;   // remembered language, see core/AudioChoice.h
   bool dropAudioPick_ = false;  // the picked track must not carry over to the next file
   bool switchingFile_ = false;  // between open() and the new file's start
+  std::int64_t openedEntry_ = -1;  // of the last open(); -1 until mpv has told
 };
 
 }  // namespace chobi

@@ -388,12 +388,14 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // Entries older than the one starting now were replaced before they ever played.
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
       state_.loaded = false;
-      switchingFile_ = false;
+      // After several quick open()s, files that are replaced already may still start.
+      switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
       setChapters({});
       emit fileStarted();
       break;
     case MPV_EVENT_FILE_LOADED:
+      if (switchingFile_) break;  // about to be replaced
       state_.loaded = true;
       // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
       setFlag("access-references", true);
@@ -428,7 +430,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       state_.loaded = false;
       setChapters({});
       emit fileEnded();
-      if (end->reason == MPV_END_FILE_REASON_ERROR) {
+      if (end->reason == MPV_END_FILE_REASON_ERROR && !switchingFile_) {  // else nobody asks any more
         emit fileFailed(describeLoadError(end->error, lastLogError_));
       }
       break;
@@ -660,6 +662,7 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   // video would open paused. After loadfile: before it, a file at its end would pause again.
   setPaused(false);
   switchingFile_ = true;
+  openedEntry_ = -1;
   if (dropAudioPick_) {
     // Also after loadfile, or the old file would be heard switching back.
     setString("aid", "auto");
@@ -678,21 +681,29 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
 }
 
 void MpvEngine::onLoadReply(std::uint64_t serial, int error, const mpv_node& result) {
+  std::int64_t entry = -1;
+  if (error >= 0 && result.format == MPV_FORMAT_NODE_MAP) {
+    for (int i = 0; i < result.u.list->num; ++i) {
+      const mpv_node& v = result.u.list->values[i];
+      if (std::strcmp(result.u.list->keys[i], "playlist_entry_id") == 0 &&
+          v.format == MPV_FORMAT_INT64) {
+        entry = v.u.int64;
+      }
+    }
+  }
+  if (serial == openSerial_) {
+    openedEntry_ = entry;
+    // Normally the reply precedes start-file; handle the reverse order too.
+    if (entry < 0 || entry == currentEntry_) switchingFile_ = false;
+  }
+
   auto it = pendingBySerial_.find(serial);
   if (it == pendingBySerial_.end()) return;
   std::vector<core::SubtitleFile> subs = std::move(it->second);
   pendingBySerial_.erase(it);
-  if (error < 0 || result.format != MPV_FORMAT_NODE_MAP) return;
-
-  for (int i = 0; i < result.u.list->num; ++i) {
-    if (std::strcmp(result.u.list->keys[i], "playlist_entry_id") != 0) continue;
-    const mpv_node& v = result.u.list->values[i];
-    if (v.format != MPV_FORMAT_INT64) return;
-    pendingByEntry_[v.u.int64] = std::move(subs);
-    // Normally the reply precedes start-file; handle the reverse order too.
-    if (v.u.int64 == currentEntry_ && state_.loaded) attachSubtitles(currentEntry_);
-    return;
-  }
+  if (entry < 0) return;
+  pendingByEntry_[entry] = std::move(subs);
+  if (entry == currentEntry_ && state_.loaded) attachSubtitles(currentEntry_);
 }
 
 void MpvEngine::attachSubtitles(std::int64_t entryId) {

@@ -127,11 +127,16 @@ void ContinueList::setVideos(const std::vector<Entry>& videos) {
   while (static_cast<int>(rows_.size()) < count_) {
     auto* row = new Row(this);
     rows_.push_back(row);
-    // Copies: the row may already show the next video while these are being handled.
+    // The video that was pressed: until the mouse is released, a slow drive may answer and move
+    // the rows on.
+    const auto press = [this, row] { pressed_ = row->entry; };
+    connect(row, &Row::pressed, this, press);
+    connect(row->forget, &QToolButton::pressed, this, press);
+    // Copies: handling these changes the list.
     connect(row, &Row::clicked, this,
-            [this, row] { emit openRequested(QString::fromStdString(row->entry.path)); });
+            [this] { emit openRequested(QString::fromStdString(pressed_.path)); });
     connect(row->forget, &QToolButton::clicked, this,
-            [this, row] { emit forgetRequested(std::string(row->entry.key)); });
+            [this] { emit forgetRequested(std::string(pressed_.key)); });
   }
   for (std::size_t i = 0; i < static_cast<std::size_t>(count_); ++i) rows_[i]->setVideo(videos[i]);
   placeRows();

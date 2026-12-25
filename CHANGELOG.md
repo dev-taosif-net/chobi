@@ -39,6 +39,9 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 ### Fixed
 - Closing Chobi, or switching to another video, right after opening one no longer forgets where you
   had stopped.
+- Skipping quickly through videos no longer loses or mixes up where you had stopped, and a broken
+  file you already left no longer disturbs the next one.
+- "Load subtitle file…" stops the countdown to the next episode, so the subtitles go to the right one.
 - An offline network drive can no longer keep Chobi from opening a video on computers with one
   processor core.
 - The icon of a menu entry that is off no longer looks as if it were on.

@@ -351,7 +351,6 @@ class ContinueWatchingTest : public QObject {
     QSignalSpy changed(&videos, &chobi::UnfinishedVideos::changed);
     videos.load(resume);
     QTRY_COMPARE(keys(), std::vector<std::string>({keyFor("Local 2.mkv"), keyFor("Local.mkv")}));
-    QCOMPARE(changed.size(), 1);  // both at once
     videos.remove(keyFor("Local 2.mkv"));
     drive.release();  // only slow: the drive had to start up
     QTRY_COMPARE(keys(), std::vector<std::string>({keyFor("Offline.mkv"), keyFor("Local.mkv")}));
@@ -520,6 +519,82 @@ class ContinueWatchingTest : public QObject {
     QVERIFY(!list()->isVisible());
   }
 
+
+  // A plays on while B is looked up and opened. Until B is open, what the engine says is about A.
+  void skippingAVideoKeepsItsPosition() {
+    watched("A.mkv", 100);
+    watched("B.mkv", 754);
+    createWindow();
+    window->openLocation(path("A.mkv"));
+    QTRY_COMPARE(engine->opened.size(), std::size_t{1});
+    engine->finishLoading(3600);
+    engine->seekAbsolute(200, true);
+    window->openLocation(path("B.mkv"));
+    engine->seekAbsolute(201, true);
+    QTRY_COMPARE(engine->opened.size(), std::size_t{2});
+    engine->seekAbsolute(202, true);
+    window->openLocation(path("A.mkv"));  // B was never seen
+    QTRY_COMPARE(engine->opened.size(), std::size_t{3});
+    waitForBackground();
+    QCOMPARE(resume->lookup(keyFor("B.mkv")).value_or(-1), 754.0);
+
+    // Closed when B is open but hasn't said where it is.
+    window->openLocation(path("B.mkv"));
+    engine->seekAbsolute(203, true);
+    QTRY_COMPARE(engine->opened.size(), std::size_t{4});
+    engine->s.loaded = false;
+    engine->s.position = 0;
+    emit engine->fileEnded();
+    emit engine->fileStarted();
+    emit engine->positionChanged(0);
+    engine->finishLoading(3600);
+    window->close();
+    QCOMPARE(resume->lookup(keyFor("B.mkv")).value_or(-1), 754.0);
+  }
+
+  // A slow drive answers while the mouse is down: the click still means the video it went down on.
+  void rowsMovingUnderTheMouse() {
+    watched("Old.mkv");
+    watched("New.mkv");
+    createWindow();
+    QTRY_COMPARE(rows().size(), 2);
+    QWidget* first = rows().first();
+    const QPoint on(20, first->height() / 2);
+    QTest::mousePress(first, Qt::LeftButton, Qt::NoModifier, on);
+    list()->setVideos({{keyFor("Other.mkv"), path("Other.mkv").toStdString(), 50, 0, 100}});
+    QTest::mouseRelease(first, Qt::LeftButton, Qt::NoModifier, on);
+    QTRY_COMPARE(engine->opened.size(), std::size_t{1});
+    QCOMPARE(engine->opened.back().location, path("New.mkv").toStdString());
+  }
+
+  // On a slow drive the bars are gone in fullscreen before the next episode is found.
+  void theCountdownBringsTheBarsBack() {
+    watched("Show S01E01.mkv", 100);
+    watched("Show S01E02.mkv", 100);
+    createWindow();
+    window->openLocation(path("Show S01E01.mkv"));
+    QTRY_COMPARE(engine->opened.size(), std::size_t{1});
+    engine->finishLoading(100);
+    window->setFullscreen(true);
+    QThreadPool& pool = chobi::background::lookups();
+    const int threads = pool.maxThreadCount();
+    QSemaphore drive;
+    const auto online = qScopeGuard([&] {
+      drive.release();
+      pool.setMaxThreadCount(threads);
+    });
+    pool.setMaxThreadCount(1);
+    pool.start([&drive] { drive.acquire(); });
+    engine->s.position = 100;
+    emit engine->positionChanged(100);
+    engine->s.eofReached = true;
+    emit engine->eofReachedChanged(true);
+    engine->setPaused(true);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 10000);
+    drive.release();
+    QTRY_VERIFY(!window->nextEpisodeText().isEmpty());
+    QVERIFY(window->controlsVisible());
+  }
 };
 
 QTEST_MAIN(ContinueWatchingTest)

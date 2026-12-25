@@ -851,6 +851,27 @@ class MpvEngineTest : public QObject {
     QVERIFY(load(fixture("h264_aac.mp4")));
   }
 
+  // Files opened in quick succession: what becomes of the replaced ones is not reported any more.
+  void replacedFilesReportNothing() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("garbage.mkv");
+    const std::string good = fixture("h264_aac.mp4").toStdString();
+    const std::string bad = fixture("garbage.mkv").toStdString();
+    for (int ms = 0; ms <= 24; ms += 2) {
+      engine->open(bad, 0, {});
+      QTest::qWait(ms);
+      engine->open(bad, 0, {});
+      engine->open(good, 0, {});
+      QSignalSpy failed(engine.get(), &PlayerEngine::fileFailed);
+      QSignalSpy loaded(engine.get(), &PlayerEngine::fileLoaded);
+      QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 15000);
+      QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0, 15000);
+      QCOMPARE(failed.size(), 0);
+      QCOMPARE(loaded.size(), 1);
+      QCOMPARE(engine->state().mediaTitle, std::string("h264_aac.mp4"));
+    }
+  }
+
   void partialDownloadPlays() {
     REQUIRE_FIXTURE("truncated.mkv");
     QVERIFY(load(fixture("truncated.mkv")));
