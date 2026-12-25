@@ -9,8 +9,11 @@ add_library(chobi_core STATIC
   core/AudioChoice.cpp
   core/Language.cpp
   core/MediaFormats.cpp
+  core/MiniPlayer.cpp
+  core/PictureFit.cpp
   core/PlaybackController.cpp
   core/ResumeStore.cpp
+  core/ScreenshotName.cpp
   core/SubtitleFinder.cpp
   core/TimeFormat.cpp
   core/TrackLabel.cpp
@@ -37,12 +40,14 @@ add_library(chobi_app STATIC
   app/NextEpisodeBar.cpp
   app/PlaybackAwake.cpp
   app/ResumeService.cpp
+  app/Screenshots.cpp
   app/SeekHint.cpp
   app/SeekSlider.cpp
   app/Settings.cpp
   app/SettingsDialog.cpp
   app/SingleInstance.cpp
   app/StageView.cpp
+  app/StayOnTop.cpp
   app/Style.cpp
   app/Theme.cpp
   app/TitleBar.cpp

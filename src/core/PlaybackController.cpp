@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/AudioChoice.h"
+#include "core/PictureFit.h"
 #include "core/TrackLabel.h"
 
 namespace chobi::core {
@@ -48,6 +49,11 @@ double clampSubtitleScale(double scale) {
   return std::clamp(scale, kMinSubtitleScale, kMaxSubtitleScale);
 }
 
+double clampZoom(double zoom) {
+  if (!std::isfinite(zoom)) return 1;
+  return std::clamp(zoom, 1.0, kMaxZoom);
+}
+
 PlaybackController::PlaybackController(IPlayerEngine& engine, IWindowController& window)
     : engine_(engine), window_(window) {}
 
@@ -81,10 +87,10 @@ void PlaybackController::trigger(Action action) {
     case Action::NormalSpeed: break;
     case Action::ToggleNightMode: break;
     // picture and window
-    case Action::ToggleFillScreen: break;
-    case Action::TakeScreenshot: break;
-    case Action::ToggleAlwaysOnTop: break;
-    case Action::ToggleMiniPlayer: break;
+    case Action::ToggleFillScreen: toggleFillScreen(); break;
+    case Action::TakeScreenshot: takeScreenshot(); break;
+    case Action::ToggleAlwaysOnTop: toggleAlwaysOnTop(); break;
+    case Action::ToggleMiniPlayer: toggleMiniPlayer(); break;
     case Action::None: break;
   }
 }
@@ -233,7 +239,63 @@ void PlaybackController::pauseAndMinimize() {
   window_.minimize();
 }
 
-void PlaybackController::toggleFullscreen() { window_.setFullscreen(!window_.isFullscreen()); }
+void PlaybackController::toggleFullscreen() {
+  if (window_.isMiniPlayer()) {
+    window_.setMiniPlayer(false);
+  } else {
+    window_.setFullscreen(!window_.isFullscreen());
+  }
+}
+
+bool PlaybackController::hasVideo() {
+  if (engine_.state().loaded && showsVideo(engine_.tracks())) return true;
+  window_.showMessage("No video");
+  return false;
+}
+
+void PlaybackController::toggleFillScreen() {
+  if (!hasVideo()) return;
+  const bool fill = !engine_.state().fillScreen;
+  engine_.setFillScreen(fill);
+  window_.showMessage(fill ? "Fill screen on" : "Fill screen off");
+}
+
+void PlaybackController::setAspectRatio(double ratio) {
+  if (!hasVideo()) return;
+  for (const AspectRatio& a : kAspectRatios) {
+    if (a.value != ratio) continue;
+    engine_.setAspectRatio(ratio);
+    window_.showMessage(ratio > 0 ? std::string("Aspect ratio ") + a.name
+                                  : "Aspect ratio as in the file");
+  }
+}
+
+void PlaybackController::changeZoom(double delta) { setZoom(engine_.state().zoom + delta); }
+
+void PlaybackController::resetZoom() { setZoom(1); }
+
+void PlaybackController::setZoom(double value) {
+  if (!hasVideo()) return;
+  const double zoom = clampZoom(roundToTenth(value));
+  engine_.setZoom(zoom);
+  window_.showMessage("Zoom " + std::to_string(std::lround(zoom * 100)) + "%");
+}
+
+void PlaybackController::takeScreenshot() {
+  if (hasVideo()) window_.takeScreenshot();
+}
+
+void PlaybackController::toggleAlwaysOnTop() {
+  if (!window_.canStayOnTop()) {
+    window_.showMessage("Wayland doesn't allow this, but the desktop's window menu may");
+    return;
+  }
+  const bool onTop = !window_.isAlwaysOnTop();
+  window_.setAlwaysOnTop(onTop);
+  window_.showMessage(onTop ? "Always on top" : "No longer on top");
+}
+
+void PlaybackController::toggleMiniPlayer() { window_.setMiniPlayer(!window_.isMiniPlayer()); }
 
 void PlaybackController::onSeekFinished() { pendingSeek_.reset(); }
 

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <QLabel>
 #include <QPainter>
@@ -25,6 +26,8 @@ constexpr int kTwoRowHeight = 88;
 constexpr int kOneRowMinWidth = 800;  // leaves a seek bar worth the name with h:mm:ss times
 constexpr int kTinyWidth = 430;
 constexpr int kMenuGap = 10;
+constexpr int kMiniHeight = 44;
+constexpr int kMiniTimeMinWidth = 340;  // narrower, the seek bar needs the room
 
 QIcon icon(Glyph glyph) { return glyphIcon(glyph, theme::kText); }
 
@@ -121,12 +124,15 @@ ControlsBar::ControlsBar(QWidget* parent) : GlassPanel(parent) {
 }
 
 int ControlsBar::preferredHeight(int width) const {
+  if (mini_) return kMiniHeight;
   return width >= kOneRowMinWidth ? kRowHeight : kTwoRowHeight;
 }
 
 void ControlsBar::resizeEvent(QResizeEvent* event) {
   GlassPanel::resizeEvent(event);
-  if (width() >= kOneRowMinWidth) {
+  if (mini_) {
+    layoutMini();
+  } else if (width() >= kOneRowMinWidth) {
     layoutRow();
   } else {
     layoutTwoRows();
@@ -188,6 +194,45 @@ void ControlsBar::layoutTwoRows() {
   placeRight(speedButton_, tiny ? 40 : 48, 2);
   placeRight(subtitleButton_, button, 2);
   placeRight(audioButton_, button, 0);
+}
+
+// Play, the seek bar, mute and the way back. The rest is a right-click or a key away.
+void ControlsBar::layoutMini() {
+  setRadius(kMiniHeight / 2.0);
+  const int middle = kMiniHeight / 2;
+  const auto place = [middle](QWidget* w, int x, int width, int height) {
+    w->setGeometry(x, middle - height / 2, width, height);
+  };
+  place(playButton_, 6, 32, 32);
+  int left = 46, right = width() - 7;
+  const bool time = width() >= kMiniTimeMinWidth;
+  positionLabel_->setVisible(time);
+  if (time) {
+    place(positionLabel_, left + 2, positionWidth_, 28);
+    left += positionWidth_ + 12;
+  }
+  for (QToolButton* b : {fullscreenButton_, muteButton_}) {
+    right -= 30;
+    place(b, right, 30, 30);
+    right -= 2;
+  }
+  place(seekSlider_, left, right - 4 - left, 28);
+}
+
+void ControlsBar::setMini(bool mini) {
+  if (mini == mini_) return;
+  mini_ = mini;
+  if (mini) {
+    const QList<QWidget*> kept{playButton_, seekSlider_, muteButton_, fullscreenButton_};
+    for (QWidget* w : findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+      if (kept.contains(w) || w->isHidden()) continue;
+      notInMini_ << w;
+      w->hide();
+    }
+  } else {
+    for (QWidget* w : std::exchange(notInMini_, {})) w->show();
+  }
+  updateFullscreenButton();
 }
 
 void ControlsBar::setMenus(GlassMenu* audio, GlassMenu* subtitles, GlassMenu* speed) {
@@ -257,7 +302,16 @@ void ControlsBar::setMuted(bool muted) {
 void ControlsBar::setSpeed(double speed) { speedButton_->setText(speedText(speed)); }
 
 void ControlsBar::setFullscreen(bool fullscreen) {
-  fullscreenButton_->setIcon(icon(fullscreen ? Glyph::ExitFullscreen : Glyph::Fullscreen));
+  fullscreen_ = fullscreen;
+  updateFullscreenButton();
+}
+
+void ControlsBar::updateFullscreenButton() {
+  fullscreenButton_->setIcon(
+      icon(!mini_ && fullscreen_ ? Glyph::ExitFullscreen : Glyph::Fullscreen));
+  const QString tip = mini_ ? tr("Leave the mini player (I)") : tr("Fullscreen (F)");
+  fullscreenButton_->setToolTip(tip);
+  fullscreenButton_->setAccessibleName(tip);
 }
 
 bool ControlsBar::isInteracting() const {

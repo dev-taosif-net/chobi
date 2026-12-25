@@ -30,6 +30,10 @@ enum class Glyph {
   Plus,
   Minus,
   Reset,
+  Picture,
+  Screenshot,
+  OnTop,
+  MiniPlayer,
 };
 
 // Every icon in the window, drawn with QPainter at whatever size and pixel ratio it is shown at.

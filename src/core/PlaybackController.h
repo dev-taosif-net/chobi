@@ -27,6 +27,13 @@ class IWindowController {
   virtual void showPosition() = 0;
   // The user picked an audio track in this language (a core::languageKey): keep it for later.
   virtual void rememberAudioLanguage(const std::string& language) = 0;
+  virtual void takeScreenshot() = 0;  // finds a name for it, and reports how it went
+  // False where the desktop doesn't let a window decide that (Wayland).
+  virtual bool canStayOnTop() const = 0;
+  virtual bool isAlwaysOnTop() const = 0;
+  virtual void setAlwaysOnTop(bool onTop) = 0;
+  virtual bool isMiniPlayer() const = 0;
+  virtual void setMiniPlayer(bool mini) = 0;  // false: back to how the window was before
 };
 
 inline constexpr double kSeekStepSeconds = 5.0;
@@ -36,6 +43,8 @@ inline constexpr double kMaxSubtitleDelay = 60.0;  // both ways
 inline constexpr double kSubtitleScaleStep = 0.1;
 inline constexpr double kMinSubtitleScale = 0.5;
 inline constexpr double kMaxSubtitleScale = 2.0;
+inline constexpr double kZoomStep = 0.1;
+inline constexpr double kMaxZoom = 3.0;  // from 1
 
 // Clamps current + delta into [0, duration]. A duration <= 0 means "unknown" and only the
 // lower bound applies.
@@ -43,6 +52,7 @@ double clampSeekTarget(double current, double delta, double duration);
 double clampVolume(double volume);
 double clampSubtitleDelay(double seconds);
 double clampSubtitleScale(double scale);
+double clampZoom(double zoom);
 
 // Turns user actions into engine commands. Holds no UI types.
 class PlaybackController {
@@ -64,7 +74,14 @@ class PlaybackController {
   void cycleAudioTrack();
   void chooseAudioTrack(std::int64_t id);  // the user's explicit choice, from a key or a menu
   void pauseAndMinimize();
-  void toggleFullscreen();
+  void toggleFullscreen();  // from the mini player: back to the window as it was
+  void toggleFillScreen();
+  void setAspectRatio(double ratio);  // one of kAspectRatios
+  void changeZoom(double delta);
+  void resetZoom();
+  void takeScreenshot();
+  void toggleAlwaysOnTop();
+  void toggleMiniPlayer();
 
   // Engine notifications.
   void onSeekFinished();
@@ -73,8 +90,10 @@ class PlaybackController {
 
  private:
   bool hasSubtitles();  // tells the user when there are none
+  bool hasVideo();      // the same
   void setSubtitleDelay(double seconds);
   void setSubtitleScale(double scale);
+  void setZoom(double zoom);
 
   IPlayerEngine& engine_;
   IWindowController& window_;

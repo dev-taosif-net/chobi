@@ -12,6 +12,7 @@
 #include <QWindow>
 #include <QtGui/qguiapplication_platform.h>
 
+#include "core/PictureFit.h"
 #include "engine/MpvEngine.h"
 
 namespace chobi {
@@ -135,12 +136,10 @@ void MpvVideoWidget::renderScaled(const QSize& full, const QSize& picture) {
   renderVideo(unscaled_->handle(), full);
 
   // Scale so that the video, not the black around it, gets the place it has at this size.
-  const double aspect = engine_->videoAspect() > 0 ? engine_->videoAspect()
-                                                   : double(full.width()) / full.height();
-  const auto videoWidth = [aspect](const QSize& s) {
-    return qMin<double>(s.width(), s.height() * aspect);
-  };
-  const double scale = videoWidth(picture) / videoWidth(full);
+  const core::PlaybackState& state = engine_->state();
+  const double scale =
+      core::standInScale({engine_->videoAspect(), state.fillScreen, state.zoom}, full.width(),
+                         full.height(), picture.width(), picture.height());
   const int w = qRound(full.width() * scale), h = qRound(full.height() * scale);
   const int x = (picture.width() - w) / 2;
   const int y = full.height() - (picture.height() + h) / 2;  // from the bottom, as OpenGL counts

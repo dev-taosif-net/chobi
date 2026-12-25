@@ -22,6 +22,7 @@ class FakeEngine final : public chobi::PlayerEngine {
   std::vector<Opened> opened;
   std::vector<double> seeks;
   int subtitleFloor = 100;
+  double aspect = 0;
   std::string audioLanguage;
   std::vector<chobi::core::Chapter> c;
   std::vector<std::string> screenshots;  // answer with emit screenshotFinished()
@@ -113,6 +114,7 @@ class FakeEngine final : public chobi::PlayerEngine {
   }
   void takeScreenshot(const std::string& path) override { screenshots.push_back(path); }
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }
+  double videoAspect() const override { return aspect; }
   const chobi::core::PlaybackState& state() const override { return s; }
   const std::vector<chobi::core::Track>& tracks() const override { return t; }
   const std::vector<chobi::core::Chapter>& chapters() const override { return c; }

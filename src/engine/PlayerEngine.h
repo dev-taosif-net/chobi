@@ -20,6 +20,9 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   // lifts them above the controls while those are shown.
   virtual void setSubtitleFloor(int percent) { (void)percent; }
 
+  // Width / height of the whole picture as shown, without black bars; 0: nothing shown yet.
+  virtual double videoAspect() const { return 0; }
+
  signals:
   void fileStarted();
   void fileLoaded();
@@ -45,6 +48,7 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void zoomChanged(double zoom);
   void volumeBoostChanged(double decibels);
   void nightModeChanged(bool on);
+  void videoAspectChanged();
   void screenshotFinished(const QString& path, bool saved);
   void mediaTitleChanged(const QString& title);
   void hwdecChanged(const QString& hwdec);
