@@ -51,6 +51,7 @@
 #include "app/Updater.h"
 #include "core/Language.h"
 #include "core/MediaFormats.h"
+#include "core/PlaybackSpeed.h"
 #include "core/ResumeStore.h"
 #include "core/SubtitleFinder.h"
 #include "core/TimeFormat.h"
@@ -66,7 +67,6 @@ constexpr int kBarGap = 10;  // between the bars at the top
 constexpr int kLoadingIndicatorDelayMs = 300;
 constexpr int kAutoUpdateCheckDelayMs = 15000;  // well after startup and the first video
 constexpr qint64 kAutoUpdateCheckInterval = 24 * 60 * 60;
-constexpr double kSpeeds[] = {0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0};
 
 core::Key toCoreKey(int key) {
   switch (key) {
@@ -142,7 +142,7 @@ QString extensionFilter(const std::vector<std::string_view>& exts) {
   return patterns.join(QLatin1Char(' '));
 }
 
-QString speedText(double speed) { return QString::number(speed, 'g', 3) + QChar(0x00D7); }
+QString speedText(double speed) { return QString::fromStdString(core::speedText(speed)); }
 
 // Text from a file in a menu, where "&" would mark a shortcut and a tab start the right column.
 QString menuText(const std::string& text) {
@@ -301,6 +301,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   if (!settings_.audioLanguage.isEmpty()) {
     engine_->setAudioLanguage(settings_.audioLanguage.toStdString());
   }
+  if (settings_.nightMode) engine_->setNightMode(true);
 
   connectEngine();
   if (services.wakeLock) new PlaybackAwake(engine_, services.wakeLock, services.wakeReleaseMs, this);
@@ -475,6 +476,31 @@ void MainWindow::rebuildAudioMenu() {
     connect(a, &QAction::triggered, this, [this, id] { controller_.chooseAudioTrack(id); });
   }
   if (index == 0) audioMenu_->addAction(tr("No audio tracks"))->setEnabled(false);
+  audioMenu_->addSeparator();
+  addSoundControls();
+}
+
+void MainWindow::addSoundControls() {
+  const auto boostText = [](double decibels) {
+    return decibels > 0 ? tr("+%1 dB").arg(std::lround(decibels)) : tr("Off");
+  };
+  auto* boost = new MenuStepper(tr("Volume boost"), tr("Less"), tr("More"),
+                                boostText(core::kMaxVolumeBoost));
+  const auto showBoost = [boost, boostText](double dB) { boost->setValue(boostText(dB), dB == 0); };
+  showBoost(engine_->state().volumeBoost);
+  connect(engine_, &PlayerEngine::volumeBoostChanged, boost, showBoost);
+  connect(boost, &MenuStepper::stepped, this, [this](int direction) {
+    controller_.changeVolumeBoost(direction * core::kVolumeBoostStep);
+  });
+  connect(boost, &MenuStepper::resetRequested, this, [this] { controller_.resetVolumeBoost(); });
+  auto* row = new QWidgetAction(audioMenu_);
+  row->setDefaultWidget(boost);
+  audioMenu_->addAction(row);
+
+  QAction* night = audioMenu_->addAction(tr("Night mode\tD"));
+  night->setCheckable(true);
+  night->setChecked(engine_->state().nightMode);
+  connect(night, &QAction::triggered, this, [this] { controller_.toggleNightMode(); });
 }
 
 void MainWindow::rebuildSubtitleMenu() {
@@ -554,9 +580,17 @@ void MainWindow::addSubtitleSteppers(bool enabled) {
 
 void MainWindow::rebuildSpeedMenu() {
   QActionGroup* group = startOver(speedMenu_);
-  for (double speed : kSpeeds) {
-    QAction* a = addChoice(speedMenu_, group, speedText(speed),
-                           qFuzzyCompare(speed, engine_->state().speed));
+  const double now = engine_->state().speed;
+  for (double speed : core::kPlaybackSpeeds) {
+    const bool current = qFuzzyCompare(speed, now);
+    // Each key stands at the speed it leads to from here.
+    QStringList keys;
+    if (!current && speed == core::slowerSpeed(now)) keys << QStringLiteral("[");
+    if (!current && speed == core::fasterSpeed(now)) keys << QStringLiteral("]");
+    if (speed == 1) keys << QStringLiteral("\\");
+    QString text = speedText(speed);
+    if (!keys.isEmpty()) text += QLatin1Char('\t') + keys.join(QStringLiteral("  "));
+    QAction* a = addChoice(speedMenu_, group, text, current);
     connect(a, &QAction::triggered, this, [this, speed] { engine_->setSpeed(speed); });
   }
 }
@@ -628,7 +662,12 @@ void MainWindow::onProbeFinished(quint64 generation, const ProbeResult& result) 
   std::vector<core::SubtitleFile> subtitles;
   for (std::size_t i = 0; i < result.subtitles.size(); ++i) {
     const ExternalSubtitle& s = result.subtitles[i];
-    subtitles.push_back({s.path.toStdString(), s.info.fileName, s.info.languageTag, i == 0});
+    // A "Subs" folder often holds dozens of languages. One the user doesn't read is only offered.
+    const bool readable = s.info.folder.empty() || s.info.language.empty() ||
+                          std::find(preferredLanguages_.begin(), preferredLanguages_.end(),
+                                    s.info.language) != preferredLanguages_.end();
+    subtitles.push_back(
+        {s.path.toStdString(), s.info.title, s.info.languageTag, i == 0 && readable});
   }
   const double start = result.resumePosition.value_or(0.0);
   load_ = Load::Opening;
@@ -829,8 +868,10 @@ void MainWindow::saveSession() {
   const bool sizeChanged =
       std::exchange(settings_.subtitleScale, engine_->state().subtitleScale) !=
       engine_->state().subtitleScale;
+  const bool nightChanged = std::exchange(settings_.nightMode, engine_->state().nightMode) !=
+                            engine_->state().nightMode;
   if (settings_.rememberVolume) settings_.volume = engine_->state().volume;
-  if (settings_.rememberVolume || sizeChanged) persistSettings();
+  if (settings_.rememberVolume || sizeChanged || nightChanged) persistSettings();
 }
 
 void MainWindow::persistSettings() {
@@ -857,6 +898,7 @@ void MainWindow::applySettings(const AppSettings& settings) {
   settings_.audioLanguage = audioLanguage;
   settings_.volume = engine_->state().volume;
   settings_.subtitleScale = engine_->state().subtitleScale;
+  settings_.nightMode = engine_->state().nightMode;
   persistSettings();
   if (canOfferUnfinished() != offeredUnfinished) offerUnfinished();
   // Turning resume on mid-video: start tracking the current file from now on.

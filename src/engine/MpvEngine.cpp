@@ -42,7 +42,7 @@ enum PropertyId : std::uint64_t {
   kChapterList,
 };
 
-enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100 };
+enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100, kReplyNightMode = 101 };
 constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
 constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
 
@@ -178,6 +178,22 @@ bool selfContained(const std::string& pathOrUrl) {
          core::isVideoExtension(core::toLowerAscii(std::string_view(pathOrUrl).substr(dot + 1)));
 }
 
+// What night mode does to the sound. Above -35 dB only a quarter of the loudness stays, then
+// everything goes up by 15 dB; the limiter takes the peaks that come before the compressor reacts.
+// All channels move together, or the sound would wander between the speakers.
+// Not FFmpeg's dynaudnorm: it holds back 1.4 s of sound, which mpv replaces by seeking when the
+// filter goes, so switching it off froze the picture. This holds back 5 ms.
+// The filters are named one by one, not as one lavfi=[graph]: only then does mpv refuse them right
+// away if its FFmpeg lacks one. A graph would fail with the next file, and take its sound along.
+QByteArray nightModeFilters(double volumeBoost) {
+  // mpv mixes surround sound down to stereo and applies the volume boost after its filters. Leave
+  // room for both, or they would clip.
+  const QByteArray limit = QByteArray::number(-6 - volumeBoost, 'f', 1);
+  return "acompressor=threshold=-35dB:ratio=4:knee=6dB:attack=20:release=400:makeup=15dB:"
+         "link=maximum:detection=rms,"
+         "alimiter=limit=" + limit + "dB:attack=5:release=100:level=false";
+}
+
 // mpv keeps some options as float: 1.1 comes back as 1.10000002384.
 double withoutFloatNoise(double v) { return std::round(v * 1000) / 1000; }
 
@@ -203,7 +219,9 @@ double shownAspect(const mpv_node& dimensions) {
 }  // namespace
 
 MpvEngine::MpvEngine(const Options& options, QObject* parent)
-    : PlayerEngine(parent), verboseLog_(options.verboseLog) {
+    : PlayerEngine(parent),
+      verboseLog_(options.verboseLog),
+      nightModeFilter_(options.nightModeFilter) {
   mpv_ = mpv_create();
   if (!mpv_) {
     initError_ = QStringLiteral("mpv_create() failed (is LC_NUMERIC set to \"C\"?)");
@@ -377,8 +395,18 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         emit warningRaised(QStringLiteral("A stream uses a codec this build cannot decode: ") +
                            text);
       }
+      // The filter is there but doesn't work.
+      if (state_.nightMode && (text.startsWith(QLatin1String("Audio filter initialized failed")) ||
+                               text.startsWith(QLatin1String("Disabling filter")))) {
+        nightModeFailed();
+      }
       break;
     }
+    case MPV_EVENT_SET_PROPERTY_REPLY:
+      if (event.error < 0 && event.reply_userdata == kReplyNightMode && state_.nightMode) {
+        nightModeFailed();
+      }
+      break;
     case MPV_EVENT_COMMAND_REPLY:
       if (event.reply_userdata >= kReplyLoadBase) {
         onLoadReply(event.reply_userdata - kReplyLoadBase, event.error,
@@ -660,7 +688,13 @@ void MpvEngine::setMuted(bool muted) {
   setFlag("mute", muted);
 }
 
-void MpvEngine::setSpeed(double speed) { setDouble("speed", speed); }
+void MpvEngine::setSpeed(double speed) {
+  if (speed != state_.speed) {
+    state_.speed = speed;
+    emit speedChanged(speed);
+  }
+  setDouble("speed", speed);
+}
 
 void MpvEngine::setAudioLanguage(const std::string& language) {
   audioLanguage_ = language;
@@ -791,6 +825,7 @@ void MpvEngine::setVolumeBoost(double decibels) {
     emit volumeBoostChanged(decibels);
   }
   setDouble("volume-gain", decibels);
+  if (state_.nightMode) applyNightMode();
 }
 
 void MpvEngine::setNightMode(bool on) {
@@ -798,7 +833,22 @@ void MpvEngine::setNightMode(bool on) {
     state_.nightMode = on;
     emit nightModeChanged(on);
   }
-  setString("af", on ? "@night:lavfi=[dynaudnorm=f=250:g=11:m=6:p=0.9]" : "");
+  applyNightMode();
+}
+
+void MpvEngine::applyNightMode() {
+  if (!mpv_) return;
+  QByteArray filters;
+  if (state_.nightMode) {
+    filters = nightModeFilter_.isEmpty() ? nightModeFilters(state_.volumeBoost) : nightModeFilter_;
+  }
+  const char* value = filters.constData();
+  mpv_set_property_async(mpv_, kReplyNightMode, "af", MPV_FORMAT_STRING, &value);
+}
+
+void MpvEngine::nightModeFailed() {
+  setNightMode(false);
+  emit warningRaised(QStringLiteral("Night mode doesn't work with this build of FFmpeg."));
 }
 
 void MpvEngine::takeScreenshot(const std::string& path) {

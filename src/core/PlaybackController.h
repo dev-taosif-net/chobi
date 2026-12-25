@@ -36,6 +36,8 @@ inline constexpr double kMaxSubtitleDelay = 60.0;  // both ways
 inline constexpr double kSubtitleScaleStep = 0.1;
 inline constexpr double kMinSubtitleScale = 0.5;
 inline constexpr double kMaxSubtitleScale = 2.0;
+inline constexpr double kVolumeBoostStep = 3;  // dB
+inline constexpr double kMaxVolumeBoost = 12;  // dB; also mpv's own limit
 
 // Clamps current + delta into [0, duration]. A duration <= 0 means "unknown" and only the
 // lower bound applies.
@@ -43,6 +45,7 @@ double clampSeekTarget(double current, double delta, double duration);
 double clampVolume(double volume);
 double clampSubtitleDelay(double seconds);
 double clampSubtitleScale(double scale);
+double clampVolumeBoost(double decibels);
 
 // Turns user actions into engine commands. Holds no UI types.
 class PlaybackController {
@@ -61,6 +64,10 @@ class PlaybackController {
   void resetSubtitleDelay();
   void changeSubtitleScale(double delta);
   void resetSubtitleScale();
+  void setSpeed(double speed);
+  void changeVolumeBoost(double delta);
+  void resetVolumeBoost();
+  void toggleNightMode();
   void cycleAudioTrack();
   void chooseAudioTrack(std::int64_t id);  // the user's explicit choice, from a key or a menu
   void pauseAndMinimize();
@@ -75,6 +82,7 @@ class PlaybackController {
   bool hasSubtitles();  // tells the user when there are none
   void setSubtitleDelay(double seconds);
   void setSubtitleScale(double scale);
+  void setVolumeBoost(double decibels);
 
   IPlayerEngine& engine_;
   IWindowController& window_;

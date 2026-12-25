@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSet>
 
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
@@ -26,6 +27,52 @@ std::vector<std::string> listFiles(const QDir& dir, bool (*accepts)(std::string_
     }
   }
   return entries;
+}
+
+// The names in `dir`, as they come. Doesn't look at the files behind them: on a network drive that
+// can cost a round trip each.
+template <typename F>
+void forEachName(const QString& dir, F f) {
+  QDirIterator it(dir, QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot);
+  while (it.hasNext()) {
+    it.next();
+    f(it.fileName());
+  }
+}
+
+bool isSubtitle(const QString& name) {
+  return core::isAutoSubtitleExtension(lowerSuffix(name).toStdString());
+}
+
+// What the folders for subtitles in `dir` hold for this video: `names`, and in each the one folder
+// that has the video's name. No deeper, and no folder twice: a link may lead back up.
+std::vector<core::SubtitleFolder> listSubtitleFolders(const QDir& dir, const std::string& video,
+                                                      QStringList names, bool onlyVideo) {
+  constexpr int kMaxFolders = 4;  // Linux tells "Subs" from "subs"
+  std::vector<core::SubtitleFolder> out;
+  QSet<QString> seen{dir.canonicalPath()};
+  const auto list = [&](const QString& path, bool forThisVideo, bool lookForOwn) {
+    QStringList own;
+    // Empty for what isn't there, and for a link in a circle.
+    const QString real = QFileInfo(dir.filePath(path)).canonicalFilePath();
+    if (real.isEmpty() || seen.contains(real)) return own;
+    seen.insert(real);
+    core::SubtitleFolder folder{path.toStdString(), forThisVideo, {}};
+    forEachName(real, [&](const QString& name) {
+      if (isSubtitle(name)) folder.entries.push_back(name.toStdString());
+      if (lookForOwn && core::isFolderOfVideo(video, name.toStdString())) own << name;
+    });
+    out.push_back(std::move(folder));
+    own.sort();
+    return own.mid(0, kMaxFolders);
+  };
+  names.sort();
+  for (const QString& name : names.mid(0, kMaxFolders)) {
+    for (const QString& own : list(name, onlyVideo, true)) {
+      list(name + QLatin1Char('/') + own, true, false);
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -52,13 +99,34 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
   if (resume) result.resumePosition = resume->lookup(result.resumeKey);
 
   const QDir dir = info.absoluteDir();
-  const std::vector<std::string> entries = listFiles(dir, core::isAutoSubtitleExtension);
+  std::vector<std::string> entries;
+  QStringList subtitleFolders;
+  bool onlyVideo = true;
+#ifdef Q_OS_WIN
+  constexpr Qt::CaseSensitivity kNameCase = Qt::CaseInsensitive;  // the path may be typed by hand
+#else
+  constexpr Qt::CaseSensitivity kNameCase = Qt::CaseSensitive;
+#endif
+  forEachName(dir.path(), [&](const QString& name) {
+    if (isSubtitle(name)) {
+      entries.push_back(name.toStdString());
+    } else if (core::isSubtitleFolderName(name.toStdString())) {
+      subtitleFolders << name;
+    } else if (onlyVideo && name.compare(fileName, kNameCase) != 0) {
+      onlyVideo = !core::isVideoExtension(lowerSuffix(name).toStdString());
+    }
+  });
 
   core::SubtitleMatchOptions options;
   options.preferredLanguages = preferredLanguages;
-  for (core::SubtitleCandidate& c : core::findSubtitles(fileName.toStdString(), entries, options)) {
-    const QString subPath = dir.filePath(QString::fromStdString(c.fileName));
-    if (!QFileInfo(subPath).isReadable()) continue;
+  const std::vector<core::SubtitleFolder> folders =
+      listSubtitleFolders(dir, fileName.toStdString(), subtitleFolders, onlyVideo);
+  for (core::SubtitleCandidate& c :
+       core::findSubtitles(fileName.toStdString(), entries, options, folders)) {
+    const std::string name = c.folder.empty() ? c.fileName : c.folder + '/' + c.fileName;
+    const QString subPath = dir.filePath(QString::fromStdString(name));
+    const QFileInfo file(subPath);
+    if (!file.isFile() || !file.isReadable()) continue;
     result.subtitles.push_back({subPath, std::move(c)});
   }
   return result;

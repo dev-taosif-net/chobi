@@ -310,7 +310,7 @@ class LookTest : public QObject {
     QTest::mousePress(audio, Qt::LeftButton);
     auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 2);
+    QCOMPARE(menu->actions().size(), 5);  // two tracks, a line, volume boost, night mode
     const int barTop = audio->parentWidget()->mapToGlobal(QPoint(0, 0)).y();
     QVERIFY(menu->geometry().bottom() < barTop);
     menu->actions().at(1)->trigger();
@@ -384,6 +384,70 @@ class LookTest : public QObject {
     QCOMPARE(QApplication::activePopupWidget(), menu);
     QTest::keyClick(size, Qt::Key_Escape);
     QVERIFY(!QApplication::activePopupWidget());
+  }
+
+  void audioMenuHasVolumeBoostAndNightMode() {
+    play();
+    engine->setVolumeBoost(9);
+    const auto open = [&] {
+      QTest::mousePress(button(QStringLiteral("Audio track (A)")), Qt::LeftButton);
+      return qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+    };
+    GlassMenu* menu = open();
+    QVERIFY(menu);
+    auto* boost = menu->findChild<chobi::MenuStepper*>();
+    QVERIFY(boost && boost->isEnabled());
+    QCOMPARE(boost->value(), QStringLiteral("+9 dB"));
+    QCOMPARE(layoutProblem(boost), QString());
+    while (!boost->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(boost, Qt::Key_Right);
+    QTest::keyClick(boost, Qt::Key_Right);
+    QCOMPARE(boost->value(), QStringLiteral("+12 dB"));
+    QCOMPARE(engine->s.volumeBoost, 12.0);
+    QTest::keyClick(boost, Qt::Key_Return);
+    QCOMPARE(boost->value(), QStringLiteral("Off"));
+    QCOMPARE(QApplication::activePopupWidget(), menu);  // still open
+
+    QAction* night = menu->actions().last();
+    QCOMPARE(night->text(), QStringLiteral("Night mode\tD"));
+    QVERIFY(night->isCheckable() && !night->isChecked());
+    night->trigger();
+    QVERIFY(engine->s.nightMode);
+    menu->close();
+    QTest::qWait(120);
+    menu = open();
+    QVERIFY(menu);
+    QVERIFY(menu->actions().last()->isChecked());
+    QVERIFY(menu->actions().at(0)->isChecked());  // the track, too
+    menu->close();
+
+    QTest::qWait(120);
+    engine->t.clear();  // nothing to choose from, but the rest is for every video
+    menu = open();
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 4);
+    QVERIFY(menu->findChild<chobi::MenuStepper*>()->isEnabled());
+    menu->close();
+  }
+
+  void speedMenuShowsTheKeys() {
+    engine->setSpeed(1.5);
+    QTest::mousePress(button(QStringLiteral("Playback speed")), Qt::LeftButton);
+    auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+    QVERIFY(menu);
+    const auto texts = [menu] {
+      QStringList out;
+      for (QAction* a : menu->actions()) out << a->text().remove(QChar(0x00D7));
+      return out;
+    };
+    QCOMPARE(texts(), (QStringList{"0.5", "0.75", "1\t\\", "1.25\t[", "1.5", "1.75\t]", "2"}));
+    engine->setSpeed(0.75);
+    emit menu->aboutToShow();
+    QCOMPARE(texts(), (QStringList{"0.5\t[", "0.75", "1\t]  \\", "1.25", "1.5", "1.75", "2"}));
+    engine->setSpeed(2);  // no faster one
+    emit menu->aboutToShow();
+    QCOMPARE(texts().last(), QStringLiteral("2"));
+    menu->close();
   }
 
   void subtitleMenuWithoutSubtitlesHasNothingToAdjust() {

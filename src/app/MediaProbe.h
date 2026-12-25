@@ -28,9 +28,9 @@ struct ProbeResult {
   std::vector<ExternalSubtitle> subtitles;  // best first
 };
 
-// Everything that touches the filesystem before playback: stat, one non-recursive listing of
-// the video's directory (filtered to subtitle extensions) and the resume lookup.
-// Runs on a worker thread.
+// Everything that touches the filesystem before playback: stat, the names in the video's folder, in
+// a "Subs" folder there and in the one inside that has the video's name, and the resume lookup.
+// Never goes deeper, and looks only at the files it chose. Runs on a worker thread.
 ProbeResult probeMedia(const QString& path, const std::vector<std::string>& preferredLanguages,
                        ResumeService* resume);
 

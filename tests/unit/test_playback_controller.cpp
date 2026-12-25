@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/PlaybackController.h"
+#include "core/PlaybackSpeed.h"
 
 using namespace chobi::core;
 
@@ -362,6 +363,60 @@ class PlaybackControllerTest : public QObject {
     }
     QCOMPARE(engine.s.subtitleDelay, 0.0);
     QCOMPARE(engine.s.subtitleScale, 1.0);
+  }
+
+  void speedKeysGoThroughTheMenu() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::Faster);
+    QCOMPARE(window.log.back(), std::string("msg Speed 1.25×"));
+    for (int i = 0; i < 9; ++i) c.trigger(Action::Faster);
+    QCOMPARE(engine.s.speed, 2.0);
+    QCOMPARE(window.log.back(), std::string("msg Speed 2×"));
+    c.trigger(Action::NormalSpeed);
+    QCOMPARE(engine.s.speed, 1.0);
+    c.trigger(Action::Slower);
+    c.trigger(Action::Slower);
+    c.trigger(Action::Slower);
+    QCOMPARE(engine.s.speed, 0.5);
+    QCOMPARE(window.log.back(), std::string("msg Speed 0.5×"));
+  }
+
+  void speedInBetweenGoesToTheNearestStep() {
+    QCOMPARE(fasterSpeed(1.1), 1.25);
+    QCOMPARE(slowerSpeed(1.1), 1.0);
+    QCOMPARE(fasterSpeed(1.7500001), 2.0);  // float noise is no step
+    QCOMPARE(slowerSpeed(1.7499999), 1.5);
+    QCOMPARE(fasterSpeed(0.1), 0.5);
+    QCOMPARE(slowerSpeed(0.1), 0.5);
+    QCOMPARE(slowerSpeed(5), 2.0);
+    QCOMPARE(fasterSpeed(5), 2.0);
+  }
+
+  void volumeBoostStepsAndClamps() {
+    PlaybackController c(engine, window);
+    c.changeVolumeBoost(kVolumeBoostStep);
+    QCOMPARE(window.log.back(), std::string("msg Volume boost +3 dB"));
+    for (int i = 0; i < 9; ++i) c.changeVolumeBoost(kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 12.0);
+    c.changeVolumeBoost(-kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 9.0);
+    c.resetVolumeBoost();
+    c.changeVolumeBoost(-kVolumeBoostStep);
+    QCOMPARE(engine.s.volumeBoost, 0.0);
+    QCOMPARE(window.log.back(), std::string("msg Volume boost off"));
+    QCOMPARE(clampVolumeBoost(std::nan("")), 0.0);
+    c.trigger(Action::VolumeUp);  // the volume itself still ends at 100
+    QCOMPARE(engine.s.volume, 100.0);
+  }
+
+  void nightModeKey() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ToggleNightMode);
+    QVERIFY(engine.s.nightMode);
+    QCOMPARE(window.log.back(), std::string("msg Night mode on"));
+    c.trigger(Action::ToggleNightMode);
+    QVERIFY(!engine.s.nightMode);
+    QCOMPARE(window.log.back(), std::string("msg Night mode off"));
   }
 
   void fullscreenMuteOpenQuit() {
