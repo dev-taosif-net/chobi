@@ -20,4 +20,14 @@ QThreadPool& lookups() {
   return pool;
 }
 
+QThreadPool& checks() {
+  static QThreadPool pool;
+  static const bool once = [] {
+    pool.setMaxThreadCount(8);  // they mostly wait, whatever the number of cores
+    return true;
+  }();
+  (void)once;
+  return pool;
+}
+
 }  // namespace chobi::background

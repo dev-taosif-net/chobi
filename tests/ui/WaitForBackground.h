@@ -9,4 +9,5 @@
 inline void waitForBackground() {
   chobi::background::lookups().waitForDone();
   chobi::background::saves().waitForDone();
+  chobi::background::checks().waitForDone();
 }

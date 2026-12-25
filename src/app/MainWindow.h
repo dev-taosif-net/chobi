@@ -18,6 +18,7 @@ class QMenu;
 
 namespace chobi {
 
+class ContinueList;
 class ControlsBar;
 class FullscreenTransition;
 class GlassLabel;
@@ -30,6 +31,7 @@ class ResumeService;
 class SettingsStore;
 class StageView;
 class TitleBar;
+class UnfinishedVideos;
 class UpdateBar;
 class Updater;
 class WakeLock;
@@ -121,6 +123,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void lookForNextEpisode();
   void stopNextEpisode();
   void layoutNextEpisode();
+  bool canOfferUnfinished() const;
+  void offerUnfinished();
+  void layoutContinueList();
   void onFileLoaded();
   void onFileFailed(const QString& message);
   void openFileDialog();
@@ -165,6 +170,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   InstanceServer* instance_;
   UpdateBar* updateBar_ = nullptr;
   NextEpisodeBar* nextBar_;
+  UnfinishedVideos* unfinished_;
+  ContinueList* continueList_;  // the above, while there is nothing else to show
+  QElapsedTimer listClicked_;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
@@ -198,6 +206,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   QString displayName_;
   std::string resumeKey_;
   QString resumePath_;
+  bool positionKnown_ = false;  // the engine reported one for this video
   std::vector<ExternalSubtitle> pendingSubtitles_;
   QString lastError_;
   QString lastDirectory_;

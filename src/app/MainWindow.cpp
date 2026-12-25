@@ -30,6 +30,7 @@
 #include <QWindow>
 
 #include "app/Background.h"
+#include "app/ContinueList.h"
 #include "app/ControlsBar.h"
 #include "app/FullscreenTransition.h"
 #include "app/GlassMenu.h"
@@ -45,6 +46,7 @@
 #include "app/StageView.h"
 #include "app/Theme.h"
 #include "app/TitleBar.h"
+#include "app/UnfinishedVideos.h"
 #include "app/UpdateBar.h"
 #include "app/Updater.h"
 #include "core/Language.h"
@@ -216,6 +218,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 
   stage_ = new StageView(this);
   stage_->showIdle();
+  unfinished_ = new UnfinishedVideos(this);
+  continueList_ = new ContinueList(this);
   controls_ = new ControlsBar(this);
   titleBar_ = new TitleBar(this);
   titleBar_->setTitle(windowTitle());
@@ -279,6 +283,19 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
     if (!controls_->isSeeking()) openLocation(nextEpisodePath_);  // about to seek back
   });
   connect(titleBar_, &TitleBar::closeClicked, this, &MainWindow::close);
+  connect(unfinished_, &UnfinishedVideos::changed, this, [this] {
+    continueList_->setVideos(unfinished_->videos());
+    layoutContinueList();
+  });
+  connect(continueList_, &ContinueList::openRequested, this, [this](const QString& path) {
+    listClicked_.start();
+    openLocation(path);
+  });
+  connect(continueList_, &ContinueList::forgetRequested, this, [this](const std::string& key) {
+    listClicked_.start();
+    unfinished_->remove(key);
+    background::saves().start([resume = resume_, key] { resume->forget(key); });
+  });
   controls_->setVolume(engine_->state().volume);  // e.g. the remembered volume
 
   if (!settings_.audioLanguage.isEmpty()) {
@@ -294,6 +311,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
     });
   }
   resize(960, 540);
+  // Once the event loop runs: by then a video given at startup is on its way, and nothing is read.
+  QTimer::singleShot(0, this, &MainWindow::offerUnfinished);
 }
 
 MainWindow::~MainWindow() {
@@ -312,6 +331,7 @@ MainWindow::~MainWindow() {
 void MainWindow::connectEngine() {
   connect(engine_, &PlayerEngine::positionChanged, controls_, &ControlsBar::setPosition);
   connect(engine_, &PlayerEngine::positionChanged, this, [this](double seconds) {
+    if (seconds > 0 && engine_->state().loaded) positionKnown_ = true;
     if (!osdFollowsPosition_ || !osd_->isVisible()) return;
     setOsdText(QString::fromStdString(core::formatPosition(seconds, engine_->state().duration)));
   });
@@ -338,7 +358,9 @@ void MainWindow::connectEngine() {
   connect(engine_, &PlayerEngine::playbackRestarted, this, [this] { controller_.onSeekFinished(); });
   connect(engine_, &PlayerEngine::fileStarted, this, [this] { controller_.onFileChanged(); });
   connect(engine_, &PlayerEngine::fileLoaded, this, &MainWindow::onFileLoaded);
-  connect(engine_, &PlayerEngine::fileFailed, this, &MainWindow::onFileFailed);
+  connect(engine_, &PlayerEngine::fileFailed, this, [this](const QString& message) {
+    if (load_ != Load::Probing) onFileFailed(message);  // else it was the video before
+  });
   connect(engine_, &PlayerEngine::mediaTitleChanged, this, &MainWindow::updateTitle);
   connect(engine_, &PlayerEngine::bufferingChanged, this, [this](bool buffering) {
     if (buffering) {
@@ -556,7 +578,9 @@ void MainWindow::openLocation(const QString& location) {
   displayName_ = source->isLocalFile ? QFileInfo(source->location).fileName() : source->location;
   resumeKey_.clear();
   resumePath_.clear();
+  positionKnown_ = false;
   lastError_.clear();
+  unfinished_->clear();
   stage_->hide();
   loadingTimer_.start();
   updateTitle();
@@ -692,6 +716,41 @@ void MainWindow::layoutNextEpisode() {
                               size));
 }
 
+// While there is nothing to play: at the start, and after an error.
+bool MainWindow::canOfferUnfinished() const {
+  return resume_ && settings_.resumePlayback && settings_.showUnfinished && load_ == Load::None;
+}
+
+void MainWindow::offerUnfinished() {
+  if (canOfferUnfinished()) {
+    unfinished_->load(resume_);
+  } else {
+    unfinished_->clear();
+  }
+}
+
+void MainWindow::layoutContinueList() {
+  const int inset = edgeInset();
+  QRect space(inset, osdTop(), controls_->width(), controls_->y() - inset - osdTop());
+  const bool error = !lastError_.isEmpty();
+  // An error is more important. The list goes below it, if there is room for both.
+  if (error) space.setTop(space.top() + StageView::kErrorHeight + kBarGap);
+  QRect list(QPoint(0, 0), continueList_->preferredSize(space.size()));
+  int taken = 0;
+  if (!list.isEmpty()) {
+    list.moveCenter(space.center());
+    if (error) {
+      list.moveBottom(space.bottom());
+      taken = list.height() + kBarGap;
+    }
+    continueList_->setGeometry(list);
+  }
+  continueList_->setVisible(!list.isEmpty());
+  // In a small window the list would lie right on the frame.
+  stage_->setFrameVisible(list.isEmpty() || space.adjusted(16, 16, -16, -16).contains(list));
+  stage_->setBottomInset(controls_->height() + inset + taken);
+}
+
 void MainWindow::onFileLoaded() {
   if (load_ == Load::Opening) load_ = Load::Loaded;
   loadingTimer_.stop();
@@ -711,6 +770,7 @@ void MainWindow::onFileFailed(const QString& message) {
   resumePath_.clear();
   controls_->setPaused(true);
   stage_->showError(tr("Cannot play “%1”").arg(displayName_), message);
+  offerUnfinished();
   showControls();
   updateTitle();
 }
@@ -752,6 +812,8 @@ void MainWindow::saveResumePosition() {
   if (resumeKey_.empty() || !resume_ || !settings_.resumePlayback) return;
   const core::PlaybackState& s = engine_->state();
   if (!s.loaded) return;
+  // Still on its way to where it continues: 0 would make the saved position be forgotten.
+  if (s.position <= 0 && !positionKnown_) return;
   std::shared_ptr<ResumeService> resume = resume_;
   const std::string key = resumeKey_;
   const QString path = resumePath_;
@@ -789,12 +851,14 @@ void MainWindow::rememberAudioLanguage(const std::string& language) {
 
 void MainWindow::applySettings(const AppSettings& settings) {
   const bool resumeTurnedOn = settings.resumePlayback && !settings_.resumePlayback;
+  const bool offeredUnfinished = canOfferUnfinished();
   const QString audioLanguage = settings_.audioLanguage;  // not one of the dialog's options
   settings_ = settings;
   settings_.audioLanguage = audioLanguage;
   settings_.volume = engine_->state().volume;
   settings_.subtitleScale = engine_->state().subtitleScale;
   persistSettings();
+  if (canOfferUnfinished() != offeredUnfinished) offerUnfinished();
   // Turning resume on mid-video: start tracking the current file from now on.
   if (resumeTurnedOn && engine_->state().loaded) {
     showMessage(tr("Resume is on: this video will continue from here next time").toStdString());
@@ -807,6 +871,7 @@ void MainWindow::openSettings() {
   connect(&dialog, &SettingsDialog::checkNowRequested, this, [this] { checkForUpdates(true); });
   connect(&dialog, &SettingsDialog::forgetPositionsRequested, this, [this] {
     if (!resume_) return;
+    unfinished_->clear();
     std::shared_ptr<ResumeService> resume = resume_;
     background::saves().start([resume] { resume->clear(); });
   });
@@ -962,7 +1027,6 @@ void MainWindow::layoutOverlays() {
   const int barHeight = controls_->preferredHeight(barWidth);
   controls_->setGeometry(inset, content.height() - inset - barHeight, barWidth, barHeight);
   stage_->setGeometry(content);
-  stage_->setBottomInset(barHeight + inset);
 
   int top = inset;
   if (updateBar_ && !updateBar_->isHidden()) {
@@ -971,6 +1035,7 @@ void MainWindow::layoutOverlays() {
     top += updateHeight + kBarGap;
   }
   titleBar_->setGeometry(inset, top, barWidth, TitleBar::kHeight);
+  layoutContinueList();
   layoutOsd();
   layoutNextEpisode();
   updateSubtitleFloor();
@@ -1078,7 +1143,8 @@ void MainWindow::dropEvent(QDropEvent* event) {
 void MainWindow::mousePressEvent(QMouseEvent* event) {
   // Presses the video surface ignores land here. Controls and the update bar keep theirs.
   QWidget* hit = childAt(event->position().toPoint());
-  if (event->button() == Qt::LeftButton && !isFullScreen() && (!hit || hit == video_)) {
+  if (event->button() == Qt::LeftButton && !isFullScreen() &&
+      (!hit || hit == video_ || hit == continueList_)) {
     dragPending_ = true;
     dragStart_ = event->globalPosition().toPoint();
   }
@@ -1104,6 +1170,8 @@ void MainWindow::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void MainWindow::mouseDoubleClickEvent(QMouseEvent* event) {
+  // The first of the two clicks was on the list, which is gone by now.
+  if (listClicked_.isValid() && listClicked_.elapsed() < QApplication::doubleClickInterval()) return;
   if (event->button() == Qt::LeftButton) controller_.toggleFullscreen();
 }
 

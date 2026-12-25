@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 
+#include <limits>
+
 #include "core/ResumeStore.h"
 
 using namespace chobi::core;
@@ -68,6 +70,9 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(t.entries()[0].updatedAt, kT0);
     QCOMPARE(t.entries()[1].updatedAt, kT0 + 10);
     QCOMPARE(t.lookup(b, kT0 + 20).value_or(-1), 95.5);
+    QCOMPARE(t.entries()[0].duration, 0.0);  // unknown
+    QCOMPARE(t.entries()[1].duration, 1000.0);
+    QCOMPARE(t.serialize(), s.serialize());
   }
 
   void migratesVersion1Files() {
@@ -76,7 +81,48 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(s.lookup("10:old.mkv", kT0).value_or(-1), 120.5);
     QCOMPARE(s.entries().front().updatedAt, kT0);  // full 7 days from the upgrade
     QVERIFY(s.entries().front().path.empty());     // unknown path: only expiry applies
-    QVERIFY(s.serialize().rfind("chobi-resume 2\n", 0) == 0);
+    QVERIFY(s.serialize().rfind("chobi-resume 3\n", 0) == 0);
+  }
+
+  void migratesVersion2Files() {
+    ResumeStore s;
+    s.parse("chobi-resume 2\n120.5\t" + std::to_string(kT0 - kDay) + "\t10:a.mkv\t/v/a.mkv\n", kT0);
+    QCOMPARE(s.size(), std::size_t{1});
+    const ResumeStore::Entry& e = s.entries().front();
+    QCOMPARE(e.position, 120.5);
+    QCOMPARE(e.updatedAt, kT0 - kDay);
+    QCOMPARE(e.path, std::string("/v/a.mkv"));
+    QCOMPARE(e.duration, 0.0);
+    QCOMPARE(s.serialize(), "chobi-resume 3\n120.5\t" + std::to_string(kT0 - kDay) +
+                                "\t10:a.mkv\t/v/a.mkv\t0.0\n");
+  }
+
+  void aBadDurationCostsOnlyTheDuration() {
+    ResumeStore s;
+    const std::string t = std::to_string(kT0);
+    for (const char* duration : {"", "abc", "-5", "nan", "inf"}) {
+      s.parse("chobi-resume 3\n50\t" + t + "\tk\t/a\t" + duration + "\n", kT0);
+      QCOMPARE(s.lookup("k", kT0).value_or(-1), 50.0);
+      QCOMPARE(s.entries().front().duration, 0.0);
+    }
+    s.record("k", "/a", 60, std::numeric_limits<double>::infinity(), kT0);
+    QCOMPARE(s.entries().front().duration, 0.0);
+  }
+
+  void unfinishedNewestFirst() {
+    ResumeStore s;
+    s.record("old", "/v/old", 600, 3600, kT0 - 8 * kDay);
+    s.record("clock was ahead", "/v/ahead", 600, 3600, kT0 + 50);
+    s.record("first", "/v/first", 600, 3600, kT0);
+    s.record("no path", "", 600, 3600, kT0);
+    s.record("second", "/v/second", 600, 0, kT0);
+    s.record("done", "/v/done", 600, 3600, kT0);
+    s.record("done", "/v/done", 3590, 3600, kT0);
+    s.record("first", "/v/first", 700, 3600, kT0 + 1);
+    std::vector<std::string> keys;
+    for (const ResumeStore::Entry& e : s.unfinished(kT0 + 60)) keys.push_back(e.key);
+    QCOMPARE(keys, std::vector<std::string>({"clock was ahead", "first", "second"}));
+    QCOMPARE(s.size(), std::size_t{5});  // looking changes nothing
   }
 
   void timesFromAWrongClockStillExpire() {

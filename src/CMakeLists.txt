@@ -26,6 +26,7 @@ add_library(chobi_app STATIC
   engine/MpvVideoWidget.cpp
   app/Background.cpp
   app/Bench.cpp
+  app/ContinueList.cpp
   app/ControlsBar.cpp
   app/FullscreenTransition.cpp
   app/GlassMenu.cpp
@@ -46,6 +47,7 @@ add_library(chobi_app STATIC
   app/Style.cpp
   app/Theme.cpp
   app/TitleBar.cpp
+  app/UnfinishedVideos.cpp
   app/UpdateBar.cpp
   app/UpdateManifest.cpp
   app/Updater.cpp

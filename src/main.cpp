@@ -196,7 +196,7 @@ int main(int argc, char* argv[]) {
   auto resume = std::make_shared<chobi::ResumeService>(dataDir + QStringLiteral("/resume.tsv"));
   // Drop saved positions of videos deleted since the last run (expired ones go on load).
   chobi::Updater updater(chobi::Updater::defaultConfig());
-  chobi::background::lookups().start([resume, downloads = updater.downloadDir()] {
+  chobi::background::checks().start([resume, downloads = updater.downloadDir()] {
     resume->pruneDeletedVideos();
     chobi::Updater::removeOldDownloads(downloads);
   });
