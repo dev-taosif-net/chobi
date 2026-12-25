@@ -7,6 +7,7 @@
 
 #include <QString>
 
+#include "core/Episodes.h"
 #include "core/SubtitleFinder.h"
 
 namespace chobi {
@@ -32,5 +33,13 @@ struct ProbeResult {
 // Runs on a worker thread.
 ProbeResult probeMedia(const QString& path, const std::vector<std::string>& preferredLanguages,
                        ResumeService* resume);
+
+struct FolderListing {
+  core::FolderVideos videos;
+  std::optional<std::string> nextEpisode;
+};
+
+// The other videos in the folder of `path`, one non-recursive listing. Runs on a worker thread.
+FolderListing listFolder(const QString& path);
 
 }  // namespace chobi

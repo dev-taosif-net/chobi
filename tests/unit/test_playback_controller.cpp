@@ -56,6 +56,7 @@ struct RecordingWindow : IWindowController {
   }
   void minimize() override { log.push_back("minimize"); }
   void requestOpenFile() override { log.push_back("open-dialog"); }
+  void requestAdjacentFile(bool next) override { log.push_back(next ? "next" : "previous"); }
   void requestQuit() override { log.push_back("quit"); }
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
@@ -106,6 +107,14 @@ class PlaybackControllerTest : public QObject {
     engine.s.position = 55;
     c.trigger(Action::SeekBackward);
     QCOMPARE(engine.log.back(), std::string("seek -5.000000 relative"));
+  }
+
+  void nextAndPreviousFileGoToTheWindow() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::NextFile);
+    c.trigger(Action::PreviousFile);
+    QCOMPARE(window.log, (std::vector<std::string>{"next", "previous"}));
+    QVERIFY(engine.log.empty());  // the current video keeps playing until the other one is found
   }
 
   void arrowKeysNeverSendAnExactSeek() {

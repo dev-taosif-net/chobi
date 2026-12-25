@@ -19,6 +19,7 @@ class IWindowController {
   virtual void setFullscreen(bool fullscreen) = 0;
   virtual void minimize() = 0;
   virtual void requestOpenFile() = 0;
+  virtual void requestAdjacentFile(bool next) = 0;  // in the current video's folder
   virtual void requestQuit() = 0;
   virtual void showMessage(const std::string& text) = 0;
   // Shows the playback position on the OSD and keeps it current until the OSD hides, like

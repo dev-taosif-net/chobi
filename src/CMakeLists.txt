@@ -3,6 +3,7 @@
 # Toolkit-free logic: no Qt, no libmpv. Unit-tested on its own.
 add_library(chobi_core STATIC
   core/Awake.cpp
+  core/Episodes.cpp
   core/KeyMap.cpp
   core/Version.cpp
   core/AudioChoice.cpp
@@ -32,6 +33,7 @@ add_library(chobi_app STATIC
   app/MainWindow.cpp
   app/MediaPath.cpp
   app/MediaProbe.cpp
+  app/NextEpisodeBar.cpp
   app/PlaybackAwake.cpp
   app/ResumeService.cpp
   app/SeekHint.cpp

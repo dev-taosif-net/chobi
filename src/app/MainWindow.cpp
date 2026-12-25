@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <QActionGroup>
 #include <QApplication>
@@ -10,6 +11,7 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -31,6 +33,7 @@
 #include "app/GlassPanel.h"
 #include "app/Icons.h"
 #include "app/MediaPath.h"
+#include "app/NextEpisodeBar.h"
 #include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
 #include "app/SeekHint.h"
@@ -43,6 +46,7 @@
 #include "app/Updater.h"
 #include "core/Language.h"
 #include "core/MediaFormats.h"
+#include "core/ResumeStore.h"
 #include "core/SubtitleFinder.h"
 #include "core/TimeFormat.h"
 #include "core/TrackLabel.h"
@@ -73,9 +77,13 @@ core::Key toCoreKey(int key) {
     case Qt::Key_A: return core::Key::A;
     case Qt::Key_F: return core::Key::F;
     case Qt::Key_M: return core::Key::M;
+    case Qt::Key_N: return core::Key::N;
     case Qt::Key_O: return core::Key::O;
+    case Qt::Key_P: return core::Key::P;
     case Qt::Key_Q: return core::Key::Q;
     case Qt::Key_S: return core::Key::S;
+    case Qt::Key_PageUp: return core::Key::PageUp;
+    case Qt::Key_PageDown: return core::Key::PageDown;
     default: return core::Key::Unknown;
   }
 }
@@ -168,6 +176,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   titleBar_->hide();
   osd_ = new GlassLabel(this);
   osd_->hide();
+  nextBar_ = new NextEpisodeBar(this);
 
   fullscreenTransition_ = new FullscreenTransition(this, [this](const QSize& size) {
     contentSize_ = size;
@@ -182,6 +191,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   glass_->track(titleBar_);
   glass_->track(osd_);
   glass_->track(new SeekHint(controls_));
+  glass_->track(nextBar_);
 
   buildMenus();
   controls_->setMenus(audioMenu_, subtitleMenu_, speedMenu_);
@@ -203,6 +213,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 
   connect(controls_, &ControlsBar::playPauseClicked, this, [this] { controller_.togglePause(); });
   connect(controls_, &ControlsBar::seekRequested, this, [this](double s, bool exact) {
+    stopNextEpisode();
     if (exact) {
       controller_.seekTo(s);
     } else if (engine_->state().loaded) {
@@ -218,6 +229,9 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   connect(titleBar_, &TitleBar::minimizeClicked, this, &MainWindow::minimize);
   connect(titleBar_, &TitleBar::exitFullscreenClicked, this,
           [this] { controller_.toggleFullscreen(); });
+  connect(nextBar_, &NextEpisodeBar::playRequested, this, [this] {
+    if (!controls_->isSeeking()) openLocation(nextEpisodePath_);  // about to seek back
+  });
   connect(titleBar_, &TitleBar::closeClicked, this, &MainWindow::close);
   controls_->setVolume(engine_->state().volume);  // e.g. the remembered volume
 
@@ -260,9 +274,15 @@ void MainWindow::connectEngine() {
     if (paused) {
       showControls();
       hideTimer_.stop();
+      lookForNextEpisode();
     } else {
+      stopNextEpisode();  // replayed
       hideTimer_.start();
     }
+  });
+  connect(engine_, &PlayerEngine::eofReachedChanged, this, [this](bool ended) {
+    stopNextEpisode();
+    if (ended) lookForNextEpisode();
   });
   connect(engine_, &PlayerEngine::tracksChanged, this, [this] { controller_.onTracksChanged(); });
   connect(engine_, &PlayerEngine::playbackRestarted, this, [this] { controller_.onSeekFinished(); });
@@ -444,6 +464,10 @@ void MainWindow::openLocation(const QString& location) {
   saveResumePosition();
   const quint64 generation = ++generation_;
   currentLocation_ = source->location;
+  currentIsFile_ = source->isLocalFile;
+  load_ = Load::Probing;
+  pendingSteps_ = 0;
+  stopNextEpisode();
   displayName_ = source->isLocalFile ? QFileInfo(source->location).fileName() : source->location;
   resumeKey_.clear();
   resumePath_.clear();
@@ -453,6 +477,7 @@ void MainWindow::openLocation(const QString& location) {
   updateTitle();
 
   if (!source->isLocalFile) {
+    load_ = Load::Opening;
     engine_->open(source->location.toStdString(), 0, {});
     emit probeFinished();
     return;
@@ -487,12 +512,95 @@ void MainWindow::onProbeFinished(quint64 generation, const ProbeResult& result) 
     subtitles.push_back({s.path.toStdString(), s.info.fileName, s.info.languageTag, i == 0});
   }
   const double start = result.resumePosition.value_or(0.0);
+  load_ = Load::Opening;
   engine_->open(result.path.toStdString(), start, std::move(subtitles));
   if (start > 0) showMessage(tr("Resuming at %1").arg(QString::fromStdString(core::formatTime(start))).toStdString());
   emit probeFinished();
 }
 
+void MainWindow::requestAdjacentFile(bool next) {
+  if (currentLocation_.isEmpty()) return;
+  if (!currentIsFile_) {
+    showMessage((next ? tr("No next video") : tr("No previous video")).toStdString());
+    return;
+  }
+  pendingSteps_ += next ? 1 : -1;
+  listCurrentFolder();
+}
+
+void MainWindow::listCurrentFolder() {
+  if (listingGeneration_ == generation_) return;
+  listingGeneration_ = generation_;
+  QThreadPool::globalInstance()->start([this, generation = generation_, path = currentLocation_] {
+    const FolderListing listing = listFolder(path);
+    QMetaObject::invokeMethod(
+        this, [this, generation, listing] { onFolderListed(generation, listing); },
+        Qt::QueuedConnection);
+  });
+}
+
+void MainWindow::onFolderListed(quint64 generation, const FolderListing& listing) {
+  if (generation != generation_) return;  // the user already opened something else
+  listingGeneration_ = 0;
+  const int steps = std::exchange(pendingSteps_, 0);
+  const bool offer = std::exchange(offerPending_, false);
+  const QDir folder = QFileInfo(currentLocation_).absoluteDir();
+
+  if (steps != 0) {
+    const int current = static_cast<int>(listing.videos.current);
+    const int last = static_cast<int>(listing.videos.names.size()) - 1;
+    const int target = std::clamp(current + steps, 0, last);
+    if (target != current) {
+      openLocation(folder.filePath(
+          QString::fromStdString(listing.videos.names[static_cast<std::size_t>(target)])));
+    } else {
+      showMessage((steps > 0 ? tr("No next video in this folder")
+                             : tr("No previous video in this folder")).toStdString());
+    }
+  } else if (offer && listing.nextEpisode && canOfferNextEpisode()) {
+    const QString name = QString::fromStdString(*listing.nextEpisode);
+    nextEpisodePath_ = folder.filePath(name);
+    osd_->hide();  // in the smallest window they would share one place
+    nextBar_->start(QFileInfo(name).completeBaseName());
+    layoutNextEpisode();
+  }
+  emit folderListed();
+}
+
+// Whether the current video just ended and playing on by itself is what the user expects.
+bool MainWindow::canOfferNextEpisode() const {
+  const core::PlaybackState& s = engine_->state();
+  // An unfinished download ends early; its position is kept, so it isn't done with either.
+  const bool complete =
+      s.duration <= 0 || s.position >= s.duration * core::ResumeStore::kMaxWatchedRatio;
+  return settings_.autoPlayNext && currentIsFile_ && load_ == Load::Loaded && s.eofReached &&
+         s.paused && complete && !isMinimized() && !controls_->isSeeking() &&
+         !QApplication::activeModalWidget();
+}
+
+// At the end mpv reports first that it is reached and a moment later that it paused there. Only
+// after both does Space mean replay, so each report comes here and the second one counts.
+void MainWindow::lookForNextEpisode() {
+  if (!canOfferNextEpisode()) return;
+  offerPending_ = true;
+  listCurrentFolder();  // now, so an episode that arrived during playback is found
+}
+
+void MainWindow::stopNextEpisode() {
+  offerPending_ = false;
+  nextBar_->stop();
+}
+
+void MainWindow::layoutNextEpisode() {
+  if (nextBar_->isHidden()) return;
+  const QSize size = nextBar_->preferredSize(controls_->width());
+  nextBar_->setGeometry(QRect(QPoint(controls_->geometry().right() + 1 - size.width(),
+                                     controls_->y() - kBarGap - size.height()),
+                              size));
+}
+
 void MainWindow::onFileLoaded() {
+  if (load_ == Load::Opening) load_ = Load::Loaded;
   loadingTimer_.stop();
   lastError_.clear();
   stage_->hide();
@@ -502,6 +610,8 @@ void MainWindow::onFileLoaded() {
 }
 
 void MainWindow::onFileFailed(const QString& message) {
+  load_ = Load::None;
+  stopNextEpisode();
   loadingTimer_.stop();
   lastError_ = message;
   resumeKey_.clear();
@@ -513,6 +623,7 @@ void MainWindow::onFileFailed(const QString& message) {
 }
 
 void MainWindow::openFileDialog() {
+  stopNextEpisode();
   const QString videos = extensionFilter(core::videoExtensions());
   const QString filter = tr("Videos (%1);;All files (*)").arg(videos);
   const QString path =
@@ -596,6 +707,7 @@ void MainWindow::applySettings(const AppSettings& settings) {
 }
 
 void MainWindow::openSettings() {
+  stopNextEpisode();
   SettingsDialog dialog(settings_, updater_ && updater_->enabled(), this);
   connect(&dialog, &SettingsDialog::checkNowRequested, this, [this] { checkForUpdates(true); });
   connect(&dialog, &SettingsDialog::forgetPositionsRequested, this, [this] {
@@ -644,6 +756,7 @@ void MainWindow::setFullscreen(bool fullscreen) {
 }
 
 void MainWindow::minimize() {
+  stopNextEpisode();
   saveSession();
   fullscreenTransition_->finishNow();
   showMinimized();
@@ -676,6 +789,10 @@ void MainWindow::setOsdText(const QString& text) {
 QString MainWindow::centerText() const { return stage_->isVisible() ? stage_->text() : QString(); }
 
 QString MainWindow::osdText() const { return osd_->isVisible() ? osd_->text() : QString(); }
+
+QString MainWindow::nextEpisodeText() const {
+  return nextBar_->isVisible() ? nextBar_->text() : QString();
+}
 
 bool MainWindow::controlsVisible() const { return controls_->isVisible(); }
 
@@ -752,6 +869,7 @@ void MainWindow::layoutOverlays() {
   }
   titleBar_->setGeometry(inset, top, barWidth, TitleBar::kHeight);
   layoutOsd();
+  layoutNextEpisode();
   updateSubtitleFloor();
 }
 
@@ -792,6 +910,7 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
     return;
   }
   stopSeekRepeat();  // like mpv, any other key press ends the repeat
+  if (action == core::Action::SeekBackward) stopNextEpisode();
   controller_.trigger(action);
   if (isSeek(action)) {
     seekRepeatAction_ = action;
@@ -961,6 +1080,10 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
     connect(action, &QAction::triggered, this, slot);
     return action;
   };
+  if (currentIsFile_) {
+    add(Glyph::Next, tr("Next video\tN"), [this] { requestAdjacentFile(true); });
+    add(Glyph::Previous, tr("Previous video\tP"), [this] { requestAdjacentFile(false); });
+  }
   add(Glyph::AddSubtitle, tr("Load subtitle file…"), [this] { openSubtitleDialog(); })
       ->setEnabled(state.loaded);
   add(Glyph::Settings, tr("Settings…"), [this] { openSettings(); });
@@ -988,11 +1111,16 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 void MainWindow::changeEvent(QEvent* event) {
-  if (event->type() == QEvent::WindowStateChange) updateFullscreenControls();
+  if (event->type() == QEvent::WindowStateChange) {
+    updateFullscreenControls();
+    if (isMinimized()) stopNextEpisode();
+  }
   QWidget::changeEvent(event);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  stopNextEpisode();
+  pendingSteps_ = 0;
   saveSession();
   sessionSaved_ = true;
   QThreadPool::globalInstance()->waitForDone();

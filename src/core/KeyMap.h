@@ -16,9 +16,13 @@ enum class Key {
   A,
   F,
   M,
+  N,
   O,
+  P,
   Q,
   S,
+  PageUp,
+  PageDown,
 };
 
 struct KeyModifiers {
@@ -41,6 +45,8 @@ enum class Action {
   ToggleSubtitles,
   CycleAudioTrack,
   OpenFile,
+  NextFile,
+  PreviousFile,
   Quit,
 };
 

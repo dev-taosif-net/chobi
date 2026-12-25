@@ -18,8 +18,10 @@
 #include "app/MainWindow.h"
 #include "app/SeekHint.h"
 #include "app/SeekSlider.h"
+#include "app/NextEpisodeBar.h"
 #include "app/SettingsDialog.h"
 #include "app/Theme.h"
+#include "app/TitleBar.h"
 #include "app/UpdateBar.h"
 #include "engine/IVideoSurface.h"
 
@@ -33,6 +35,7 @@ using chobi::AppSettings;
 using chobi::ControlsBar;
 using chobi::GlassMenu;
 using chobi::MainWindow;
+using chobi::NextEpisodeBar;
 using chobi::UpdateBar;
 
 namespace {
@@ -197,6 +200,41 @@ class LookTest : public QObject {
     }
   }
 
+  void nextEpisodeBarFitsEveryWidth() {
+    NextEpisodeBar bar;
+    for (const char* name : {"E2", "Show S01E02",
+                             "A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB"}) {
+      bar.start(name);
+      for (int width = 336; width <= 1400; width += 19) {
+        const QSize size = bar.preferredSize(width);
+        QVERIFY(size.width() <= width);
+        bar.resize(size);
+        const QString problem = layoutProblem(&bar);
+        QVERIFY2(problem.isEmpty(), qPrintable(QStringLiteral("%1 px: %2").arg(width).arg(problem)));
+      }
+    }
+  }
+
+  void nextEpisodeBarStaysClearOfTheControls() {
+    play();
+    auto* bar = window->findChild<NextEpisodeBar*>();
+    const auto* controls = window->findChild<ControlsBar*>();
+    bar->start("A.Rather.Long.Show.Name.S01E02.The.One.With.The.Long.Title.1080p.WEB");
+    const auto check = [&] {
+      QVERIFY(window->rect().contains(bar->geometry()));
+      QVERIFY(!bar->geometry().intersects(controls->geometry()));
+      QCOMPARE(bar->geometry().right(), controls->geometry().right());
+    };
+    for (const QSize& size : {window->minimumSize(), QSize(700, 400), QSize(1400, 800)}) {
+      window->resize(size);
+      check();
+    }
+    QTest::keyClick(window, Qt::Key_F);
+    QTRY_VERIFY(window->isFullscreen());
+    check();
+    QVERIFY(!bar->geometry().intersects(window->findChild<chobi::TitleBar*>()->geometry()));
+  }
+
   void smallestWindowStillShowsTheControls() {
     play();
     window->resize(window->minimumSize());
@@ -220,6 +258,24 @@ class LookTest : public QObject {
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
       QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
+    });
+  }
+
+  void contextMenuOffersTheNeighboursOfAFile() {
+    QSignalSpy probed(window, &MainWindow::probeFinished);
+    window->openLocation(QCoreApplication::applicationFilePath());
+    QVERIFY(probed.wait(5000));
+    play();
+    withContextMenu([&](GlassMenu* menu) {
+      QStringList texts;
+      for (QAction* a : menu->actions()) texts << a->text();
+      const qsizetype next = texts.indexOf("Next video\tN");
+      QVERIFY(next > 0);
+      QCOMPARE(texts.at(next + 1), QStringLiteral("Previous video\tP"));
+    });
+    window->openLocation("https://example.com/video.mp4");  // no folder, no neighbours
+    withContextMenu([&](GlassMenu* menu) {
+      for (QAction* a : menu->actions()) QVERIFY(!a->text().startsWith("Next video"));
     });
   }
 

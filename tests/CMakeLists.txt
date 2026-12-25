@@ -15,7 +15,7 @@ function(chobi_add_test name)
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t awake audio_choice language subtitle_finder keymap playback_controller resume_store
+foreach(t awake audio_choice episodes language subtitle_finder keymap playback_controller resume_store
           time_format track_label version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
@@ -60,6 +60,10 @@ if(CHOBI_BASH AND CHOBI_FFMPEG)
   chobi_add_test(test_mpv_engine SOURCES integration/test_mpv_engine.cpp
     LIBS chobi_app LABELS integration)
   set_tests_properties(test_mpv_engine PROPERTIES FIXTURES_REQUIRED media TIMEOUT 300)
+
+  chobi_add_test(test_next_episode SOURCES integration/test_next_episode.cpp
+    LIBS chobi_app LABELS integration)
+  set_tests_properties(test_next_episode PROPERTIES FIXTURES_REQUIRED media TIMEOUT 120)
 else()
   message(STATUS "bash/ffmpeg not found: integration tests disabled")
 endif()

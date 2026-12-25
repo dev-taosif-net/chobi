@@ -21,8 +21,9 @@
   so there an idle daemon (e.g. swayidle) can still turn the screen off during a video.
 - **Keeping the screen on, Windows:** the display and the computer stay on, but Windows doesn't
   promise that this also stops a screen saver, if you have set one.
-- One file at a time; there is no playlist. A video opened while Chobi is running replaces the
-  current one in the same window (`--new-window` opens another window).
+- One file at a time; there is no playlist, only the next and previous video of the same folder.
+  A video opened while Chobi is running replaces the current one in the same window
+  (`--new-window` opens another window).
 - **Dragging from a maximized file manager:** clicking in the file manager brings it in front of
   Chobi, so there may be nothing of Chobi left to drop onto, and on GNOME Wayland an app can't
   keep itself on top. Double-click the video instead (it plays in the open Chobi window), or drag
@@ -60,6 +61,14 @@
   unrelated file is never picked.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
   package grants host read access.
+
+## Next episode
+
+- Only the video's own folder is searched: seasons in separate folders don't follow each other.
+- Names that say too little, such as `03.mkv`, `Show 3.mkv` or `Show Part 3.mkv`, never play by
+  themselves, because films are named like that too. N and P still work.
+- If an episode is missing in the folder, nothing plays by itself; N opens the next file there is.
+- An unfinished download that ends early is not followed by the next episode.
 
 ## Packages and updates
 
