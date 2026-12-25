@@ -45,6 +45,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     Updater* updater = nullptr;                    // null or disabled: no update UI
     InstanceServer* instance = nullptr;            // null: other launches open their own window
     WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
+    int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
   };
 
   // `videoSurface` becomes a child of the window.

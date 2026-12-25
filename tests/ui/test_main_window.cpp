@@ -982,33 +982,58 @@ class MainWindowTest : public QObject {
     QVERIFY(!store->load().resumePlayback);
   }
 
+  void screenStaysOnUntilTheNextEpisodeStarts() {
+    using chobi::core::Awake;
+    FakeWakeLock lock;
+    delete window;
+    window = new MainWindow(engine, new QWidget,
+                            {nullptr, nullptr, AppSettings{}, {}, nullptr, nullptr, &lock, 300});
+    window->show();
+    const QString video = dir.filePath("awake.mp4");
+    touch(video);
+    openAndLoad(video);
+    engine->s.eofReached = true;  // the video ends, then the next one opens
+    emit engine->eofReachedChanged(true);
+    QTest::qWait(50);
+    QVERIFY(lock.held == Awake::Display);
+    engine->s.eofReached = false;
+    emit engine->eofReachedChanged(false);
+    QTest::qWait(500);
+    QVERIFY(lock.held == Awake::Display);  // the release was called off
+    engine->setPaused(true);
+    QVERIFY(lock.held == Awake::Display);
+    QTRY_VERIFY(lock.held == Awake::No);
+    delete window;  // before the lock it uses
+    window = nullptr;
+  }
+
   void keepsTheScreenOnOnlyWhilePlaying() {
     using chobi::core::Awake;
     FakeWakeLock lock;
     delete window;
     window = new MainWindow(engine, new QWidget,
-                            {nullptr, nullptr, AppSettings{}, {}, nullptr, nullptr, &lock});
+                            {nullptr, nullptr, AppSettings{}, {}, nullptr, nullptr, &lock, 1});
     window->show();
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
 
     const QString video = dir.filePath("awake.mp4");
     touch(video);
     openAndLoad(video);
     QVERIFY(lock.held == Awake::Display);
     QTest::keyClick(window, Qt::Key_Space);
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
     QTest::keyClick(window, Qt::Key_Space);
     QVERIFY(lock.held == Awake::Display);
 
     QTest::keyClick(window, Qt::Key_Backspace);  // pauses and minimizes
     QVERIFY(engine->s.paused);
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
     engine->setPaused(false);
     QVERIFY(lock.held == Awake::Display);
 
     engine->s.eofReached = true;
     emit engine->eofReachedChanged(true);
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
     engine->s.eofReached = false;  // seeking back from the end
     emit engine->eofReachedChanged(false);
     QVERIFY(lock.held == Awake::Display);
@@ -1028,21 +1053,21 @@ class MainWindowTest : public QObject {
     QSignalSpy probed(window, &MainWindow::probeFinished);
     window->openLocation(dir.filePath("not-there.mp4"));
     QVERIFY(probed.wait(5000));
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
 
     openAndLoad(video);
     QVERIFY(lock.held == Awake::Display);
     engine->s.loaded = false;  // as MpvEngine reports a broken file
     emit engine->fileEnded();
     emit engine->fileFailed("broken");
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
 
     openAndLoad(video);
     QVERIFY(lock.held == Awake::Display);
     window->close();
     delete window;
     window = nullptr;
-    QVERIFY(lock.held == Awake::No);
+    QTRY_VERIFY(lock.held == Awake::No);
   }
 };
 
