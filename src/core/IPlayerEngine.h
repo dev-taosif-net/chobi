@@ -40,7 +40,7 @@ class IPlayerEngine {
   virtual ~IPlayerEngine() = default;
 
   // Subtitles are bound to this particular load, so rapid file switching can never attach
-  // one video's subtitles to another.
+  // one video's subtitles to another. Playback starts even if the previous video was paused.
   virtual void open(const std::string& pathOrUrl, double startSeconds,
                     std::vector<SubtitleFile> subtitles) = 0;
   virtual void stop() = 0;

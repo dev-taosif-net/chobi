@@ -217,6 +217,27 @@ class MpvEngineTest : public QObject {
     QVERIFY(engine->state().loaded);  // keep-open: still loaded at the end
   }
 
+  // mpv keeps "pause" across files, and keep-open pauses at the end of each one.
+  void openingTheNextVideoPlaysIt() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().duration > 0, 5000);
+    engine->seekAbsolute(engine->state().duration, true);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTest::qWait(200);  // a late "paused" from the previous file would arrive here
+    QVERIFY(!engine->state().paused);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+
+    engine->setPaused(true);  // paused by the user, e.g. with Backspace
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTest::qWait(200);
+    QVERIFY(!engine->state().paused);
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+  }
+
   void startOptionResumes() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     QVERIFY(load(fixture("h264_aac.mp4"), 6.0));

@@ -16,6 +16,7 @@
 #include "FakeEngine.h"
 #include "app/MainWindow.h"
 #include "app/ResumeService.h"
+#include "app/SeekSlider.h"
 #include "app/Settings.h"
 #include "app/SettingsDialog.h"
 #include "core/ResumeStore.h"
@@ -125,6 +126,20 @@ class MainWindowTest : public QObject {
     QVERIFY(window->osdText().startsWith(QStringLiteral("Volume")));
     QTest::keyClick(window, Qt::Key_Down);
     QCOMPARE(engine->s.volume, 95.0);
+  }
+
+  void wheelChangesVolumeOverTheSeekBarToo() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video);
+    engine->s.volume = 50;
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    QVERIFY(slider);
+    // Through the window system: Qt does not pass synthetic wheel events on to parent widgets.
+    QTest::wheelEvent(window->windowHandle(), slider->mapTo(window, slider->rect().center()),
+                      QPoint(0, 120));
+    QTRY_COMPARE(engine->s.volume, 55.0);
+    QVERIFY(engine->seeks.empty());
   }
 
   void heldArrowRepeatsLikeMpv() {
@@ -321,6 +336,18 @@ class MainWindowTest : public QObject {
     QVERIFY(engine->opened.empty());
     QVERIFY(window->centerText().contains("Cannot play"));
     QVERIFY(window->centerText().contains("not found"));
+  }
+
+  void missingFileStopsTheVideoThatWasPlaying() {
+    const QString video = dir.filePath("playing.mkv");
+    touch(video);
+    openAndLoad(video);
+    QVERIFY(engine->s.loaded);
+    QSignalSpy probed(window, &MainWindow::probeFinished);
+    window->openLocation(dir.path());  // a dropped folder
+    QVERIFY(probed.wait(5000));
+    QVERIFY(window->centerText().contains("Cannot play"));
+    QVERIFY(!engine->s.loaded);  // not still playing behind the message
   }
 
   void engineFailureShowsError() {

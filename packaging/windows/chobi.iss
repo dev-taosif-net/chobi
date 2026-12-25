@@ -100,6 +100,12 @@ Root: HKCU; Subkey: "Software\Classes\.f4v\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".f4v"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".flv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.h264\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".h264"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.hevc\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".hevc"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.ivf\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".ivf"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\.m2t\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".m2t"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
@@ -146,6 +152,8 @@ Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".wmv"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\.wtv\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".wtv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.y4m\OpenWithProgids"; ValueType: string; ValueName: "Chobi.Video"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\chobi.exe\SupportedTypes"; ValueType: string; ValueName: ".y4m"; ValueData: ""
 
 [Run]
 ; Runs after interactive installs (checkbox) and after silent in-app updates.

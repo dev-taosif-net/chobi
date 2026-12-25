@@ -462,6 +462,9 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   cmd.format = MPV_FORMAT_NODE_MAP;
   cmd.u.list = &args;
   mpv_command_node_async(mpv_, kReplyLoadBase + serial, &cmd);  // copies everything
+  // mpv keeps "pause" across files, and keep-open sets it at the end of each one, so the next
+  // video would open paused. After loadfile: before it, a file at its end would pause again.
+  setPaused(false);
 
   if (state_.eofReached) {
     state_.eofReached = false;

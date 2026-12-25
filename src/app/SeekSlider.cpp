@@ -9,6 +9,7 @@
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QStyleOptionSlider>
+#include <QWheelEvent>
 
 namespace chobi {
 
@@ -78,5 +79,9 @@ void SeekSlider::mousePressEvent(QMouseEvent* event) {
   }
   QSlider::mousePressEvent(event);  // lets a drag continue from the new handle position
 }
+
+// QSlider would swallow the wheel and nudge the handle without seeking; the window turns it into
+// volume, as everywhere else.
+void SeekSlider::wheelEvent(QWheelEvent* event) { event->ignore(); }
 
 }  // namespace chobi

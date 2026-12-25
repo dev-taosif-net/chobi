@@ -465,6 +465,7 @@ void MainWindow::openLocation(const QString& location) {
 void MainWindow::onProbeFinished(quint64 generation, const ProbeResult& result) {
   if (generation != generation_) return;  // the user already opened something else
   if (!result.exists) {
+    engine_->stop();  // the previous video would keep playing behind the message
     onFileFailed(result.error);
     emit probeFinished();
     return;

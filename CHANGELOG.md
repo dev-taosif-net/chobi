@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Fixed
+- **The next video always starts playing.** It opened paused when the previous one had ended or was
+  paused, for example with Backspace.
+- Opening a folder or a missing file stops the video that was playing. It used to keep playing
+  behind the "Cannot play" message.
+- The mouse wheel changes the volume over the seek bar too.
+- The Windows installer offers "Open with → Chobi" for `.h264`, `.hevc`, `.ivf` and `.y4m` too.
+
 ## [0.5.0] - 2026-12-25
 
 ### Changed

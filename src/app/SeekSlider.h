@@ -21,6 +21,7 @@ class SeekSlider final : public QSlider {
 
  protected:
   void mousePressEvent(QMouseEvent* event) override;
+  void wheelEvent(QWheelEvent* event) override;
 
  private:
   int pixelFor(int value) const;
