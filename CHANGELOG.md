@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
 ### Changed
 - **A new dark look.** The controls, fullscreen title bar, update notice and messages now float
   over the picture as frosted glass that blurs what is behind them, with new icons and a clean new
