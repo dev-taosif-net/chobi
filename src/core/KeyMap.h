@@ -36,6 +36,12 @@ enum class Key {
   PageDown,
   X,
   Z,
+  // On keyboards and headphones.
+  MediaPlayPause,
+  MediaPause,
+  MediaStop,
+  MediaNext,
+  MediaPrevious,
 };
 
 struct KeyModifiers {
@@ -75,6 +81,9 @@ enum class Action {
   TakeScreenshot,
   ToggleAlwaysOnTop,
   ToggleMiniPlayer,
+  Play,  // unlike TogglePause, leaves a video that plays alone
+  Pause,
+  Stop,  // back to the start, paused; the video stays open
   Quit,
 };
 
@@ -82,6 +91,8 @@ enum class Action {
 // that e.g. Shift+F or Alt+Left never trigger an action by accident. Shift is ignored for + and -:
 // whether typing them needs it depends on the keyboard layout.
 Action actionForKey(Key key, KeyModifiers modifiers);
+
+bool isMediaKey(Key key);
 
 const char* actionName(Action action);
 

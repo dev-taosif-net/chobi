@@ -16,7 +16,7 @@ endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
 foreach(t awake audio_choice episodes language subtitle_finder keymap playback_controller resume_store
-          time_format track_label version)
+          now_playing time_format track_label version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
 
@@ -48,6 +48,12 @@ if(CHOBI_DBUS_RUN_SESSION AND NOT WIN32)
 endif()
 chobi_add_test(test_wake_lock SOURCES ui/test_wake_lock.cpp LIBS chobi_app LABELS ui
   WRAPPER ${private_bus})
+
+chobi_add_test(test_media_controls SOURCES ui/test_media_controls.cpp LIBS chobi_app LABELS ui
+  WRAPPER ${private_bus})
+
+chobi_add_test(test_media_session SOURCES ui/test_media_session.cpp ui/FakeEngine.h
+  ui/FakeMediaControls.h LIBS chobi_app LABELS ui)
 
 # Integration tests: real libmpv (headless) on generated media.
 find_program(CHOBI_BASH bash)

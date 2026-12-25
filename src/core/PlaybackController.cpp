@@ -85,6 +85,10 @@ void PlaybackController::trigger(Action action) {
     case Action::TakeScreenshot: break;
     case Action::ToggleAlwaysOnTop: break;
     case Action::ToggleMiniPlayer: break;
+    // media keys and the desktop's media controls
+    case Action::Play: play(); break;
+    case Action::Pause: pause(); break;
+    case Action::Stop: stop(); break;
     case Action::None: break;
   }
 }
@@ -127,6 +131,20 @@ void PlaybackController::togglePause() {
     return;
   }
   engine_.setPaused(!s.paused);
+}
+
+void PlaybackController::play() {
+  if (engine_.state().paused) togglePause();
+}
+
+void PlaybackController::pause() {
+  const PlaybackState& s = engine_.state();
+  if (s.loaded && !s.paused) engine_.setPaused(true);
+}
+
+void PlaybackController::stop() {
+  pause();
+  seekTo(0);
 }
 
 void PlaybackController::toggleMute() {

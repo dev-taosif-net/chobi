@@ -35,7 +35,9 @@
 #include "app/GlassMenu.h"
 #include "app/GlassPanel.h"
 #include "app/Icons.h"
+#include "app/MediaControls.h"
 #include "app/MediaPath.h"
+#include "app/MediaSession.h"
 #include "app/NextEpisodeBar.h"
 #include "app/PlaybackAwake.h"
 #include "app/ResumeService.h"
@@ -101,6 +103,12 @@ core::Key toCoreKey(int key) {
     case Qt::Key_Plus:  // main and numpad
     case Qt::Key_Equal: return core::Key::Plus;
     case Qt::Key_Minus: return core::Key::Minus;
+    case Qt::Key_MediaPlay:  // what Qt on Linux calls the play/pause key
+    case Qt::Key_MediaTogglePlayPause: return core::Key::MediaPlayPause;
+    case Qt::Key_MediaPause: return core::Key::MediaPause;
+    case Qt::Key_MediaStop: return core::Key::MediaStop;
+    case Qt::Key_MediaNext: return core::Key::MediaNext;
+    case Qt::Key_MediaPrevious: return core::Key::MediaPrevious;
     default: return core::Key::Unknown;
   }
 }
@@ -147,6 +155,18 @@ QString menuText(const std::string& text) {
   return QString::fromStdString(text)
       .replace(QLatin1Char('&'), QLatin1String("&&"))
       .replace(QLatin1Char('\t'), QLatin1Char(' '));
+}
+
+// The desktop may show the title to anyone, even on the lock screen. A stream without a title of its
+// own is named by (a part of) its address, which can hold a password or an access token.
+QString titleToShare(const QString& title, const QString& location, bool isFile) {
+  if (isFile) return title;
+  const QUrl url(location);
+  if (!title.isEmpty() && !location.contains(title) &&
+      !QUrl::fromPercentEncoding(location.toUtf8()).contains(title)) {
+    return title;
+  }
+  return url.fileName().isEmpty() ? url.host() : url.fileName();
 }
 
 // Empties a menu that is about to be filled again. QMenu::clear() alone would leave the group of
@@ -199,7 +219,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       preferredLanguages_(std::move(services.preferredLanguages)),
       controller_(*engine, *this),
       updater_(services.updater),
-      instance_(services.instance) {
+      instance_(services.instance),
+      mediaControls_(services.mediaControls) {
   setWindowTitle(QStringLiteral("Chobi"));
   setAcceptDrops(true);
   setFocusPolicy(Qt::StrongFocus);
@@ -287,6 +308,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 
   connectEngine();
   if (services.wakeLock) new PlaybackAwake(engine_, services.wakeLock, services.wakeReleaseMs, this);
+  connectMediaControls();
   connectUpdater();
   if (instance_) {
     connect(instance_, &InstanceServer::openRequested, this, [this](const OpenRequest& r) {
@@ -349,6 +371,45 @@ void MainWindow::connectEngine() {
   });
   connect(engine_, &PlayerEngine::warningRaised, this,
           [this](const QString& text) { showMessage(text.toStdString()); });
+}
+
+void MainWindow::connectMediaControls() {
+  if (!mediaControls_) return;
+  mediaSession_ = new MediaSession(engine_, mediaControls_, this);
+  connect(mediaControls_, &MediaControls::triggered, this, &MainWindow::triggerFromDesktop);
+  connect(mediaControls_, &MediaControls::seekByRequested, this, [this](double seconds) {
+    stopNextEpisode();
+    controller_.seekBy(seconds);
+  });
+  connect(mediaControls_, &MediaControls::seekToRequested, this, [this](double seconds) {
+    stopNextEpisode();
+    controller_.seekTo(seconds);
+  });
+  connect(mediaControls_, &MediaControls::volumeRequested, this,
+          [this](double v) { engine_->setVolume(core::clampVolume(v)); });
+  connect(mediaControls_, &MediaControls::speedRequested, this,
+          [this](double v) { engine_->setSpeed(v); });
+  connect(mediaControls_, &MediaControls::openRequested, this, &MainWindow::openLocation);
+  connect(mediaControls_, &MediaControls::raiseRequested, this,
+          [this] { openFromAnotherLaunch({}, {}); });
+}
+
+void MainWindow::updateMediaSession(const QString& title) {
+  if (!mediaSession_) return;
+  core::OpenVideo video;
+  video.id = generation_;
+  video.title = titleToShare(title, currentLocation_, currentIsFile_).toStdString();
+  video.opening = load_ == Load::Probing || load_ == Load::Opening;
+  video.hasNeighbours = currentIsFile_;
+  mediaSession_->setVideo(video);
+}
+
+void MainWindow::triggerFromDesktop(core::Action action) {
+  using core::Action;
+  if ((action == Action::NextFile || action == Action::PreviousFile) && !currentIsFile_) return;
+  if (action == Action::Pause || action == Action::Stop) stopNextEpisode();
+  controller_.trigger(action);
+  if (action == Action::Quit) QApplication::quit();  // also with a dialog open
 }
 
 void MainWindow::connectUpdater() {
@@ -895,9 +956,11 @@ bool MainWindow::titleBarVisible() const { return titleBar_->isVisible(); }
 
 void MainWindow::updateTitle() {
   QString title = QString::fromStdString(engine_->state().mediaTitle);
-  if (title.isEmpty()) title = displayName_;
+  // Until the next video is on its way, the engine still has the name of the one before.
+  if (title.isEmpty() || load_ == Load::Probing) title = displayName_;
   setWindowTitle(title.isEmpty() ? QStringLiteral("Chobi") : title + QStringLiteral(" — Chobi"));
   titleBar_->setTitle(title.isEmpty() ? QStringLiteral("Chobi") : title);
+  updateMediaSession(title);
 }
 
 void MainWindow::showControls() {
@@ -993,9 +1056,12 @@ void MainWindow::updateSubtitleFloor() {
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
-  const core::Action action =
-      core::actionForKey(toCoreKey(event->key()), toCoreModifiers(event->modifiers()));
-  if (action == core::Action::None) {
+  const core::Key key = toCoreKey(event->key());
+  const core::Action action = core::actionForKey(key, toCoreModifiers(event->modifiers()));
+  // One press must not count twice.
+  const bool handledElsewhere =
+      core::isMediaKey(key) && mediaControls_ && mediaControls_->takesKeys();
+  if (action == core::Action::None || handledElsewhere) {
     QWidget::keyPressEvent(event);
     return;
   }
@@ -1005,7 +1071,10 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
     return;
   }
   stopSeekRepeat();  // like mpv, any other key press ends the repeat
-  if (action == core::Action::SeekBackward) stopNextEpisode();
+  if (action == core::Action::SeekBackward || action == core::Action::Pause ||
+      action == core::Action::Stop) {
+    stopNextEpisode();
+  }
   controller_.trigger(action);
   if (isSeek(action)) {
     seekRepeatAction_ = action;

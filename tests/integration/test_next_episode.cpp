@@ -4,10 +4,12 @@
 #include <QtTest>
 
 #include <clocale>
+#include <cmath>
 #include <memory>
 
 #include <QTemporaryDir>
 
+#include "../ui/FakeMediaControls.h"
 #include "../ui/WaitForBackground.h"
 #include "app/MainWindow.h"
 #include "app/NextEpisodeBar.h"
@@ -20,6 +22,7 @@ class NextEpisodeTest : public QObject {
   Q_OBJECT
 
   QTemporaryDir dir;
+  FakeMediaControls controls;
   std::unique_ptr<MpvEngine> engine;
   std::unique_ptr<MainWindow> window;
   QString first, second;
@@ -50,7 +53,11 @@ class NextEpisodeTest : public QObject {
     o.headless = true;
     engine = std::make_unique<MpvEngine>(o);
     QVERIFY2(engine->isValid(), qPrintable(engine->initError()));
-    window = std::make_unique<MainWindow>(engine.get(), new QWidget, MainWindow::Services{});
+    MainWindow::Services services;
+    services.mediaControls = &controls;
+    controls.shown.clear();
+    controls.jumps.clear();
+    window = std::make_unique<MainWindow>(engine.get(), new QWidget, services);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window.get()));
     window->openLocation(first);
@@ -104,6 +111,51 @@ class NextEpisodeTest : public QObject {
     QTest::keyClick(window.get(), Qt::Key_N);
     QTRY_VERIFY_WITH_TIMEOUT(window->osdText().startsWith("No next video"), 5000);
     QVERIFY(playing());
+  }
+
+  void mediaControlsFollow() {
+    using chobi::core::Action;
+    using Status = chobi::core::NowPlaying::Status;
+    QTRY_VERIFY_WITH_TIMEOUT(controls.now().duration > 11, 5000);
+    QVERIFY(controls.now().status == Status::Playing);
+    QCOMPARE(controls.now().title, std::string("Show S01E01.mp4"));
+
+    // While it just plays there is nothing to report. A busy machine may stall playback, which is
+    // worth a report, so only the usual case is checked: far fewer than one for every position.
+    controls.jumps.clear();
+    const std::size_t shown = controls.shown.size();
+    const double from = engine->state().position;
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > from + 1.5, 20000);
+    QVERIFY(controls.jumps.size() <= 2);
+    QCOMPARE(controls.shown.size(), shown);
+
+    emit controls.triggered(Action::Pause);
+    QTRY_VERIFY_WITH_TIMEOUT(controls.now().status == Status::Paused, 5000);
+    controls.jumps.clear();
+    emit controls.seekToRequested(8);
+    QTRY_VERIFY_WITH_TIMEOUT(!controls.jumps.empty() && std::fabs(controls.jumps.back() - 8) < 0.2,
+                             5000);
+    emit controls.triggered(Action::Stop);
+    QTRY_VERIFY_WITH_TIMEOUT(controls.position < 0.1, 5000);
+    QVERIFY(controls.now().status == Status::Paused);
+
+    // At the end: paused there, and Play starts over.
+    emit controls.triggered(Action::Play);
+    QTRY_VERIFY_WITH_TIMEOUT(playing(), 5000);
+    seekNearTheEnd();
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(controls.now().status == Status::Paused, 5000);
+    emit controls.triggered(Action::Play);
+    QCOMPARE(window->nextEpisodeText(), QString());
+    QTRY_VERIFY_WITH_TIMEOUT(playing() && engine->state().position < 5, 5000);
+
+    // Never "nothing open" between two videos.
+    controls.shown.clear();
+    emit controls.triggered(Action::NextFile);
+    QTRY_VERIFY_WITH_TIMEOUT(controls.now().title == "Show S01E02.mp4" &&
+                                 controls.now().duration > 11, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(playing(), 5000);
+    for (const auto& now : controls.shown) QVERIFY(now.status != Status::Stopped);
   }
 };
 
