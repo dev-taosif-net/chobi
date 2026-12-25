@@ -18,11 +18,14 @@ class StageView final : public QWidget {
   void showBusy(const QString& text, bool overVideo);
   void showError(const QString& title, const QString& reason);
 
+  static constexpr int kErrorHeight = 230;  // enough for an error in its normal size
+
   // Everything on show as plain text.
   QString text() const;
   bool hidesVideo() const;  // whether the picture is covered completely
   // Space at the bottom taken by the controls.
   void setBottomInset(int pixels);
+  void setFrameVisible(bool visible);  // the dashed one around the empty stage
 
  signals:
   void changed();
@@ -45,6 +48,7 @@ class StageView final : public QWidget {
   QString title_;
   QString detail_;
   int bottomInset_ = 0;
+  bool frameVisible_ = true;
   QTimer spin_;
   int angle_ = 0;
 };

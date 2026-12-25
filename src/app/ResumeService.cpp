@@ -13,17 +13,13 @@
 #include <QSaveFile>
 
 namespace chobi {
-namespace {
 
-// The file at `path` is gone or is no longer the file the key was made for.
-bool isDeletedOrReplaced(const std::string& key, const QString& path) {
+bool ResumeService::isDeletedOrReplaced(const std::string& key, const QString& path) {
   const QFileInfo info(path);
   if (!info.isFile()) return true;
   return core::ResumeStore::makeKey(info.fileName().toStdString(),
                                     static_cast<std::uint64_t>(info.size())) != key;
 }
-
-}  // namespace
 
 ResumeService::ResumeService(QString filePath, Clock clock)
     : path_(std::move(filePath)), clock_(std::move(clock)) {}
@@ -73,6 +69,19 @@ void ResumeService::record(const std::string& key, const QString& videoPath, dou
   if (!known && !core::ResumeStore::shouldRemember(position, duration)) return;  // nothing to do
   store_.record(key, videoPath.toStdString(), position, duration, now());
   writeLocked();
+}
+
+void ResumeService::forget(const std::string& key) {
+  QMutexLocker lock(&mutex_);
+  ensureLoadedLocked();
+  store_.remove(key);
+  writeLocked();
+}
+
+std::vector<core::ResumeStore::Entry> ResumeService::unfinished() {
+  QMutexLocker lock(&mutex_);
+  ensureLoadedLocked();
+  return store_.unfinished(now());
 }
 
 void ResumeService::clear() {

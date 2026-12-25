@@ -10,6 +10,7 @@ namespace {
 
 constexpr std::string_view kHeaderV1 = "chobi-resume 1";
 constexpr std::string_view kHeaderV2 = "chobi-resume 2";
+constexpr std::string_view kHeaderV3 = "chobi-resume 3";
 
 // Keys and paths come from file names, which may contain almost any character. Escape the
 // three that would break the line format.
@@ -59,6 +60,14 @@ bool parseNumber(std::string_view s, T* out) {
   return ec == std::errc() && ptr == s.data() + s.size();
 }
 
+// "" for a number too long to be a time.
+std::string formatSeconds(double value) {
+  char buf[64];
+  const auto [ptr, ec] =
+      std::to_chars(buf, buf + sizeof buf, value, std::chars_format::fixed, 1);
+  return ec == std::errc() ? std::string(buf, ptr) : std::string();
+}
+
 }  // namespace
 
 ResumeStore::ResumeStore(std::size_t capacity) : capacity_(std::max<std::size_t>(capacity, 1)) {}
@@ -89,7 +98,7 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 
     if (first) {
       first = false;
-      version = line == kHeaderV2 ? 2 : line == kHeaderV1 ? 1 : 0;
+      version = line == kHeaderV3 ? 3 : line == kHeaderV2 ? 2 : line == kHeaderV1 ? 1 : 0;
       if (version == 0) return;  // unknown format: start fresh rather than misread
       continue;
     }
@@ -102,8 +111,14 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
       if (f.size() != 2 || f[1].empty()) continue;
       e.key = unescapeField(f[1]);
       e.updatedAt = now;  // unknown age: give it a full retention period
-    } else {  // "<seconds>\t<updatedAt>\t<key>\t<path>"
-      if (f.size() != 4 || f[2].empty() || !parseNumber(f[1], &e.updatedAt)) continue;
+    } else {  // "<seconds>\t<updatedAt>\t<key>\t<path>", since version 3 also "\t<duration>"
+      const std::size_t fields = version == 2 ? 4 : 5;
+      if (f.size() != fields || f[2].empty() || !parseNumber(f[1], &e.updatedAt)) continue;
+      // The position is still good without it.
+      if (version == 3 && (!parseNumber(f[4], &e.duration) || !(e.duration > 0) ||
+                           !std::isfinite(e.duration))) {
+        e.duration = 0;
+      }
       e.key = unescapeField(f[2]);
       e.path = unescapeField(f[3]);
     }
@@ -114,20 +129,20 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 }
 
 std::string ResumeStore::serialize() const {
-  std::string out(kHeaderV2);
+  std::string out(kHeaderV3);
   out += '\n';
-  char buf[64];
   for (const Entry& e : entries_) {
-    const auto [ptr, ec] =
-        std::to_chars(buf, buf + sizeof buf, e.position, std::chars_format::fixed, 1);
-    if (ec != std::errc()) continue;
-    out.append(buf, ptr);
+    const std::string position = formatSeconds(e.position);
+    if (position.empty()) continue;
+    out += position;
     out += '\t';
     out += std::to_string(e.updatedAt);
     out += '\t';
     out += escapeField(e.key);
     out += '\t';
     out += escapeField(e.path);
+    out += '\t';
+    out += formatSeconds(e.duration);
     out += '\n';
   }
   return out;
@@ -144,10 +159,23 @@ void ResumeStore::record(std::string_view key, std::string_view path, double pos
                          double duration, std::int64_t now) {
   if (key.empty()) return;
   if (shouldRemember(position, duration)) {
-    put({std::string(key), std::string(path), position, now});
+    const bool known = std::isfinite(duration) && duration > 0;
+    put({std::string(key), std::string(path), position, now, known ? duration : 0});
   } else {
     remove(key);
   }
+}
+
+std::vector<ResumeStore::Entry> ResumeStore::unfinished(std::int64_t now) const {
+  std::vector<Entry> out;
+  for (auto e = entries_.rbegin(); e != entries_.rend(); ++e) {
+    if (!e->path.empty() && !expired(*e, now) && shouldRemember(e->position, e->duration)) {
+      out.push_back(*e);
+    }
+  }
+  std::stable_sort(out.begin(), out.end(),
+                   [](const Entry& a, const Entry& b) { return a.updatedAt > b.updatedAt; });
+  return out;
 }
 
 void ResumeStore::remove(std::string_view key) {

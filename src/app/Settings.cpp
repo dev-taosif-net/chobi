@@ -11,6 +11,7 @@ namespace chobi {
 namespace {
 
 constexpr char kResume[] = "playback/resume";
+constexpr char kShowUnfinished[] = "playback/showUnfinished";
 constexpr char kAutoPlayNext[] = "playback/autoPlayNext";
 constexpr char kRememberVolume[] = "audio/rememberVolume";
 constexpr char kVolume[] = "audio/volume";
@@ -30,6 +31,7 @@ AppSettings SettingsStore::load() const {
   const QSettings ini(path_, QSettings::IniFormat);
   AppSettings s;
   s.resumePlayback = ini.value(kResume, s.resumePlayback).toBool();
+  s.showUnfinished = ini.value(kShowUnfinished, s.showUnfinished).toBool();
   s.autoPlayNext = ini.value(kAutoPlayNext, s.autoPlayNext).toBool();
   s.rememberVolume = ini.value(kRememberVolume, s.rememberVolume).toBool();
   bool ok = false;
@@ -48,6 +50,7 @@ void SettingsStore::save(const AppSettings& s) {
   QMutexLocker lock(&mutex_);
   QSettings ini(path_, QSettings::IniFormat);
   ini.setValue(kResume, s.resumePlayback);
+  ini.setValue(kShowUnfinished, s.showUnfinished);
   ini.setValue(kAutoPlayNext, s.autoPlayNext);
   ini.setValue(kRememberVolume, s.rememberVolume);
   ini.setValue(kVolume, core::clampVolume(s.volume));

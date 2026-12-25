@@ -94,6 +94,12 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
     forget->setText(tr("Saved positions forgotten"));
   });
 
+  showUnfinished_ = makeSwitch(this, "showUnfinished",
+                               tr("Show unfinished videos on the start screen"),
+                               current.showUnfinished);
+  showUnfinished_->setEnabled(current.resumePlayback);  // there is nothing to show without it
+  connect(resume_, &QCheckBox::toggled, showUnfinished_, &QWidget::setEnabled);
+
   autoPlayNext_ = makeSwitch(this, "autoPlayNext", tr("Play the next episode automatically"),
                              current.autoPlayNext);
   rememberVolume_ = makeSwitch(this, "rememberVolume",
@@ -144,6 +150,8 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   layout->addSpacing(4);
   layout->addWidget(hint);
   layout->addSpacing(12);
+  layout->addWidget(showUnfinished_);
+  layout->addSpacing(14);
   layout->addWidget(forget, 0, Qt::AlignLeft);
   layout->addSpacing(16);
   layout->addWidget(makeRule(this));
@@ -172,6 +180,7 @@ void SettingsDialog::mousePressEvent(QMouseEvent* event) {
 
 AppSettings SettingsDialog::settings(AppSettings base) const {
   base.resumePlayback = resume_->isChecked();
+  base.showUnfinished = showUnfinished_->isChecked();
   base.autoPlayNext = autoPlayNext_->isChecked();
   base.rememberVolume = rememberVolume_->isChecked();
   base.checkForUpdates = checkForUpdates_->isChecked();

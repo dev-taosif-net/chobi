@@ -92,6 +92,12 @@ void StageView::setBottomInset(int pixels) {
   update();
 }
 
+void StageView::setFrameVisible(bool visible) {
+  if (visible == frameVisible_) return;
+  frameVisible_ = visible;
+  update();
+}
+
 void StageView::showEvent(QShowEvent* event) {
   QWidget::showEvent(event);
   if (mode_ == Mode::Busy || mode_ == Mode::BusyOverVideo) spin_.start();
@@ -132,6 +138,7 @@ void StageView::paintEvent(QPaintEvent*) {
 }
 
 void StageView::paintIdle(QPainter* p) {
+  if (!frameVisible_) return;
   QPen dash(QColor(255, 255, 255, 76), 1.5, Qt::CustomDashLine);
   dash.setDashPattern({5, 4});
   p->setPen(dash);
@@ -164,7 +171,7 @@ void StageView::paintBusy(QPainter* p) {
 
 void StageView::paintError(QPainter* p) {
   const QRect space = area();
-  const bool small = space.width() < 560 || space.height() < 230;
+  const bool small = space.width() < 560 || space.height() < kErrorHeight;
   const int padX = small ? 20 : 48, padY = small ? 14 : 36;
   int disc = small ? 32 : 48, gap = small ? 10 : 20;
   const QFont titleFont = theme::font(small ? 16 : 20, QFont::Medium);
