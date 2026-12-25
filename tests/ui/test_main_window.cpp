@@ -11,11 +11,13 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QToolButton>
 
 #include "FakeEngine.h"
+#include "WaitForBackground.h"
 #include "app/ControlsBar.h"
 #include "app/MainWindow.h"
 #include "app/NextEpisodeBar.h"
@@ -413,7 +415,7 @@ class MainWindowTest : public QObject {
     engine->s.position = 120;
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!window->isVisible());
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QCOMPARE(resume->lookup(keyFor("clip4.mkv")).value_or(-1), 120.0);
   }
 
@@ -470,6 +472,21 @@ class MainWindowTest : public QObject {
     QVERIFY(close);
     close->click();
     QTRY_VERIFY(!window->isVisible());
+  }
+
+  // A title comes out of the file. "<img src=//server/x>" in it must stay text.
+  void titleIsNeverRichText() {
+    const QString title = QStringLiteral("<img src='file:///x.png'> Tom & Jerry");
+    engine->s.mediaTitle = title.toStdString();
+    emit engine->mediaTitleChanged(title);
+    int found = 0;
+    for (const QLabel* label : window->findChildren<QLabel*>()) {
+      if (label->toolTip().isEmpty() || !label->toolTip().contains("Tom")) continue;
+      ++found;
+      QCOMPARE(label->textFormat(), Qt::PlainText);
+      QVERIFY2(label->toolTip().contains("&lt;img"), qPrintable(label->toolTip()));
+    }
+    QCOMPARE(found, 1);
   }
 
   void dropUnicodePathWithSpacesAndDiscoverSubtitles() {
@@ -600,6 +617,37 @@ class MainWindowTest : public QObject {
     QTRY_COMPARE(lastOpened(), v[2]);
   }
 
+  void foldersNamedLikeVideosAreSkipped() {
+    const QStringList v = makeFolder("mixed", {"1.mkv", "3.MKV", "2.txt"});
+    QDir(dir.path()).mkpath("mixed/2.mkv");
+    openAndLoad(v[0]);
+    QTest::keyClick(window, Qt::Key_N);
+    QTRY_COMPARE(lastOpened(), v[1]);
+  }
+
+  // A folder on a drive that is offline can keep a lookup busy for a minute.
+  void closingDoesNotWaitForAStuckLookup() {
+    const QString video = dir.filePath("stuck.mkv");
+    touch(video);
+    QThreadPool& pool = chobi::background::lookups();
+    const int threads = pool.maxThreadCount();
+    pool.setMaxThreadCount(1);
+    QSemaphore drive;
+    pool.start([&drive] { drive.acquire(); });
+    window->openLocation(video);
+    QElapsedTimer t;
+    t.start();
+    window->close();
+    delete window;
+    window = nullptr;
+    const qint64 took = t.elapsed();
+    drive.release();
+    waitForBackground();  // the lookup finds the window gone
+    pool.setMaxThreadCount(threads);
+    QVERIFY2(took < 2000, qPrintable(QString::number(took)));
+    QVERIFY(engine->opened.empty());
+  }
+
   void streamsHaveNoNextVideo() {
     QTest::keyClick(window, Qt::Key_N);  // nothing open
     QCOMPARE(window->osdText(), QString());
@@ -608,7 +656,7 @@ class MainWindowTest : public QObject {
     QTest::keyClick(window, Qt::Key_N);
     QCOMPARE(window->osdText(), QStringLiteral("No next video"));
     playToTheEnd();
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QTest::qWait(50);
     QCOMPARE(window->nextEpisodeText(), QString());
   }
@@ -629,7 +677,7 @@ class MainWindowTest : public QObject {
     QVERIFY2(clock.elapsed() > 4000, qPrintable(QString::number(clock.elapsed())));
     QCOMPARE(window->nextEpisodeText(), QString());
     QCOMPARE(engine->opened.back().start, 754.0);  // its own saved position
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QVERIFY(!resume->lookup(keyFor("Show S01E01.mkv")));  // watched to the end: forgotten
   }
 
@@ -639,7 +687,7 @@ class MainWindowTest : public QObject {
     engine->s.position = 100;
     engine->s.eofReached = true;
     emit engine->eofReachedChanged(true);
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QTest::qWait(50);
     QCOMPARE(window->nextEpisodeText(), QString());  // Space would still pause, not replay
     engine->setPaused(true);
@@ -708,7 +756,7 @@ class MainWindowTest : public QObject {
           break;
         case 8: window->close(); break;
       }
-      QThreadPool::globalInstance()->waitForDone();
+      waitForBackground();
       QTest::qWait(100);  // late results arrive here
       QVERIFY(bar->isHidden());
       QCOMPARE(bar->secondsLeft(), 0);
@@ -759,7 +807,7 @@ class MainWindowTest : public QObject {
     if (why == "dragging") {
       QTest::mouseRelease(slider, Qt::LeftButton, {}, QPoint(slider->width() - 3, slider->height() / 2));
     }
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QTest::qWait(100);
     QVERIFY(window->findChild<chobi::NextEpisodeBar*>()->isHidden());
     QCOMPARE(lastOpened(), v[0]);
@@ -789,7 +837,7 @@ class MainWindowTest : public QObject {
 
     engine->s.position = 1800;
     window->close();  // would save 1800 if resume were on
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QCOMPARE(resume->lookup(keyFor("movie.mkv")).value_or(-1), 754.0);
   }
 
@@ -801,7 +849,7 @@ class MainWindowTest : public QObject {
     openAndLoad(a, 3600);
     engine->s.position = 1234;
     openAndLoad(b, 3600);  // switching saves a's position
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     openAndLoad(a, 3600);
     QCOMPARE(engine->opened.back().start, 1234.0);
   }
@@ -856,6 +904,27 @@ class MainWindowTest : public QObject {
     QVERIFY(!resume->lookup(keyFor("replaced.mkv")));
   }
 
+  void quittingStopsTheSearchForDeletedVideos() {
+    touch(dir.filePath("quit.mkv"));
+    seedPosition("quit.mkv", 300);
+    QVERIFY(QFile::remove(dir.filePath("quit.mkv")));
+    resume->stopPruning();
+    QCOMPARE(resume->pruneDeletedVideos(), 0);
+  }
+
+  void onlyTheUserCanReadSavedPositions() {
+#ifdef Q_OS_WIN
+    QSKIP("the folder is private");
+#endif
+    seedPosition("private.mkv", 300);
+    touch(dir.filePath("private.mkv"));
+    seedPosition("private.mkv", 300);
+    const QFile::Permissions others =
+        QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther;
+    QVERIFY(QFile::exists(dir.filePath("resume.tsv")));
+    QVERIFY(!(QFile::permissions(dir.filePath("resume.tsv")) & others));
+  }
+
   void unpluggedDriveIsKept() {
     QDir(dir.path()).mkdir("usb");
     const QString video = dir.filePath("usb/film.mkv");
@@ -874,7 +943,7 @@ class MainWindowTest : public QObject {
     engine->s.position = 900;
     QVERIFY(QFile::remove(video));
     window->close();
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QVERIFY(!resume->lookup(keyFor("playing.mkv")));
   }
 
@@ -886,7 +955,7 @@ class MainWindowTest : public QObject {
     openAndLoad(video);
     engine->setVolume(86);
     window->close();  // the user clicks X
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
 
     const AppSettings next = store->load();
     QCOMPARE(next.volume, 86.0);
@@ -906,7 +975,7 @@ class MainWindowTest : public QObject {
   }
 
   QString savedLanguage() {
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     return store->load().audioLanguage;
   }
 
@@ -977,7 +1046,7 @@ class MainWindowTest : public QObject {
     createWindow(s);
     engine->setVolume(40);
     window->close();
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QCOMPARE(store->load().startupVolume(), 100.0);
   }
 
@@ -988,13 +1057,13 @@ class MainWindowTest : public QObject {
     engine->setSubtitleScale(1.3);
     window->applySettings(s);  // e.g. OK in the settings dialog, opened before the change
     window->close();
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QCOMPARE(store->load().subtitleScale, 1.3);
 
     createWindow(store->load());
     engine->setSubtitleScale(1.5);
     window->close();
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QCOMPARE(store->load().subtitleScale, 1.5);
   }
 
@@ -1033,7 +1102,7 @@ class MainWindowTest : public QObject {
     QVERIFY(out.rememberVolume);
 
     window->applySettings(out);
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QVERIFY(!store->load().resumePlayback);
   }
 

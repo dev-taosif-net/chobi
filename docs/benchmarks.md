@@ -109,9 +109,44 @@ Holding → for 3 s (GNOME repeat 500 ms / 33 Hz): 77 seeks before, 114 with mpv
   accessibility bus) and about 90 ms for window and GL/EGL setup. The GTK theme plugin is *not* the
   cause: switching `QT_QPA_PLATFORMTHEME` changed nothing measurable.
 
+## Results: Windows, 2026-12-25
+
+Intel Core i5-1335U, Iris Xe, 1920×1080 at 60 Hz, Windows 11, Qt 6.12.1, MSYS2 UCRT64 Release build.
+Synthetic H.264 clips with AAC audio.
+
+### Startup (ms since `main()`)
+
+1080p clip, 11 runs of each build in turn, median [quartiles]:
+
+| Mark | Before 0.6.0 | 0.6.0 |
+|---|---|---|
+| Window shown | 446 [420–495] | 461 [445–485] |
+| File loaded | 553 [520–588] | 563 [545–592] |
+| **First frame painted** | **1255 [1152–1298]** | **913 [857–953]** |
+
+mpv shows no picture until the audio device is open, and `IAudioClient::Initialize` took 235 ms of
+that on the sleeping sound card. `AudioWarmUp` now opens the device while the window is built.
+Creating a D3D11 device early as well made no difference beyond the noise, so Chobi doesn't.
+
+### Steady state (5 s after 3 s settle, one run each, so only large differences mean anything)
+
+| Scenario | Private memory | Threads | CPU (% of one core) |
+|---|---|---|---|
+| Idle, before / 0.6.0 | 132 / 128 MB | 29 / 24 | 0.2 / 0.0 |
+| 1080p in a window, before / 0.6.0 | 300 / 293 MB | 32 / 27 | 21 / 21 |
+| 4K fullscreen, before / 0.6.0 | 610 / 610 MB | 33 / 29 | 59 / 53 |
+
+mpv's `fast` profile would roughly halve GPU use for 4K and save 200 MB, but only by giving up
+Lanczos scaling, antialiased downscaling and dithering together; dropping just some of them saved
+nothing. Chobi keeps the picture quality.
+
+## Folder listing (Linux container)
+
+Folder with 3,000 videos, 3,000 subtitles and 3,000 other files, best of 7: next/previous video
+56 → 11 ms, subtitle search 18 → 7 ms.
+
 ## Not yet measured
 
-- **Windows**: CI builds and tests only. Real-hardware numbers (and the D3D11 render-path
-  decision) need the Stage 2 spike on a Windows PC.
-- True cold start (`drop_caches`), 4K, 60 fps, AV1 software decode, long-duration runs, frame-drop
+- **Windows**: the D3D11 render path (needs mpv 0.42).
+- True cold start (`drop_caches`), 4K on Linux, 60 fps, AV1 software decode, long-duration runs, frame-drop
   and A/V-sync counters during playback, GPU busy % (`amdgpu_top`). Planned for the benchmark stage.

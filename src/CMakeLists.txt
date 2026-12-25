@@ -24,6 +24,7 @@ add_library(chobi_app STATIC
   engine/GlassBlur.cpp
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp
+  app/Background.cpp
   app/Bench.cpp
   app/ControlsBar.cpp
   app/FullscreenTransition.cpp
@@ -56,9 +57,9 @@ target_compile_definitions(chobi_app PUBLIC CHOBI_VERSION="${PROJECT_VERSION}"
   PRIVATE CHOBI_UPDATE_PUBLIC_KEY="${CHOBI_UPDATE_PUBLIC_KEY}")
 # Keeping the screen on during playback.
 if(WIN32)
-  target_sources(chobi_app PRIVATE app/WakeLockWindows.cpp)
+  target_sources(chobi_app PRIVATE app/WakeLockWindows.cpp app/WarmUpWindows.cpp)
 else()
-  target_sources(chobi_app PRIVATE app/WakeLockLinux.cpp)
+  target_sources(chobi_app PRIVATE app/WakeLockLinux.cpp app/WarmUpLinux.cpp)
   target_link_libraries(chobi_app PUBLIC Qt6::DBus)
 endif()
 if(NOT CHOBI_ENABLE_UPDATER)
@@ -72,7 +73,7 @@ qt_add_resources(chobi_app chobi_fonts PREFIX /fonts BASE ${PROJECT_SOURCE_DIR}/
   ${PROJECT_SOURCE_DIR}/assets/fonts/Geist-SemiBold.ttf
 )
 if(WIN32)
-  target_link_libraries(chobi_app PRIVATE dwmapi gdi32)  # dark window title bar, fullscreen animation
+  target_link_libraries(chobi_app PRIVATE dwmapi gdi32 ole32)  # dark title bar, fullscreen, audio
 endif()
 
 qt_add_executable(chobi WIN32 main.cpp)

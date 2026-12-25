@@ -7,8 +7,8 @@
 #include <memory>
 
 #include <QTemporaryDir>
-#include <QThreadPool>
 
+#include "../ui/WaitForBackground.h"
 #include "app/MainWindow.h"
 #include "app/NextEpisodeBar.h"
 #include "engine/MpvEngine.h"
@@ -74,7 +74,7 @@ class NextEpisodeTest : public QObject {
     // The last one ends like any other video.
     seekNearTheEnd();
     QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached, 5000);
-    QThreadPool::globalInstance()->waitForDone();
+    waitForBackground();
     QTest::qWait(300);
     QCOMPARE(window->nextEpisodeText(), QString());
   }

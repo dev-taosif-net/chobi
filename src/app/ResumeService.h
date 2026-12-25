@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -32,6 +33,7 @@ class ResumeService {
   // removes them if they never come back. Stats files without holding the lock. Returns the
   // number of entries removed.
   int pruneDeletedVideos();
+  void stopPruning() { stopPruning_ = true; }  // thread-safe; quitting shouldn't wait for it
 
  private:
   std::int64_t now() const;
@@ -44,6 +46,7 @@ class ResumeService {
   Clock clock_;
   core::ResumeStore store_;
   bool loaded_ = false;
+  std::atomic<bool> stopPruning_{false};
 };
 
 }  // namespace chobi

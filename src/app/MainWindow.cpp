@@ -20,6 +20,8 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QProcess>
 #include <QThreadPool>
@@ -27,6 +29,7 @@
 #include <QWidgetAction>
 #include <QWindow>
 
+#include "app/Background.h"
 #include "app/ControlsBar.h"
 #include "app/FullscreenTransition.h"
 #include "app/GlassMenu.h"
@@ -130,6 +133,21 @@ QString extensionFilter(const std::vector<std::string_view>& exts) {
 
 QString speedText(double speed) { return QString::number(speed, 'g', 3) + QChar(0x00D7); }
 
+// Text from a file in a menu, where "&" would mark a shortcut and a tab start the right column.
+QString menuText(const std::string& text) {
+  return QString::fromStdString(text)
+      .replace(QLatin1Char('&'), QLatin1String("&&"))
+      .replace(QLatin1Char('\t'), QLatin1Char(' '));
+}
+
+// Empties a menu that is about to be filled again. QMenu::clear() alone would leave the group of
+// the old choices behind, one more each time the menu opens.
+QActionGroup* startOver(QMenu* menu) {
+  delete menu->findChild<QActionGroup*>(QString(), Qt::FindDirectChildrenOnly);
+  menu->clear();
+  return new QActionGroup(menu);
+}
+
 // A choice in a track or speed menu; the current one stands out.
 QAction* addChoice(QMenu* menu, QActionGroup* group, const QString& text, bool current) {
   QAction* action = menu->addAction(text);
@@ -155,9 +173,15 @@ class Veil final : public QWidget {
 
 }  // namespace
 
+struct MainWindow::Mailbox {
+  QMutex mutex;
+  MainWindow* window;  // null once it is gone
+};
+
 MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services services,
                        QWidget* parent)
     : QWidget(parent),
+      mailbox_(new Mailbox{{}, this}),
       engine_(engine),
       video_(videoSurface),
       resume_(std::move(services.resume)),
@@ -266,8 +290,12 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 MainWindow::~MainWindow() {
   // Quitting without a close event (logout, QApplication::quit) still saves the session.
   if (!sessionSaved_) saveSession();
-  // Probe and resume jobs capture `this`/shared state; let them finish first.
-  QThreadPool::globalInstance()->waitForDone();
+  {
+    // Lookups are not waited for: one may be stuck on a drive that is offline.
+    QMutexLocker lock(&mailbox_->mutex);
+    mailbox_->window = nullptr;
+  }
+  background::saves().waitForDone();
   // ~QWidget would do this too, but then the children tell a window that is already half gone.
   hide();
 }
@@ -368,7 +396,7 @@ void MainWindow::checkForUpdates(bool userInitiated) {
 void MainWindow::restartIntoUpdate(const QString& executable) {
   if (executable.isEmpty()) return;
   saveSession();  // the new process resumes the current video from this position
-  QThreadPool::globalInstance()->waitForDone();
+  background::saves().waitForDone();
   sessionSaved_ = true;
   QStringList args;
   if (!currentLocation_.isEmpty()) args << QStringLiteral("--") << currentLocation_;
@@ -382,7 +410,7 @@ void MainWindow::restartIntoUpdate(const QString& executable) {
 
 void MainWindow::quitForInstaller() {
   saveSession();
-  QThreadPool::globalInstance()->waitForDone();
+  background::saves().waitForDone();
   sessionSaved_ = true;
   close();
   QApplication::quit();
@@ -406,13 +434,11 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::rebuildAudioMenu() {
-  audioMenu_->clear();
-  auto* group = new QActionGroup(audioMenu_);
+  QActionGroup* group = startOver(audioMenu_);
   int index = 0;
   for (const core::Track& t : engine_->tracks()) {
     if (t.type != core::TrackType::Audio) continue;
-    const QString text = QStringLiteral("%1. %2").arg(++index).arg(
-        QString::fromStdString(core::trackLabel(t)));
+    const QString text = QStringLiteral("%1. %2").arg(++index).arg(menuText(core::trackLabel(t)));
     QAction* a = addChoice(audioMenu_, group, text, t.selected);
     const std::int64_t id = t.id;
     connect(a, &QAction::triggered, this, [this, id] { controller_.chooseAudioTrack(id); });
@@ -421,8 +447,7 @@ void MainWindow::rebuildAudioMenu() {
 }
 
 void MainWindow::rebuildSubtitleMenu() {
-  subtitleMenu_->clear();
-  auto* group = new QActionGroup(subtitleMenu_);
+  QActionGroup* group = startOver(subtitleMenu_);
   const bool visible = engine_->state().subtitlesVisible;
   struct Item {
     QString text;
@@ -434,9 +459,9 @@ void MainWindow::rebuildSubtitleMenu() {
   for (const core::Track& t : engine_->tracks()) {
     if (t.type != core::TrackType::Subtitle) continue;
     anySelected = anySelected || t.selected;
-    items.push_back({QStringLiteral("%1. %2").arg(items.size() + 1).arg(
-                         QString::fromStdString(core::trackLabel(t))),
-                     t.id, t.selected});
+    items.push_back(
+        {QStringLiteral("%1. %2").arg(items.size() + 1).arg(menuText(core::trackLabel(t))), t.id,
+         t.selected});
   }
 
   QAction* off = addChoice(subtitleMenu_, group, tr("Off\tS"), !anySelected || !visible);
@@ -497,8 +522,7 @@ void MainWindow::addSubtitleSteppers(bool enabled) {
 }
 
 void MainWindow::rebuildSpeedMenu() {
-  speedMenu_->clear();
-  auto* group = new QActionGroup(speedMenu_);
+  QActionGroup* group = startOver(speedMenu_);
   for (double speed : kSpeeds) {
     QAction* a = addChoice(speedMenu_, group, speedText(speed),
                            qFuzzyCompare(speed, engine_->state().speed));
@@ -538,12 +562,22 @@ void MainWindow::openLocation(const QString& location) {
   lastDirectory_ = QFileInfo(source->location).absolutePath();
   const QString path = source->location;
   const std::vector<std::string> prefs = preferredLanguages_;
-  ResumeService* resume = settings_.resumePlayback ? resume_.get() : nullptr;
-  QThreadPool::globalInstance()->start([this, generation, path, prefs, resume] {
-    const ProbeResult result = probeMedia(path, prefs, resume);
-    QMetaObject::invokeMethod(
-        this, [this, generation, result] { onProbeFinished(generation, result); },
-        Qt::QueuedConnection);
+  const std::shared_ptr<ResumeService> resume = settings_.resumePlayback ? resume_ : nullptr;
+  lookUp([this, generation, path, prefs, resume] {
+    ProbeResult result = probeMedia(path, prefs, resume.get());
+    return [this, generation, result = std::move(result)] { onProbeFinished(generation, result); };
+  });
+}
+
+// Runs `job` on a worker thread and what it returns on this one, unless the window is gone by then.
+// The job itself must not touch the window.
+void MainWindow::lookUp(std::function<std::function<void()>()> job) {
+  background::lookups().start([mailbox = mailbox_, job = std::move(job)] {
+    std::function<void()> deliver = job();
+    QMutexLocker lock(&mailbox->mutex);
+    if (mailbox->window) {
+      QMetaObject::invokeMethod(mailbox->window, std::move(deliver), Qt::QueuedConnection);
+    }
   });
 }
 
@@ -583,11 +617,9 @@ void MainWindow::requestAdjacentFile(bool next) {
 void MainWindow::listCurrentFolder() {
   if (listingGeneration_ == generation_) return;
   listingGeneration_ = generation_;
-  QThreadPool::globalInstance()->start([this, generation = generation_, path = currentLocation_] {
-    const FolderListing listing = listFolder(path);
-    QMetaObject::invokeMethod(
-        this, [this, generation, listing] { onFolderListed(generation, listing); },
-        Qt::QueuedConnection);
+  lookUp([this, generation = generation_, path = currentLocation_] {
+    FolderListing listing = listFolder(path);
+    return [this, generation, listing = std::move(listing)] { onFolderListed(generation, listing); };
   });
 }
 
@@ -716,7 +748,7 @@ void MainWindow::saveResumePosition() {
   const QString path = resumePath_;
   const double position = s.position;
   const double duration = s.duration;
-  QThreadPool::globalInstance()->start([resume, key, path, position, duration] {
+  background::saves().start([resume, key, path, position, duration] {
     resume->record(key, path, position, duration);
   });
 }
@@ -734,7 +766,7 @@ void MainWindow::persistSettings() {
   if (!settingsStore_) return;
   std::shared_ptr<SettingsStore> store = settingsStore_;
   const AppSettings snapshot = settings_;
-  QThreadPool::globalInstance()->start([store, snapshot] { store->save(snapshot); });
+  background::saves().start([store, snapshot] { store->save(snapshot); });
 }
 
 void MainWindow::rememberAudioLanguage(const std::string& language) {
@@ -743,7 +775,7 @@ void MainWindow::rememberAudioLanguage(const std::string& language) {
   settings_.audioLanguage = value;
   if (!settingsStore_) return;
   std::shared_ptr<SettingsStore> store = settingsStore_;
-  QThreadPool::globalInstance()->start([store, value] { store->saveAudioLanguage(value); });
+  background::saves().start([store, value] { store->saveAudioLanguage(value); });
 }
 
 void MainWindow::applySettings(const AppSettings& settings) {
@@ -767,7 +799,7 @@ void MainWindow::openSettings() {
   connect(&dialog, &SettingsDialog::forgetPositionsRequested, this, [this] {
     if (!resume_) return;
     std::shared_ptr<ResumeService> resume = resume_;
-    QThreadPool::globalInstance()->start([resume] { resume->clear(); });
+    background::saves().start([resume] { resume->clear(); });
   });
   Veil veil(this);
   if (osd_->isVisible()) osd_->raise();
@@ -1105,7 +1137,7 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
     if (!t.selected) continue;
     const std::string language = core::languageDisplayName(core::normalizeLanguage(t.language));
     const QString name =
-        language.empty() ? tr("Track %1").arg(t.id) : QString::fromStdString(language);
+        language.empty() ? tr("Track %1").arg(t.id) : menuText(language);
     if (t.type == core::TrackType::Audio) audio = name;
     if (t.type == core::TrackType::Subtitle && state.subtitlesVisible) subtitles = name;
   }
@@ -1177,7 +1209,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
   pendingSteps_ = 0;
   saveSession();
   sessionSaved_ = true;
-  QThreadPool::globalInstance()->waitForDone();
+  background::saves().waitForDone();
   event->accept();
 }
 

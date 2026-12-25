@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -112,6 +113,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
   void rebuildSpeedMenu();
+  void lookUp(std::function<std::function<void()>()> job);
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
   void onFolderListed(quint64 generation, const FolderListing& listing);
@@ -146,6 +148,10 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void quitForInstaller();
   void repeatSeek();
   void stopSeekRepeat();
+
+  // Where lookups leave their results. They may outlive the window: see lookUp().
+  struct Mailbox;
+  std::shared_ptr<Mailbox> mailbox_;
 
   PlayerEngine* engine_;
   QWidget* video_;

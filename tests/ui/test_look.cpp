@@ -326,6 +326,23 @@ class LookTest : public QObject {
     QApplication::activePopupWidget()->close();
   }
 
+  void openingAMenuAgainLeavesNothingBehind() {
+    play();
+    engine->t[1].title = "Tom & Jerry\tDub";
+    auto* menu = qobject_cast<GlassMenu*>([this] {
+      QTest::mousePress(button(QStringLiteral("Audio track (A)")), Qt::LeftButton);
+      return QApplication::activePopupWidget();
+    }());
+    QVERIFY(menu);
+    QVERIFY2(menu->actions().at(1)->text().contains("Tom && Jerry Dub"),
+             qPrintable(menu->actions().at(1)->text()));
+    menu->close();
+    const auto objects = [menu] { return menu->findChildren<QObject*>().size(); };
+    const auto before = objects();
+    for (int i = 0; i < 5; ++i) emit menu->aboutToShow();
+    QCOMPARE(objects(), before);
+  }
+
   void subtitleMenuAdjustsDelayAndSizeAndStaysOpen() {
     play();
     engine->s.subtitleDelay = 0.4;

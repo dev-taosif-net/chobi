@@ -2,8 +2,10 @@
 #include "app/MediaProbe.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 
+#include "app/MediaPath.h"
 #include "app/ResumeService.h"
 #include "core/MediaFormats.h"
 #include "core/ResumeStore.h"
@@ -11,16 +13,18 @@
 namespace chobi {
 namespace {
 
-std::vector<std::string> listFiles(const QDir& dir, const std::vector<std::string_view>& extensions,
-                                   QDir::Filters filters) {
-  QStringList patterns;
-  for (std::string_view ext : extensions) {
-    patterns << QStringLiteral("*.") + QString::fromLatin1(ext.data(), static_cast<int>(ext.size()));
-  }
-  const QStringList names = dir.entryList(patterns, filters, QDir::NoSort);
+// The files in `dir` whose extension `accepts`. Looks at the name first: QDir's name filters run one
+// regular expression per extension on every file, which takes long in a folder of thousands.
+std::vector<std::string> listFiles(const QDir& dir, bool (*accepts)(std::string_view)) {
   std::vector<std::string> entries;
-  entries.reserve(static_cast<std::size_t>(names.size()));
-  for (const QString& n : names) entries.push_back(n.toStdString());
+  QDirIterator it(dir.path(), QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot);
+  while (it.hasNext()) {
+    it.next();
+    const QString name = it.fileName();
+    if (accepts(lowerSuffix(name).toStdString()) && it.fileInfo().isFile()) {
+      entries.push_back(name.toStdString());
+    }
+  }
   return entries;
 }
 
@@ -48,13 +52,13 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
   if (resume) result.resumePosition = resume->lookup(result.resumeKey);
 
   const QDir dir = info.absoluteDir();
-  const std::vector<std::string> entries =
-      listFiles(dir, core::autoSubtitleExtensions(), QDir::Files | QDir::Readable);
+  const std::vector<std::string> entries = listFiles(dir, core::isAutoSubtitleExtension);
 
   core::SubtitleMatchOptions options;
   options.preferredLanguages = preferredLanguages;
   for (core::SubtitleCandidate& c : core::findSubtitles(fileName.toStdString(), entries, options)) {
     const QString subPath = dir.filePath(QString::fromStdString(c.fileName));
+    if (!QFileInfo(subPath).isReadable()) continue;
     result.subtitles.push_back({subPath, std::move(c)});
   }
   return result;
@@ -63,8 +67,7 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
 FolderListing listFolder(const QString& path) {
   const QFileInfo info(path);
   const std::string current = info.fileName().toStdString();
-  const std::vector<std::string> entries =
-      listFiles(info.absoluteDir(), core::videoExtensions(), QDir::Files);
+  const std::vector<std::string> entries = listFiles(info.absoluteDir(), core::isVideoExtension);
   return {core::sortFolderVideos(current, entries), core::findNextEpisode(current, entries)};
 }
 

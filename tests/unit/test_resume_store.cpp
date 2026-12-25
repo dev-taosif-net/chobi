@@ -79,6 +79,15 @@ class ResumeStoreTest : public QObject {
     QVERIFY(s.serialize().rfind("chobi-resume 2\n", 0) == 0);
   }
 
+  void timesFromAWrongClockStillExpire() {
+    ResumeStore s;
+    s.parse("chobi-resume 2\n50\t9999999999999\tahead\t/a\n50\t-9223372036854775808\tbefore\t/b\n",
+            kT0);
+    QCOMPARE(s.lookup("ahead", kT0).value_or(-1), 50.0);
+    QVERIFY(!s.lookup("ahead", kT0 + ResumeStore::kRetentionSeconds + 1));
+    QVERIFY(!s.lookup("before", kT0));
+  }
+
   void capacityEvictsLeastRecent() {
     ResumeStore s(3);
     for (int i = 0; i < 5; ++i) s.record("k" + std::to_string(i), "", 100 + i, 0, kT0);

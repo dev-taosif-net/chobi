@@ -50,7 +50,8 @@ install the next version by hand once.
 - **AppImage:** the new file is downloaded next to the running one and atomically renamed over
   it. "Restart now" relaunches it on the same video, at the same position.
 - **Windows installer build** (has `chobi-install.ini` next to `chobi.exe`): the new per-user
-  installer runs with `/SILENT /CLOSEAPPLICATIONS`, Chobi quits, and the installer relaunches it.
+  installer is saved in a new private folder (`Chobi-update-…` in the temporary folder, removed
+  after a day), runs with `/SILENT /CLOSEAPPLICATIONS`, Chobi quits, and the installer relaunches it.
 - **Everything else** (portable zip, distro packages, source builds): "Download" opens the
   release page.
 - `/releases/latest` ignores pre-releases, so a pre-release never reaches users automatically.

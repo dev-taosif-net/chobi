@@ -186,6 +186,111 @@ class UpdaterTest : public QObject {
     QVERIFY(!QFile::exists(dir.filePath(".Chobi.AppImage.update")));
   }
 
+  void aFullDiskLeavesTheOldBuildAlone() {
+#if !defined(Q_OS_LINUX)
+    QSKIP("needs /dev/full");
+#endif
+    // Everything written to the download fails, as on a full disk; what arrives is intact.
+    QVERIFY(QFile::link("/dev/full", dir.filePath(".Chobi.AppImage.update")));
+    Updater u(config(publish("0.3.0", newBuild)));
+    QSignalSpy available(&u, &Updater::updateAvailable);
+    QSignalSpy failed(&u, &Updater::installFailed);
+    QSignalSpy installed(&u, &Updater::installed);
+    u.check(false);
+    QVERIFY(available.wait(5000));
+    u.install();
+    QTRY_VERIFY(!failed.isEmpty() || !installed.isEmpty());
+    QVERIFY(installed.isEmpty());
+    QVERIFY(failed.first().at(0).toString().contains("cannot write"));
+    QCOMPARE(readFile(dir.filePath("Chobi.AppImage")), QByteArray("old build"));
+  }
+
+  void aDownloadLargerThanAnnouncedIsStopped() {
+    const QUrl url = publish("0.3.0", newBuild);
+    writeFile(dir.filePath("Chobi-0.3.0-x86_64.AppImage"), newBuild + QByteArray(4 << 20, 'x'));
+    Updater u(config(url));
+    QSignalSpy available(&u, &Updater::updateAvailable);
+    QSignalSpy failed(&u, &Updater::installFailed);
+    u.check(false);
+    QVERIFY(available.wait(5000));
+    u.install();
+    QTRY_COMPARE(failed.size(), 1);
+    QVERIFY(failed.first().at(0).toString().contains("corrupt"));
+    QVERIFY(!u.busy());
+    QCOMPARE(readFile(dir.filePath("Chobi.AppImage")), QByteArray("old build"));
+    QVERIFY(!QFile::exists(dir.filePath(".Chobi.AppImage.update")));
+  }
+
+  void anEndlessManifestIsRefused() {
+    const QUrl url = publish("0.3.0", newBuild);
+    const QByteArray endless = readFile(url.toLocalFile()) + QByteArray(8 << 20, ' ');
+    writeFile(url.toLocalFile(), endless);
+    writeFile(url.toLocalFile() + ".sig", key.sign(endless));
+    Updater u(config(url));
+    QSignalSpy available(&u, &Updater::updateAvailable);
+    QSignalSpy failed(&u, &Updater::checkFailed);
+    u.check(true);
+    QTRY_COMPARE(failed.size(), 1);
+    QVERIFY(available.isEmpty());
+  }
+
+  // "Check for updates" in the menu while the update downloads: the answer used to replace, or
+  // take away, the release being installed.
+  void checkingAgainDuringTheDownloadChangesNothing() {
+    Updater::Config c = config(publish("0.3.0", newBuild, true, QByteArray(64, 'a')));
+    Updater u(c);
+    QSignalSpy available(&u, &Updater::updateAvailable);
+    QSignalSpy upToDate(&u, &Updater::upToDate);
+    QSignalSpy failed(&u, &Updater::installFailed);
+    u.check(false);
+    QVERIFY(available.wait(5000));
+    publish("0.2.0", newBuild);
+    u.install();
+    u.check(true);
+    QTRY_COMPARE(failed.size(), 1);
+    QTest::qWait(50);
+    QVERIFY(upToDate.isEmpty());
+    QCOMPARE(u.availableVersion(), QString("0.3.0"));
+  }
+
+  void installerGetsAPrivateFolderThatDoesNotStay() {
+    QDir(dir.path()).mkdir("temp");
+    Updater::Config c = config(publish("0.3.0", "not a program"));
+    c.kind = Updater::InstallKind::WindowsInstaller;
+    c.downloadDir = dir.filePath("temp");
+    Updater u(c);
+    QSignalSpy available(&u, &Updater::updateAvailable);
+    QSignalSpy progress(&u, &Updater::downloadProgress);
+    QSignalSpy failed(&u, &Updater::installFailed);
+    u.check(false);
+    QVERIFY(available.wait(5000));
+    u.install();
+    const QStringList folders =
+        QDir(c.downloadDir).entryList({"Chobi-update-*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(folders.size(), 1);
+    QCOMPARE(QDir(c.downloadDir + '/' + folders.first()).entryList(QDir::Files),
+             QStringList{"Chobi-setup.exe"});
+    QTRY_COMPARE(failed.size(), 1);  // it isn't a program
+    QVERIFY(QDir(c.downloadDir).isEmpty());
+  }
+
+  void oldInstallersAreRemoved() {
+    const QString temp = dir.filePath("old");
+    QDir(temp).mkpath("Chobi-update-a1B2c3");
+    QDir(temp).mkpath("Chobi-update-notes");  // not one of ours
+    writeFile(temp + "/Chobi-update-a1B2c3/Chobi-setup.exe", "x");
+    writeFile(temp + "/Chobi-0.4.0-setup.exe", "x");
+    writeFile(temp + "/Chobi-0.4.0-windows-x64-setup.exe", "x");  // downloaded by hand
+    const auto left = [&temp] {
+      return QDir(temp).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+    };
+    Updater::removeOldDownloads(temp);  // all new: one may be in use
+    QCOMPARE(left().size(), 4);
+    Updater::removeOldDownloads(temp, QDateTime::currentDateTime().addDays(2));
+    QCOMPARE(left(), QStringList({"Chobi-0.4.0-windows-x64-setup.exe", "Chobi-update-notes"}));
+    Updater::removeOldDownloads(QString());  // installs without a download folder
+  }
+
   void defaultConfigNeedsTheReleaseKey() {
     const Updater::Config c = Updater::defaultConfig();
     if (chobi::updatePublicKey().size() == 32) {

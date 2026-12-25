@@ -4,7 +4,7 @@
 player for **Linux and Windows**. It is built on [libmpv](https://mpv.io) and Qt 6 Widgets:
 mpv does the decoding, A/V sync and subtitle rendering, and a small native UI stays out of the way.
 
-> Status: **early development (0.1.0)**. Linux is built, tested and benchmarked on real hardware.
+> Status: **early development**. Linux is built, tested and benchmarked on real hardware.
 > Windows builds and runs its tests in CI; real-hardware Windows validation is still pending.
 > See [docs/known-limitations.md](docs/known-limitations.md).
 
