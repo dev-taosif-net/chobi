@@ -23,6 +23,7 @@ add_library(chobi_app STATIC
   engine/MpvVideoWidget.cpp
   app/Bench.cpp
   app/ControlsBar.cpp
+  app/FullscreenTransition.cpp
   app/GlassMenu.cpp
   app/GlassPanel.cpp
   app/Icons.cpp
@@ -58,7 +59,7 @@ qt_add_resources(chobi_app chobi_fonts PREFIX /fonts BASE ${PROJECT_SOURCE_DIR}/
   ${PROJECT_SOURCE_DIR}/assets/fonts/Geist-SemiBold.ttf
 )
 if(WIN32)
-  target_link_libraries(chobi_app PRIVATE dwmapi)  # dark window title bar
+  target_link_libraries(chobi_app PRIVATE dwmapi gdi32)  # dark window title bar, fullscreen animation
 endif()
 
 qt_add_executable(chobi WIN32 main.cpp)

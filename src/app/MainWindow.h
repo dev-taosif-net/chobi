@@ -18,6 +18,7 @@ class QMenu;
 namespace chobi {
 
 class ControlsBar;
+class FullscreenTransition;
 class GlassLabel;
 class GlassMenu;
 class GlassTracker;
@@ -113,6 +114,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void persistSettings();
   void showControls();
   void maybeHideControls();
+  void updateFullscreenControls();
   void setTitleBarVisible(bool visible);
   void setOsdText(const QString& text);
   void updateTitle();
@@ -167,6 +169,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   std::vector<ExternalSubtitle> pendingSubtitles_;
   QString lastError_;
   QString lastDirectory_;
+  FullscreenTransition* fullscreenTransition_;
   bool wasMaximized_ = false;
   bool sessionSaved_ = false;
   QString restartPath_;  // updated AppImage waiting for "Restart now"

@@ -26,6 +26,7 @@
 #include <QWindow>
 
 #include "app/ControlsBar.h"
+#include "app/FullscreenTransition.h"
 #include "app/GlassMenu.h"
 #include "app/GlassPanel.h"
 #include "app/Icons.h"
@@ -166,6 +167,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   osd_ = new GlassLabel(this);
   osd_->hide();
 
+  fullscreenTransition_ = new FullscreenTransition(this);
   glass_ = new GlassTracker(dynamic_cast<IVideoSurface*>(video_), video_, this);
   glass_->setEnabled(!stage_->hidesVideo());
   connect(stage_, &StageView::changed, this,
@@ -594,22 +596,24 @@ void MainWindow::openFromAnotherLaunch(const QString& location, const QByteArray
   activateWindow();
 }
 
-bool MainWindow::isFullscreen() const { return isFullScreen(); }
+bool MainWindow::isFullscreen() const {
+  return isFullScreen() && !fullscreenTransition_->isLeaving();
+}
 
 void MainWindow::setFullscreen(bool fullscreen) {
-  if (fullscreen == isFullScreen()) return;
+  if (fullscreen == isFullscreen()) return;
   if (fullscreen) {
-    wasMaximized_ = isMaximized();
-    showFullScreen();
-  } else if (wasMaximized_) {
-    showMaximized();
+    if (!isFullScreen()) wasMaximized_ = isMaximized();
+    fullscreenTransition_->enter([this] { showFullScreen(); });
   } else {
-    showNormal();
+    fullscreenTransition_->leave([this] { wasMaximized_ ? showMaximized() : showNormal(); });
   }
+  updateFullscreenControls();
 }
 
 void MainWindow::minimize() {
   saveSession();
+  fullscreenTransition_->finishNow();
   showMinimized();
 }
 
@@ -655,7 +659,7 @@ void MainWindow::updateTitle() {
 void MainWindow::showControls() {
   controls_->show();
   controls_->raise();
-  if (isFullScreen()) setTitleBarVisible(true);
+  if (isFullscreen()) setTitleBarVisible(true);
   updateSubtitleFloor();
   video_->unsetCursor();
   unsetCursor();
@@ -675,6 +679,11 @@ void MainWindow::maybeHideControls() {
   updateSubtitleFloor();
   video_->setCursor(Qt::BlankCursor);
   setCursor(Qt::BlankCursor);
+}
+
+void MainWindow::updateFullscreenControls() {
+  controls_->setFullscreen(isFullscreen());
+  setTitleBarVisible(isFullscreen() && controls_->isVisible());
 }
 
 void MainWindow::setTitleBarVisible(bool visible) {
@@ -856,8 +865,8 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
 
   auto* tiles = new MenuTiles(
       {{glyphIcon(Glyph::Folder, theme::kAccentText), tr("Open…"), QStringLiteral("Ctrl+O")},
-       {glyphIcon(isFullScreen() ? Glyph::ExitFullscreen : Glyph::Fullscreen, theme::kAccentText),
-        isFullScreen() ? tr("Exit fullscreen") : tr("Fullscreen"), QStringLiteral("F")}});
+       {glyphIcon(isFullscreen() ? Glyph::ExitFullscreen : Glyph::Fullscreen, theme::kAccentText),
+        isFullscreen() ? tr("Exit fullscreen") : tr("Fullscreen"), QStringLiteral("F")}});
   connect(tiles, &MenuTiles::triggered, this, [this, m](int tile) {
     m->close();
     // Like any other menu entry, act once the menu is gone.
@@ -938,10 +947,7 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 void MainWindow::changeEvent(QEvent* event) {
-  if (event->type() == QEvent::WindowStateChange) {
-    controls_->setFullscreen(isFullScreen());
-    setTitleBarVisible(isFullScreen() && controls_->isVisible());
-  }
+  if (event->type() == QEvent::WindowStateChange) updateFullscreenControls();
   QWidget::changeEvent(event);
 }
 

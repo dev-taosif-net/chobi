@@ -17,6 +17,9 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - Plain-text subtitles use the bundled Anek Bangla font (Bangla and Latin) and move up while the
   control bar is shown, so it doesn't cover them.
 - The Windows installer now offers the desktop shortcut switched on.
+- **Going in and out of fullscreen is animated on Windows**, like maximizing, whether by Enter, F,
+  double-click or a button. The video keeps playing meanwhile. Windows' “Animation effects” setting
+  turns it off.
 
 ### Fixed
 - **The Chobi logo shows on Windows:** on `chobi.exe`, the installer, the desktop and Start menu
