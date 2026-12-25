@@ -63,6 +63,19 @@ class KeyMapTest : public QObject {
     QCOMPARE(actionForKey(key, m), expected);
   }
 
+  void mediaKeys() {
+    QCOMPARE(actionForKey(Key::MediaPlayPause, {}), Action::TogglePause);
+    QCOMPARE(actionForKey(Key::MediaPause, {}), Action::Pause);
+    QCOMPARE(actionForKey(Key::MediaStop, {}), Action::Stop);
+    QCOMPARE(actionForKey(Key::MediaNext, {}), Action::NextFile);
+    QCOMPARE(actionForKey(Key::MediaPrevious, {}), Action::PreviousFile);
+    for (Key key : {Key::MediaPlayPause, Key::MediaPause, Key::MediaStop, Key::MediaNext,
+                    Key::MediaPrevious}) {
+      QVERIFY(isMediaKey(key));
+    }
+    for (Key key : {Key::Unknown, Key::Space, Key::N, Key::P}) QVERIFY(!isMediaKey(key));
+  }
+
   void backspaceNeverQuits() {
     for (bool ctrl : {false, true}) {
       for (bool shift : {false, true}) {

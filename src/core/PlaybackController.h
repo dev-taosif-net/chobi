@@ -67,6 +67,9 @@ class PlaybackController {
   void cycleLoop();
   void changeVolume(double delta);
   void togglePause();
+  void play();  // at the end: from the start again
+  void pause();
+  void stop();  // back to the start, paused
   void toggleMute();
   void toggleSubtitles();
   void changeSubtitleDelay(double deltaSeconds);

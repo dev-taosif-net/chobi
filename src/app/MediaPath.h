@@ -4,6 +4,7 @@
 #include <optional>
 
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 namespace chobi {
@@ -19,6 +20,8 @@ std::optional<MediaSource> mediaSourceFromArgument(const QString& argument);
 
 // Interprets a dropped URL.
 std::optional<MediaSource> mediaSourceFromUrl(const QUrl& url);
+
+const QStringList& networkSchemes();  // of the URLs that can be played
 
 QString lowerSuffix(const QString& path);
 

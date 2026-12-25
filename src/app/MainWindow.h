@@ -25,6 +25,8 @@ class GlassLabel;
 class GlassMenu;
 class GlassTracker;
 class InstanceServer;
+class MediaControls;
+class MediaSession;
 class NextEpisodeBar;
 class PlayerEngine;
 class ResumeService;
@@ -49,6 +51,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     InstanceServer* instance = nullptr;            // null: other launches open their own window
     WakeLock* wakeLock = nullptr;                  // null: the screen may turn off during a video
     int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
+    MediaControls* mediaControls = nullptr;  // null: media keys work only with the focus
   };
 
   // `videoSurface` becomes a child of the window.
@@ -151,6 +154,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   int edgeInset() const;  // between the floating bars and the window's edge
   void updateSubtitleFloor();
   std::unique_ptr<GlassMenu> buildContextMenu();
+  void connectMediaControls();
+  void updateMediaSession(const QString& title);
+  void triggerFromDesktop(core::Action action);
   void connectUpdater();
   void checkForUpdates(bool userInitiated);
   void restartIntoUpdate(const QString& executable);
@@ -176,6 +182,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   UnfinishedVideos* unfinished_;
   ContinueList* continueList_;  // the above, while there is nothing else to show
   QElapsedTimer listClicked_;
+  MediaControls* mediaControls_;
+  MediaSession* mediaSession_ = nullptr;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only

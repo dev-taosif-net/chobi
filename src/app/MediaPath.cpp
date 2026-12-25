@@ -5,15 +5,20 @@
 #include <QFileInfo>
 
 namespace chobi {
-namespace {
 
-bool isNetworkScheme(const QString& scheme) {
+const QStringList& networkSchemes() {
   static const QStringList schemes = {
       QStringLiteral("http"), QStringLiteral("https"), QStringLiteral("rtsp"),
       QStringLiteral("rtsps"), QStringLiteral("rtmp"), QStringLiteral("rtmps"),
       QStringLiteral("rtp"), QStringLiteral("udp"), QStringLiteral("srt"),
       QStringLiteral("ftp"), QStringLiteral("mms")};
-  return schemes.contains(scheme.toLower());
+  return schemes;
+}
+
+namespace {
+
+bool isNetworkScheme(const QString& scheme) {
+  return networkSchemes().contains(scheme.toLower());
 }
 
 }  // namespace

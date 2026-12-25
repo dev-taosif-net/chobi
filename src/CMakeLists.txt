@@ -10,6 +10,7 @@ add_library(chobi_core STATIC
   core/AudioChoice.cpp
   core/Language.cpp
   core/MediaFormats.cpp
+  core/NowPlaying.cpp
   core/PlaybackController.cpp
   core/PlaybackSpeed.cpp
   core/ResumeStore.cpp
@@ -36,7 +37,9 @@ add_library(chobi_app STATIC
   app/Icons.cpp
   app/MainWindow.cpp
   app/MediaPath.cpp
+  app/MediaControls.h
   app/MediaProbe.cpp
+  app/MediaSession.cpp
   app/NextEpisodeBar.cpp
   app/PlaybackAwake.cpp
   app/ResumeService.cpp
@@ -59,11 +62,21 @@ target_link_libraries(chobi_app PUBLIC
   PRIVATE chobi_monocypher)
 target_compile_definitions(chobi_app PUBLIC CHOBI_VERSION="${PROJECT_VERSION}"
   PRIVATE CHOBI_UPDATE_PUBLIC_KEY="${CHOBI_UPDATE_PUBLIC_KEY}")
-# Keeping the screen on during playback.
+# Keeping the screen on during playback, and media keys.
 if(WIN32)
-  target_sources(chobi_app PRIVATE app/WakeLockWindows.cpp app/WarmUpWindows.cpp)
+  target_sources(chobi_app PRIVATE app/MediaControlsWindows.cpp app/SystemMediaWindows.cpp
+    app/WakeLockWindows.cpp app/WarmUpWindows.cpp)
 else()
-  target_sources(chobi_app PRIVATE app/WakeLockLinux.cpp app/WarmUpLinux.cpp)
+  target_sources(chobi_app PRIVATE app/MediaControlsLinux.cpp app/WakeLockLinux.cpp
+    app/WarmUpLinux.cpp)
+  # The desktop is told the same file types here as in the menu entry.
+  set(desktop_file ${PROJECT_SOURCE_DIR}/packaging/linux/io.github.dev_taosif_net.Chobi.desktop)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${desktop_file})
+  file(STRINGS ${desktop_file} mime_types REGEX "^MimeType=")
+  string(REGEX REPLACE "^MimeType=" "" mime_types "${mime_types}")
+  string(REGEX REPLACE "\\\\?;" " " mime_types "${mime_types}")  # file(STRINGS) escapes them
+  set_source_files_properties(app/MediaControlsLinux.cpp PROPERTIES
+    COMPILE_DEFINITIONS "CHOBI_MIME_TYPES=\"${mime_types}\"")
   target_link_libraries(chobi_app PUBLIC Qt6::DBus)
 endif()
 if(NOT CHOBI_ENABLE_UPDATER)

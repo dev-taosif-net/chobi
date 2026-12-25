@@ -382,6 +382,32 @@ class PlaybackControllerTest : public QObject {
     QCOMPARE(engine.log.back(), std::string("play"));
   }
 
+  void playPauseAndStop() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::Play);  // already does
+    QVERIFY(engine.log.empty());
+    c.trigger(Action::Pause);
+    c.trigger(Action::Pause);
+    QCOMPARE(engine.log, std::vector<std::string>{"pause"});
+    c.trigger(Action::Play);
+    QCOMPARE(engine.log.back(), std::string("play"));
+
+    engine.log.clear();
+    c.trigger(Action::Stop);
+    QCOMPARE(engine.log, (std::vector<std::string>{"pause", "seek 0.000000 exact"}));
+
+    engine.log.clear();
+    engine.s.eofReached = true;
+    c.trigger(Action::Play);  // at the end: from the start again
+    QCOMPARE(engine.log, (std::vector<std::string>{"seek 0.000000 exact", "play"}));
+
+    engine.log.clear();
+    engine.s = {};
+    engine.s.paused = true;
+    for (Action a : {Action::Play, Action::Pause, Action::Stop}) c.trigger(a);
+    QVERIFY(engine.log.empty());  // nothing open
+  }
+
   void cycleAudioWraps() {
     PlaybackController c(engine, window);
     engine.t = {audio(1, true, "en"), audio(2, false, "bn"), audio(3, false)};

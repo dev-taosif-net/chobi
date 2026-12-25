@@ -43,6 +43,7 @@ class WakeLockTest : public QObject {
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusObjectPath>
+#include <QDBusPendingCall>
 
 #include "app/WakeLockLinux.h"
 
@@ -165,6 +166,17 @@ class WakeLockTest : public QObject {
     }
     QVERIFY(QDBusConnection::connectToBus(QDBusConnection::SessionBus, QLatin1String(kFakeBus))
                 .isConnected());
+  }
+
+  // A lock that goes with its test releases without waiting. Messages keep their order, so once this
+  // one is answered, the release can't end up in the next test's fake any more.
+  void cleanup() {
+    const QDBusPendingCall ping = QDBusConnection::sessionBus().asyncCall(
+        QDBusMessage::createMethodCall(fakeBus().baseService(), QStringLiteral("/"),
+                                       QStringLiteral("org.freedesktop.DBus.Peer"),
+                                       QStringLiteral("Ping")));
+    QTRY_VERIFY(ping.isFinished());
+    QCoreApplication::processEvents();
   }
 
   void displayUsesTheScreenSaverService() {
