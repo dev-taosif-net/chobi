@@ -19,6 +19,7 @@ struct Track {
   std::string codec;     // engine codec name ("aac", "ac3", "subrip")
   int channels = 0;      // audio only, 0 when unknown
   std::string externalFile;  // set for subtitle files loaded from disk
+  int streamIndex = 0;       // in its file, from 0
   bool isDefault = false;
   bool forced = false;
   bool external = false;

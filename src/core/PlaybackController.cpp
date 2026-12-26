@@ -97,6 +97,7 @@ void PlaybackController::trigger(Action action) {
     // picture and window
     case Action::ToggleFillScreen: toggleFillScreen(); break;
     case Action::TakeScreenshot: takeScreenshot(); break;
+    case Action::SaveClip: saveClip(); break;
     case Action::ToggleAlwaysOnTop: toggleAlwaysOnTop(); break;
     case Action::ToggleMiniPlayer: toggleMiniPlayer(); break;
     // media keys and the desktop's media controls
@@ -435,6 +436,22 @@ void PlaybackController::setZoom(double value) {
 
 void PlaybackController::takeScreenshot() {
   if (hasVideo()) window_.takeScreenshot();
+}
+
+void PlaybackController::saveClip() {
+  if (window_.isSavingClip()) {
+    window_.showClipProgress();
+    return;
+  }
+  if (!hasVideo()) return;
+  const PlaybackState& s = engine_.state();
+  if (s.loopStart < 0) {
+    window_.showMessage("Press L where the clip starts and L where it ends, then V");
+  } else if (s.loopEnd < 0) {
+    window_.showMessage("Press L where the clip ends, then V");
+  } else {
+    window_.saveClip();
+  }
 }
 
 void PlaybackController::toggleAlwaysOnTop() {

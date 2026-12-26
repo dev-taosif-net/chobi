@@ -89,6 +89,8 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Ctrl+→ three times quickly lands three chapters on; Ctrl+← goes to the start of the chapter,
       again to the one before
 - [ ] L, wait, L: the section repeats and shows on the seek bar. Click past it: playback goes on
+- [ ] L, wait, L, V: a clip of just that section is in Videos/Chobi, playback doesn't stutter while it
+      is saved, and it plays on a phone and in a messenger. Right-click while saving: it can be cancelled
 - [ ] L near the end of an episode and again during the countdown: it repeats, no next episode
 
 **Picture and window** (Windows first)
@@ -156,6 +158,7 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 **UI**
 - [ ] Controls auto-hide after about 2.5 s of playback without mouse movement, cursor hides; any mouse
       movement brings them back. Paused: the same in fullscreen, always visible in a window
+- [ ] Click the fullscreen button and leave the mouse there: the bars hide within 5 s and stay away
 - [ ] "Loading…" only appears for slow opens (network/slow disk), never as a flash
 - [ ] Press and drag on the picture moves the window (windowed and maximized); a click or a
       double-click (fullscreen) does not move it; dragging on the control bar does not move it

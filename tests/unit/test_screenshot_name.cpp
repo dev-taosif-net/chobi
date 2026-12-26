@@ -5,6 +5,7 @@
 
 #include "core/ScreenshotName.h"
 
+using chobi::core::clipFileName;
 using chobi::core::screenshotFileName;
 
 class ScreenshotNameTest : public QObject {
@@ -53,6 +54,11 @@ class ScreenshotNameTest : public QObject {
     QCOMPARE(screenshotFileName("A", -1), std::string("A 00-00-00.png"));
     QCOMPARE(screenshotFileName("A", std::nan("")), std::string("A 00-00-00.png"));
     QCOMPARE(screenshotFileName("A", 1e300).size(), std::string("A 277777-46-40.png").size());
+  }
+
+  void clips() {
+    QCOMPARE(clipFileName("A: B", 600.4, 660.9), std::string("A B 00-10-00 to 00-11-00.mp4"));
+    QCOMPARE(clipFileName("A", 0, 3725, 2), std::string("A 00-00-00 to 01-02-05 (2).mp4"));
   }
 
   void longTitlesAreCutBetweenCharacters() {

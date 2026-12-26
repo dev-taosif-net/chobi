@@ -58,6 +58,8 @@ struct RecordingEngine : IPlayerEngine {
   void setVolumeBoost(double v) override { s.volumeBoost = v; }
   void setNightMode(bool v) override { s.nightMode = v; }
   void takeScreenshot(const std::string& p) override { log.push_back("screenshot " + p); }
+  void saveClip(const std::string& p, double, double) override { log.push_back("clip " + p); }
+  void cancelClip() override {}
   const PlaybackState& state() const override { return s; }
   const std::vector<Track>& tracks() const override { return t; }
   const std::vector<Chapter>& chapters() const override { return c; }
@@ -79,6 +81,10 @@ struct RecordingWindow : IWindowController {
   void showPosition() override { log.push_back("position"); }
   void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
   void takeScreenshot() override { log.push_back("screenshot"); }
+  bool saving = false;
+  void saveClip() override { log.push_back("clip"); }
+  bool isSavingClip() const override { return saving; }
+  void showClipProgress() override { log.push_back("clip progress"); }
   bool wayland = false, onTop = false, mini = false;
   bool canStayOnTop() const override { return !wayland; }
   bool isAlwaysOnTop() const override { return onTop; }
@@ -688,6 +694,26 @@ class PlaybackControllerTest : public QObject {
     QCOMPARE(window.log.back(), std::string("open-dialog"));
     c.trigger(Action::Quit);
     QCOMPARE(window.log.back(), std::string("quit"));
+  }
+
+  void clipNeedsASection() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::SaveClip);
+    QCOMPARE(window.log.back(), std::string("msg No video"));
+    engine.t = {video()};
+    c.trigger(Action::SaveClip);
+    QCOMPARE(window.log.back(),
+             std::string("msg Press L where the clip starts and L where it ends, then V"));
+    engine.setLoop(10, -1);
+    c.trigger(Action::SaveClip);
+    QCOMPARE(window.log.back(), std::string("msg Press L where the clip ends, then V"));
+    engine.setLoop(10, 70);
+    c.trigger(Action::SaveClip);
+    QCOMPARE(window.log.back(), std::string("clip"));
+    window.saving = true;
+    engine.s.loaded = false;  // it goes on whatever happens to the video
+    c.trigger(Action::SaveClip);
+    QCOMPARE(window.log.back(), std::string("clip progress"));
   }
 };
 

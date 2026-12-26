@@ -23,6 +23,9 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **A Picture menu** with other aspect ratios and zoom up to 300%. Both go back to normal with the
   next video.
 - **Screenshots (C)** save the picture, with its subtitles, in the Chobi folder in your Pictures.
+- **Clips (V):** save a part of a video as a video of its own, ready to share. Press L where it starts
+  and L where it ends, watch it repeat, then press V. The clip starts and ends exactly there, has the
+  audio track you hear and the subtitles you see, and goes to the Chobi folder in your Videos.
 - **Mini player (I):** a small window in the corner of the screen. I, F or a double-click go back.
 - **Always on top (T)** keeps Chobi above other windows (not on Wayland, which doesn't allow it).
 - **Night mode (D):** quiet dialogue louder, loud scenes quieter. Chobi remembers it.
@@ -37,6 +40,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
   read the new file.
 
 ### Fixed
+- The bars also hide when the mouse rests on one of them, as it does after a click on the fullscreen
+  button. They used to stay until it moved away.
 - Closing Chobi, or switching to another video, right after opening one no longer forgets where you
   had stopped.
 - Skipping quickly through videos no longer loses or mixes up where you had stopped, and a broken

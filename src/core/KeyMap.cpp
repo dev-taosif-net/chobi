@@ -48,6 +48,7 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::D: return Action::ToggleNightMode;
     case Key::W: return Action::ToggleFillScreen;
     case Key::C: return Action::TakeScreenshot;
+    case Key::V: return Action::SaveClip;
     case Key::T: return Action::ToggleAlwaysOnTop;
     case Key::I: return Action::ToggleMiniPlayer;
     case Key::MediaPlayPause: return Action::TogglePause;
@@ -101,6 +102,7 @@ const char* actionName(Action action) {
     case Action::ToggleNightMode: return "ToggleNightMode";
     case Action::ToggleFillScreen: return "ToggleFillScreen";
     case Action::TakeScreenshot: return "TakeScreenshot";
+    case Action::SaveClip: return "SaveClip";
     case Action::ToggleAlwaysOnTop: return "ToggleAlwaysOnTop";
     case Action::ToggleMiniPlayer: return "ToggleMiniPlayer";
     case Action::Play: return "Play";

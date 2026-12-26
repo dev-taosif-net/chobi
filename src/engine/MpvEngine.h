@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
+#include <optional>
 
 #include <QByteArray>
 #include <QStringList>
@@ -15,6 +17,8 @@ struct mpv_event_property;
 struct mpv_node;
 
 namespace chobi {
+
+class ClipWriter;
 
 // libmpv-backed engine. All state reaches the UI through observed properties and events
 // (no polling). After construction only the asynchronous, render-thread-safe parts of the
@@ -66,6 +70,8 @@ class MpvEngine final : public PlayerEngine {
   void setVolumeBoost(double decibels) override;
   void setNightMode(bool on) override;
   void takeScreenshot(const std::string& path) override;
+  void saveClip(const std::string& path, double start, double end) override;
+  void cancelClip() override;
   void setSubtitleFloor(int percent) override;
   double videoAspect() const override { return picture_.aspect; }
   const core::PlaybackState& state() const override { return state_; }
@@ -94,6 +100,7 @@ class MpvEngine final : public PlayerEngine {
   void avoidCommentary(const mpv_event_property& trackList);
   void applyNightMode();
   void nightModeFailed();
+  void startClip(const QByteArray& source);
   void setChapters(std::vector<core::Chapter> chapters);
 
   mpv_handle* mpv_ = nullptr;
@@ -110,6 +117,14 @@ class MpvEngine final : public PlayerEngine {
   bool partiallySeekable_ = false;  // the cached part of a stream is
   std::uint64_t screenshotSerial_ = 0;
   std::map<std::uint64_t, QString> pendingScreenshots_;  // being written, by serial
+  QByteArray fontsDir_, subtitleFont_;  // see Options
+  struct ClipOrder {
+    QString target;
+    double start, end;
+    std::int64_t entry;  // the file it is a part of
+  };
+  std::optional<ClipOrder> clipOrder_;  // waiting for the path of its file
+  std::unique_ptr<ClipWriter> clip_;    // being saved
   QString lastLogError_;
   // Subtitles waiting for their file: keyed by open() serial until mpv tells us the playlist
   // entry id, then by entry id until that entry's file-loaded event.

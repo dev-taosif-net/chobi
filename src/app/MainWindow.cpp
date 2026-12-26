@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -109,6 +110,7 @@ core::Key toCoreKey(int key) {
     case Qt::Key_Q: return core::Key::Q;
     case Qt::Key_S: return core::Key::S;
     case Qt::Key_T: return core::Key::T;
+    case Qt::Key_V: return core::Key::V;
     case Qt::Key_W: return core::Key::W;
     case Qt::Key_PageUp: return core::Key::PageUp;
     case Qt::Key_PageDown: return core::Key::PageDown;
@@ -218,8 +220,8 @@ QRect toRect(const core::Box& b) { return {b.x, b.y, b.width, b.height}; }
 
 constexpr QSize kMinimumSize(360, 220);
 
-// A file made for a screenshot. Goes again unless somebody takes the path out, also when the window
-// closes first and nobody ever hears of it.
+// A file made for a screenshot or clip. Goes again unless somebody takes the path out, also when
+// the window closes first and nobody ever hears of it.
 struct EmptyFile {
   QString path;
   explicit EmptyFile(QString p) : path(std::move(p)) {}
@@ -264,7 +266,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       updater_(services.updater),
       instance_(services.instance),
       mediaControls_(services.mediaControls),
-      screenshotFolder_(std::move(services.screenshotFolder)) {
+      screenshotFolder_(std::move(services.screenshotFolder)),
+      clipFolder_(std::move(services.clipFolder)) {
   setWindowTitle(QStringLiteral("Chobi"));
   setAcceptDrops(true);
   setFocusPolicy(Qt::StrongFocus);
@@ -308,6 +311,10 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 
   buildMenus();
   controls_->setMenus(audioMenu_, subtitleMenu_, speedMenu_);
+  for (QWidget* bar : {static_cast<QWidget*>(controls_), static_cast<QWidget*>(titleBar_)}) {
+    bar->installEventFilter(this);
+    for (QWidget* part : bar->findChildren<QWidget*>()) part->installEventFilter(this);
+  }
 
   hideTimer_.setSingleShot(true);
   hideTimer_.setInterval(kControlsHideMs);
@@ -441,6 +448,11 @@ void MainWindow::connectEngine() {
   });
   connect(engine_, &PlayerEngine::videoAspectChanged, this, &MainWindow::fitMiniPlayer);
   connect(engine_, &PlayerEngine::screenshotFinished, this, &MainWindow::onScreenshotFinished);
+  connect(engine_, &PlayerEngine::clipProgress, this, [this](double share) {
+    clipShare_ = share;
+    if (osdFollowsClip_ && osd_->isVisible()) showClipProgress();
+  });
+  connect(engine_, &PlayerEngine::clipFinished, this, &MainWindow::onClipFinished);
   connect(engine_, &PlayerEngine::warningRaised, this,
           [this](const QString& text) { showMessage(text.toStdString()); });
 }
@@ -1264,6 +1276,50 @@ void MainWindow::onScreenshotFinished(const QString& path, bool saved) {
   background::saves().start([path] { QFile::remove(path); });  // still empty
 }
 
+void MainWindow::saveClip() {
+  if (load_ != Load::Loaded || isSavingClip()) return;
+  const core::PlaybackState& s = engine_->state();
+  std::string title = screenshotTitle(currentLocation_, currentIsFile_,
+                                      QString::fromStdString(s.mediaTitle));
+  clip_ = Clip::Saving;
+  clipShare_ = 0;
+  showClipProgress();
+  lookUp(background::pictures(), [this, generation = generation_, folder = clipFolder_,
+                                  title = std::move(title), start = s.loopStart, end = s.loopEnd] {
+    auto file = std::make_shared<EmptyFile>(EmptyFile{createClipFile(folder, title, start, end)});
+    return [this, generation, file, start, end] {
+      if (!file->path.isEmpty() && generation == generation_ && clip_ == Clip::Saving) {
+        // From here on the engine takes care of it.
+        engine_->saveClip(std::exchange(file->path, {}).toStdString(), start, end);
+      } else {
+        onClipFinished({}, false);
+      }
+    };
+  });
+}
+
+void MainWindow::showClipProgress() {
+  showMessage(tr("Saving the clip: %1%").arg(std::floor(clipShare_ * 100)).toStdString());
+  osdFollowsClip_ = true;
+}
+
+void MainWindow::cancelClip() {
+  if (!isSavingClip()) return;
+  clip_ = Clip::Cancelled;
+  engine_->cancelClip();
+}
+
+void MainWindow::onClipFinished(const QString& path, bool saved) {
+  const bool cancelled = std::exchange(clip_, Clip::None) == Clip::Cancelled;
+  if (saved) {
+    showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)).toStdString());
+    return;
+  }
+  showMessage((cancelled ? tr("Clip cancelled") : tr("Could not save the clip")).toStdString());
+  if (path.isEmpty()) return;
+  background::saves().start([path] { QFile::remove(path); });  // if the engine never started
+}
+
 void MainWindow::minimize() {
   stopNextEpisode();
   saveSession();
@@ -1277,6 +1333,7 @@ void MainWindow::requestQuit() { close(); }
 
 void MainWindow::showMessage(const std::string& text) {
   osdFollowsPosition_ = false;
+  osdFollowsClip_ = false;
   setOsdText(QString::fromStdString(text));
   osd_->show();
   osd_->raise();
@@ -1334,9 +1391,12 @@ bool MainWindow::controlsMayHide() const {
 
 void MainWindow::maybeHideControls() {
   if (!controlsMayHide()) return;
-  if (!nextBar_->isHidden() ||  // it sits on top of the control bar
-      controls_->underMouse() || titleBar_->underMouse() || controls_->isInteracting() ||
-      QApplication::activePopupWidget()) {
+  // Moves on the bars aren't reported here. A mouse that only rests there, as after a click on the
+  // fullscreen button, doesn't keep them.
+  const bool usingBars =
+      mouseMoved(QCursor::pos()) && (controls_->underMouse() || titleBar_->underMouse());
+  if (usingBars || !nextBar_->isHidden() ||  // it sits on top of the control bar
+      controls_->isInteracting() || QApplication::activePopupWidget()) {
     hideTimer_.start();
     return;
   }
@@ -1345,6 +1405,29 @@ void MainWindow::maybeHideControls() {
   updateSubtitleFloor();
   video_->setCursor(Qt::BlankCursor);
   setCursor(Qt::BlankCursor);
+}
+
+// Qt also reports a mouse that stays where it is, for example when the bar below it hides: that must
+// not bring the bar back. With a scaled display the same place may differ by a pixel.
+bool MainWindow::mouseMoved(const QPoint& position) {
+  constexpr int kStill = 2;
+  if ((position - mouse_).manhattanLength() <= kStill) return false;
+  mouse_ = position;
+  return true;
+}
+
+// Clicking or turning the wheel on the bars keeps them, also with a mouse that stays in place.
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::Wheel:
+      if (hideTimer_.isActive()) hideTimer_.start();
+      break;
+    default: break;
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void MainWindow::updateFullscreenControls() {
@@ -1516,7 +1599,7 @@ void MainWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void MainWindow::mouseMoveEvent(QMouseEvent* event) {
-  showControls();
+  if (mouseMoved(event->globalPosition().toPoint())) showControls();
   // Dragging the picture moves the window like its title bar does. The threshold keeps
   // clicks and double-clicks (fullscreen) from turning into moves.
   if (dragPending_ && event->buttons().testFlag(Qt::LeftButton) &&
@@ -1652,6 +1735,11 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
       ->setEnabled(state.loaded);
   add(Glyph::Screenshot, tr("Screenshot\tC"), [this] { controller_.takeScreenshot(); })
       ->setEnabled(video);
+  if (isSavingClip()) {
+    add(Glyph::Clip, tr("Cancel the clip"), [this] { cancelClip(); });
+  } else {
+    add(Glyph::Clip, tr("Save clip\tV"), [this] { controller_.saveClip(); })->setEnabled(video);
+  }
   // Checked, a tick takes the place of the icon.
   const auto addSwitch = [add](Glyph glyph, const QString& text, bool on, auto slot) {
     QAction* action = add(glyph, text, slot);

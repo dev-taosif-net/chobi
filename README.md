@@ -22,6 +22,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   you like. The delay is for the current video only; the size is remembered.
 - **Chapters:** marks and names on the seek bar, a list in the menu, keys to jump. Any section can be
   repeated.
+- **Clips:** cut a minute out of an hour-long film and share it. Mark the section with L and L, press
+  V, and it is saved as an MP4 file that plays everywhere, while the film plays on.
 - **Fill screen**, other aspect ratios and zoom; **screenshots** with subtitles; a **mini player** in
   the corner of the screen, and always on top.
 - **Night mode** makes quiet dialogue louder and loud scenes quieter; **volume boost** adds up to
@@ -65,6 +67,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | M | Mute |
 | W | Fill the screen: cut the picture's edges off instead of showing black bars |
 | C | Screenshot, saved in `Pictures/Chobi` |
+| V | Save the section marked with L as a clip, in `Videos/Chobi` |
 | I | Mini player |
 | T | Always on top (not on Wayland) |
 | D | Night mode on / off |
@@ -83,7 +86,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | Ctrl+Q | Quit |
 
 The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
-subtitles, speed, chapters, picture, repeat, screenshot, mini player, next and previous video, settings).
+subtitles, speed, chapters, picture, repeat, screenshot, clip, mini player, next and previous video, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the

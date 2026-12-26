@@ -48,6 +48,8 @@ class KeyMapTest : public QObject {
     QTest::newRow("D") << Key::D << false << Action::ToggleNightMode;
     QTest::newRow("W") << Key::W << false << Action::ToggleFillScreen;
     QTest::newRow("C") << Key::C << false << Action::TakeScreenshot;
+    QTest::newRow("V") << Key::V << false << Action::SaveClip;
+    QTest::newRow("Ctrl+V") << Key::V << true << Action::None;
     QTest::newRow("T") << Key::T << false << Action::ToggleAlwaysOnTop;
     QTest::newRow("I") << Key::I << false << Action::ToggleMiniPlayer;
     QTest::newRow("Ctrl+O") << Key::O << true << Action::OpenFile;
