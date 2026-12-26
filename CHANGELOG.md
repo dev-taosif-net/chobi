@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Added
 - **Continue watching.** Open Chobi without a video and it lists the ones you haven't finished, with
   how much is left. Click one to go on where you stopped, or the × to take it off the list and
