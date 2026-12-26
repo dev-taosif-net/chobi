@@ -55,6 +55,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     int wakeReleaseMs = 10000;  // longer than the next-episode countdown and opening the file
     MediaControls* mediaControls = nullptr;  // null: media keys work only with the focus
     QString screenshotFolder = {};  // "": Chobi in the user's Pictures folder
+    QString clipFolder = {};        // "": Chobi in the user's Videos folder
   };
 
   // `videoSurface` becomes a child of the window.
@@ -84,6 +85,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void showPosition() override;
   void rememberAudioLanguage(const std::string& language) override;
   void takeScreenshot() override;
+  void saveClip() override;
+  bool isSavingClip() const override { return clip_ != Clip::None; }
+  void showClipProgress() override;
   bool canStayOnTop() const override;
   bool isAlwaysOnTop() const override { return onTop_; }
   void setAlwaysOnTop(bool onTop) override;
@@ -130,6 +134,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildChapterMenu();
   void onChaptersChanged();
   void onScreenshotFinished(const QString& path, bool saved);
+  void cancelClip();
+  void onClipFinished(const QString& path, bool saved);
   void enterMiniPlayer();
   void leaveMiniPlayer();
   void rememberFrame();
@@ -216,6 +222,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   QTimer hideTimer_;
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;
+  bool osdFollowsClip_ = false;  // the same for the progress of a clip
   QTimer loadingTimer_;
   // Held ←/→ repeat on stock mpv's timing, not the desktop's (GNOME: 500 ms, then 33/s).
   QTimer seekRepeatTimer_;
@@ -255,6 +262,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   } beforeMini_;
   QMargins frame_;  // the window's title bar and borders
   QString screenshotFolder_;
+  QString clipFolder_;
+  enum class Clip { None, Saving, Cancelled } clip_ = Clip::None;
+  double clipShare_ = 0;  // how much of it is saved
   bool sessionSaved_ = false;
   QString restartPath_;  // updated AppImage waiting for "Restart now"
   bool firstFramePending_ = false;

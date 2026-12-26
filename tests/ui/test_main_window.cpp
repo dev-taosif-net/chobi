@@ -1337,6 +1337,7 @@ class MainWindowTest : public QObject {
     delete window;
     MainWindow::Services services;
     services.screenshotFolder = folder;
+    services.clipFolder = folder;
     window = new MainWindow(engine, new QWidget, services);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
@@ -1369,6 +1370,58 @@ class MainWindowTest : public QObject {
     waitForBackground();
     QVERIFY(QFile::exists(saved));
     QVERIFY(!QFile::exists(failed));  // no empty file left behind
+  }
+
+  void clipsAreSavedInTheBackground() {
+    withScreenshots(dir.filePath("Videos/Chobi"));
+    openVideo("Film.mkv");
+    QTest::keyClick(window, Qt::Key_V);
+    QVERIFY(window->osdText().startsWith("Press L"));
+    engine->setLoop(600, 660);
+    QTest::keyClick(window, Qt::Key_V);
+    QCOMPARE(window->osdText(), QStringLiteral("Saving the clip: 0%"));
+    QTest::keyClick(window, Qt::Key_V);  // no second one
+    QTRY_COMPARE(engine->clips.size(), std::size_t{1});
+    QCOMPARE(engine->clips[0].start, 600.0);
+    QCOMPARE(engine->clips[0].end, 660.0);
+    const QString path = QString::fromStdString(engine->clips[0].path);
+    QCOMPARE(QFileInfo(path).fileName(), QStringLiteral("Film 00-10-00 to 00-11-00.mp4"));
+    QVERIFY(QFile::exists(path));
+
+    emit engine->clipProgress(0.456);
+    QCOMPARE(window->osdText(), QStringLiteral("Saving the clip: 45%"));
+    QTest::keyClick(window, Qt::Key_M);  // another message isn't pushed away
+    const QString other = window->osdText();
+    emit engine->clipProgress(0.5);
+    QCOMPARE(window->osdText(), other);
+    QTest::keyClick(window, Qt::Key_V);
+    QCOMPARE(window->osdText(), QStringLiteral("Saving the clip: 50%"));
+    emit engine->clipFinished(path, true);
+    QVERIFY(window->osdText().contains(QDir::toNativeSeparators(path)));
+    waitForBackground();
+    QVERIFY(QFile::exists(path));
+
+    QTest::keyClick(window, Qt::Key_V);  // the section is still there
+    QTRY_COMPARE(engine->clips.size(), std::size_t{2});
+    const QString failed = QString::fromStdString(engine->clips[1].path);
+    QVERIFY(failed != path);
+    emit engine->clipFinished(failed, false);
+    QCOMPARE(window->osdText(), QStringLiteral("Could not save the clip"));
+    waitForBackground();
+    QVERIFY(!QFile::exists(failed));
+  }
+
+  void clipOfAVideoThatIsGoneLeavesNoFile() {
+    const QString folder = dir.filePath("Clips");
+    withScreenshots(folder);
+    openVideo("a.mkv");
+    engine->setLoop(1, 5);
+    QTest::keyClick(window, Qt::Key_V);
+    window->openLocation(dir.filePath("a.mkv"));
+    QTRY_VERIFY(!window->isSavingClip());
+    waitForBackground();
+    QVERIFY(engine->clips.empty());
+    QVERIFY(QDir(folder).isEmpty());
   }
 
   void screenshotTitles() {

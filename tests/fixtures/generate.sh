@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v8"
+stamp=".generated-v9"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -97,6 +97,12 @@ try h263.3gp -f lavfi -i "testsrc2=size=176x144:rate=15" "${SRC_A[@]}" -t 2 -c:v
 try mjpeg.avi "${SMALL_V[@]}" -t 2 -c:v mjpeg mjpeg.avi
 try ffv1.nut "${SMALL_V[@]}" -t 2 -c:v ffv1 ffv1.nut
 try dnxhd.mxf -f lavfi -i "testsrc2=size=1920x1080:rate=25" -t 1 -c:v dnxhd -b:v 36M -pix_fmt yuv422p dnxhd.mxf
+
+# --- Clips: filmed with the phone held upright; 10 bits and an odd size ---------------------------
+if [[ -f h264_aac.mp4 ]]; then
+  try turned.mp4 -display_rotation 90 -i h264_aac.mp4 -t 3 -c copy turned.mp4
+fi
+try odd10.mkv -f lavfi -i "testsrc2=size=161x91:rate=25" -t 2 -c:v ffv1 -pix_fmt yuv444p10le odd10.mkv
 
 # --- Night mode: 5 s of quiet "speech" (noise in syllables), 5 s of loud, 5 s of quiet ---------
 quiet_loud() {  # quiet_loud NAME AUDIO-FILTER

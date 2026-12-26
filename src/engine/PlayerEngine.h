@@ -50,6 +50,8 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void nightModeChanged(bool on);
   void videoAspectChanged();
   void screenshotFinished(const QString& path, bool saved);
+  void clipProgress(double share);  // 0..1
+  void clipFinished(const QString& path, bool saved);  // not saved: no file is left there
   void mediaTitleChanged(const QString& title);
   void hwdecChanged(const QString& hwdec);
   void warningRaised(const QString& message);

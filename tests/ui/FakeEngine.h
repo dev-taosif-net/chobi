@@ -26,6 +26,12 @@ class FakeEngine final : public chobi::PlayerEngine {
   std::string audioLanguage;
   std::vector<chobi::core::Chapter> c;
   std::vector<std::string> screenshots;  // answer with emit screenshotFinished()
+  struct SavedClip {
+    std::string path;
+    double start, end;
+  };
+  std::vector<SavedClip> clips;  // answer with emit clipFinished()
+  int cancelledClips = 0;
 
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
@@ -113,6 +119,10 @@ class FakeEngine final : public chobi::PlayerEngine {
     emit nightModeChanged(v);
   }
   void takeScreenshot(const std::string& path) override { screenshots.push_back(path); }
+  void saveClip(const std::string& path, double start, double end) override {
+    clips.push_back({path, start, end});
+  }
+  void cancelClip() override { ++cancelledClips; }
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }
   double videoAspect() const override { return aspect; }
   const chobi::core::PlaybackState& state() const override { return s; }

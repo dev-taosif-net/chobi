@@ -284,7 +284,8 @@ class LookTest : public QObject {
       QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
                                    QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture",
                                    "Repeat from here\tL", QStringLiteral("Load subtitle file…"),
-                                   "Screenshot\tC", "Always on top\tT", "Mini player\tI",
+                                   "Screenshot\tC", "Save clip\tV", "Always on top\tT",
+                                   "Mini player\tI",
                                    QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;

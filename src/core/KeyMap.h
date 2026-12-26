@@ -31,6 +31,7 @@ enum class Key {
   Q,
   S,
   T,
+  V,
   W,
   PageUp,
   PageDown,
@@ -79,6 +80,7 @@ enum class Action {
   ToggleNightMode,
   ToggleFillScreen,
   TakeScreenshot,
+  SaveClip,  // the section set with LoopSection, as a video of its own
   ToggleAlwaysOnTop,
   ToggleMiniPlayer,
   Play,  // unlike TogglePause, leaves a video that plays alone

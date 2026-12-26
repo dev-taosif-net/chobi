@@ -87,6 +87,11 @@ class IPlayerEngine {
   // Saves the picture on show, with its subtitles if they are visible, in the video's own size.
   // The extension of `path` decides the format. Reports back when the file is written.
   virtual void takeScreenshot(const std::string& path) = 0;
+  // Writes a part of the open file to `path` as an MP4 file, with the audio track and, if they are
+  // visible, the subtitles selected now. Goes on in the background, also when another file opens.
+  // One at a time: until it has reported back, further calls fail.
+  virtual void saveClip(const std::string& path, double start, double end) = 0;
+  virtual void cancelClip() = 0;  // reports back too
 
   virtual const PlaybackState& state() const = 0;
   virtual const std::vector<Track>& tracks() const = 0;

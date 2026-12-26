@@ -202,6 +202,11 @@ void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
       p->drawEllipse(QPointF(12, 13), 3.4, 3.4);
       break;
     }
+    case Glyph::Clip:  // scissors
+      p->drawEllipse(QPointF(6.5, 6.5), 2.8, 2.8);
+      p->drawEllipse(QPointF(6.5, 17.5), 2.8, 2.8);
+      drawLines(p, {{8.8, 8.2, 20, 17.5}, {8.8, 15.8, 20, 6.5}});
+      break;
     case Glyph::OnTop:  // a pin
       p->drawPolygon(QPolygonF{{8.5, 4}, {15.5, 4}, {14.5, 10}, {17.5, 14}, {6.5, 14}, {9.5, 10}});
       p->drawLine(QPointF(12, 14), QPointF(12, 20.5));

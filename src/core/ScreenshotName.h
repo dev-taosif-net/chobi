@@ -11,4 +11,7 @@ namespace chobi::core {
 // Windows and Linux, never a path.
 std::string screenshotFileName(std::string_view title, double seconds, int attempt = 1);
 
+// The same for a clip: "Movie 00-10-00 to 00-11-00.mp4".
+std::string clipFileName(std::string_view title, double start, double end, int attempt = 1);
+
 }  // namespace chobi::core

@@ -77,16 +77,29 @@ std::string safeTitle(std::string_view title) {
   return isDeviceName(out) ? "_" + out : out;
 }
 
-}  // namespace
-
-std::string screenshotFileName(std::string_view title, double seconds, int attempt) {
+std::string timeText(double seconds) {
   if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
   const long long total = static_cast<long long>(std::min(seconds, 1e9));
   char time[48];
-  std::snprintf(time, sizeof time, " %02lld-%02lld-%02lld", total / 3600, total / 60 % 60, total % 60);
-  std::string name = safeTitle(title) + time;
+  std::snprintf(time, sizeof time, "%02lld-%02lld-%02lld", total / 3600, total / 60 % 60, total % 60);
+  return time;
+}
+
+std::string fileName(std::string_view title, const std::string& time, int attempt,
+                     const char* extension) {
+  std::string name = safeTitle(title) + " " + time;
   if (attempt > 1) name += " (" + std::to_string(attempt) + ")";
-  return name + ".png";
+  return name + extension;
+}
+
+}  // namespace
+
+std::string screenshotFileName(std::string_view title, double seconds, int attempt) {
+  return fileName(title, timeText(seconds), attempt, ".png");
+}
+
+std::string clipFileName(std::string_view title, double start, double end, int attempt) {
+  return fileName(title, timeText(start) + " to " + timeText(end), attempt, ".mp4");
 }
 
 }  // namespace chobi::core

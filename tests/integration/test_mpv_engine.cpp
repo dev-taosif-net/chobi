@@ -707,6 +707,190 @@ class MpvEngineTest : public QObject {
     QCOMPARE(finished.first().at(1).toBool(), false);
   }
 
+  // --- Clips --------------------------------------------------------------------------------
+
+  // Saves one of the open file, once it plays, and says whether that worked. Right after it opened the
+  // engine doesn't know its path yet; nobody can mark a section that fast.
+  bool saveClip(const QString& path, double start, double end) {
+    if (!QTest::qWaitFor([&] { return engine->state().position > 0; }, 5000)) return false;
+    QSignalSpy finished(engine.get(), &PlayerEngine::clipFinished);
+    engine->saveClip(path.toStdString(), start, end);
+    if (!QTest::qWaitFor([&] { return !finished.isEmpty(); }, 60000)) return false;
+    return finished.first().at(0).toString() == path && finished.first().at(1).toBool();
+  }
+
+  // Opens a file and returns its picture at that time, with subtitles if it has any.
+  QImage pictureAt(const QString& path, double seconds) {
+    if (!load(path)) return {};
+    if (!QTest::qWaitFor([&] { return engine->state().position > 0; }, 5000)) return {};
+    engine->setPaused(true);
+    if (!seekAndWait(seconds)) return {};
+    return picture(true);
+  }
+
+  static double difference(const QImage& a, const QImage& b) {  // 0..255; -1: other sizes
+    if (a.isNull() || a.size() != b.size()) return -1;
+    double sum = 0;
+    for (int y = 0; y < a.height(); ++y) {
+      for (int x = 0; x < a.width(); ++x) {
+        const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+        sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) +
+               std::abs(qBlue(p) - qBlue(q));
+      }
+    }
+    return sum / (3.0 * a.width() * a.height());
+  }
+
+  void clipStartsAndEndsWhereItShould() {
+    REQUIRE_FIXTURE("long_gop.mp4");  // keyframes at 0, 10 and 20 s only
+    QTemporaryDir dir;
+    const QString clip = dir.filePath(kUnicodeBase + QStringLiteral(" 100% ${path}.mp4"));
+    QVERIFY(load(fixture("long_gop.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > 0.2, 5000);
+    QSignalSpy progress(engine.get(), &PlayerEngine::clipProgress);
+    const double before = engine->state().position;
+    QVERIFY(saveClip(clip, 13, 17));
+    QVERIFY(!progress.isEmpty());
+    for (const auto& p : progress) QVERIFY(p.at(0).toDouble() >= 0 && p.at(0).toDouble() <= 1);
+    QVERIFY(engine->state().position > before);  // playback went on
+
+    const QImage expected = pictureAt(fixture("long_gop.mp4"), 13.5);
+    const QImage later = pictureAt(fixture("long_gop.mp4"), 14.5);
+    const QImage actual = pictureAt(clip, 0.5);
+    QVERIFY2(std::fabs(engine->state().duration - 4) < 0.15,
+             qPrintable(QString::number(engine->state().duration)));
+    const Track* video = selectedOf(engine->tracks(), TrackType::Video);
+    const Track* audio = selectedOf(engine->tracks(), TrackType::Audio);
+    QVERIFY(video && video->codec == "h264");
+    QVERIFY(audio && audio->codec == "aac");
+    const double same = difference(expected, actual), other = difference(expected, later);
+    QVERIFY2(same >= 0 && same < other / 3,
+             qPrintable(QStringLiteral("%1 %2").arg(same).arg(other)));
+  }
+
+  void clipHasTheChosenSoundAndSubtitles() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("two_subs.mkv");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO HELLO HELLO\n");
+    srt.close();
+    const std::vector<SubtitleFile> subs = {{srt.fileName().toStdString(), "", "", true}};
+
+    // From a file next to a video that has two of its own.
+    QVERIFY(load(fixture("two_subs.mkv"), 0, subs));
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr &&
+                selectedOf(engine->tracks(), TrackType::Subtitle)->external);
+    engine->setSubtitlesVisible(true);
+    QVERIFY(saveClip(dir.filePath("with.mp4"), 5, 7));
+    engine->setSubtitlesVisible(false);
+    QVERIFY(saveClip(dir.filePath("without.mp4"), 5, 7));
+    engine->setSubtitlesVisible(true);
+    engine->selectSubtitleTrack(2);  // Bangla, from 5 to 9 s
+    QVERIFY(saveClip(dir.filePath("bangla.mp4"), 5, 7));
+
+    // What the player shows at that time, and what the clips have there.
+    engine->setPaused(true);
+    QVERIFY(seekAndWait(6));
+    QTRY_COMPARE(selectedOf(engine->tracks(), TrackType::Subtitle)->id, 2);
+    std::array<QImage, 3> shown, saved;
+    shown[2] = picture(true);
+    shown[1] = picture(false);
+    engine->selectSubtitleTrack(3);  // the file
+    QTRY_VERIFY(picture(true) != shown[2] && picture(true) != shown[1]);
+    shown[0] = picture(true);
+    const char* names[] = {"with.mp4", "without.mp4", "bangla.mp4"};
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+      saved[i] = pictureAt(dir.filePath(names[i]), 1);
+      QVERIFY(!selectedOf(engine->tracks(), TrackType::Subtitle));  // part of the picture
+    }
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+      const QRect text(120, 158, 80, 16);
+      const double same = difference(saved[i].copy(text), shown[i].copy(text));
+      QCOMPARE(saved[i].size(), shown[i].size());
+      for (std::size_t j = 0; j < shown.size(); ++j) {
+        const double other = difference(saved[i].copy(text), shown[j].copy(text));
+        QVERIFY2(i == j || same < other / 2,
+                 qPrintable(QStringLiteral("%1 %2: %3 %4").arg(i).arg(j).arg(same).arg(other)));
+      }
+    }
+
+    // The 5.1 track, as stereo. The other two are a 440 and an 880 Hz tone.
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+    engine->selectAudioTrack(2);
+    QVERIFY(saveClip(dir.filePath("sound.mp4"), 2, 4));
+    QVERIFY(load(dir.filePath("sound.mp4")));
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+    QCOMPARE(selectedOf(engine->tracks(), TrackType::Audio)->channels, 2);
+    QCOMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
+  }
+
+  // Phones film sideways and only note it down.
+  void clipOfATurnedVideoIsUpright() {
+    REQUIRE_FIXTURE("turned.mp4");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("turned.mp4")));
+    QVERIFY(saveClip(dir.filePath("t.mp4"), 0.5, 1.5));
+    const QImage expected = pictureAt(fixture("turned.mp4"), 1);
+    const QImage actual = pictureAt(dir.filePath("t.mp4"), 0.5);
+    QCOMPARE(actual.size(), QSize(180, 320));
+    const double d = difference(expected, actual);
+    QVERIFY2(d >= 0 && d < 5, qPrintable(QString::number(d)));
+  }
+
+  // 10 bits and an odd size: H.264 as everybody can play it has neither.
+  void clipPlaysEverywhere() {
+    REQUIRE_FIXTURE("odd10.mkv");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("odd10.mkv")));
+    QVERIFY(saveClip(dir.filePath("o.mp4"), 0, 1));
+    QVERIFY(load(dir.filePath("o.mp4")));
+    QTRY_COMPARE(mpvValue("video-params/w"), 160.0);
+    QTRY_COMPARE(mpvValue("video-params/h"), 90.0);
+    char* format = mpv_get_property_string(engine->handle(), "video-params/pixelformat");
+    const QByteArray pixels(format);
+    mpv_free(format);
+    QCOMPARE(pixels, QByteArray("yuv420p"));
+  }
+
+  void oneClipAtATimeAndCancelling() {
+    REQUIRE_FIXTURE("long_gop.mp4");
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    const QString first = dir.filePath("1.mp4"), second = dir.filePath("2.mp4");
+    QSignalSpy finished(engine.get(), &PlayerEngine::clipFinished);
+    engine->saveClip(first.toStdString(), 0, 10);  // nothing is open
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.takeFirst().at(1).toBool(), false);
+
+    QVERIFY(load(fixture("long_gop.mp4")));
+    QTRY_VERIFY(engine->state().position > 0);
+    engine->saveClip(first.toStdString(), 0, 30);
+    engine->saveClip(second.toStdString(), 0, 30);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.takeFirst().at(0).toString(), second);
+    engine->cancelClip();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 20000);
+    QCOMPARE(finished.first().at(0).toString(), first);
+    QCOMPARE(finished.takeFirst().at(1).toBool(), false);
+    QVERIFY(QDir(dir.path()).isEmpty());
+
+    // Another video opens: the clip is still of the first one.
+    engine->saveClip(first.toStdString(), 20, 22);
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 30000);
+    QVERIFY(finished.takeFirst().at(1).toBool());
+
+    QVERIFY(!saveClip(dir.filePath("no such folder/x.mp4"), 0, 2));
+
+    engine->saveClip(second.toStdString(), 0, 12);  // quitting leaves no half of one
+    engine.reset();
+    QVERIFY(!QFile::exists(second));
+  }
+
   void quittingLeavesNoEmptyScreenshot() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     QTemporaryDir dir;

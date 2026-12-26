@@ -90,6 +90,17 @@
 - Screenshots have the video's own size, without fill screen or zoom.
 - Zoom always goes to the middle of the picture.
 
+## Clips
+
+- A clip is encoded again (H.264, stereo AAC), so saving takes a while: longer for 4K. Closing Chobi
+  before it is done cancels it, and one clip is saved at a time.
+- It has the video's own size and shape, normal speed and volume: fill screen, zoom, another aspect
+  ratio, night mode and volume boost don't change it.
+- HDR videos stay HDR in the clip, but with 8 bits, and look pale where HDR isn't supported.
+- Subtitles that are visible become part of the picture. Hide them (S) before pressing V for a clip
+  without them.
+- Builds whose FFmpeg has no libx264, such as Fedora's `ffmpeg-free`, can't save clips.
+
 ## Media keys and controls
 
 - If another player is active as well, the system decides which one gets the media keys.

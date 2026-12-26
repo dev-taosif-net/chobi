@@ -27,6 +27,7 @@ set_target_properties(chobi_core PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 # Engine (libmpv) and Qt Widgets UI.
 add_library(chobi_app STATIC
   engine/PlayerEngine.h
+  engine/ClipWriter.cpp
   engine/GlassBlur.cpp
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp

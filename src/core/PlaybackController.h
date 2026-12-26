@@ -29,6 +29,9 @@ class IWindowController {
   // The user picked an audio track in this language (a core::languageKey): keep it for later.
   virtual void rememberAudioLanguage(const std::string& language) = 0;
   virtual void takeScreenshot() = 0;  // finds a name for it, and reports how it went
+  virtual void saveClip() = 0;        // the same, for the section that repeats
+  virtual bool isSavingClip() const = 0;
+  virtual void showClipProgress() = 0;
   // False where the desktop doesn't let a window decide that (Wayland).
   virtual bool canStayOnTop() const = 0;
   virtual bool isAlwaysOnTop() const = 0;
@@ -99,6 +102,8 @@ class PlaybackController {
   void changeZoom(double delta);
   void resetZoom();
   void takeScreenshot();
+  // The section set with cycleLoop(), as a video of its own. While one is being saved: how far it is.
+  void saveClip();
   void toggleAlwaysOnTop();
   void toggleMiniPlayer();
 

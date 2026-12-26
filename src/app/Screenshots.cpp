@@ -10,6 +10,26 @@
 #include "core/ScreenshotName.h"
 
 namespace chobi {
+namespace {
+
+// `nameFor` gives the name to try at each attempt, from 1 on.
+template <typename NameFor>
+QString createFile(QString folder, QStandardPaths::StandardLocation standard, NameFor nameFor) {
+  if (folder.isEmpty()) {
+    folder = QStandardPaths::writableLocation(standard);
+    if (folder.isEmpty()) folder = QDir::homePath();
+    folder += QStringLiteral("/Chobi");
+  }
+  if (!QDir().mkpath(folder)) return {};
+  for (int attempt = 1; attempt < 1000; ++attempt) {
+    QFile file(folder + QLatin1Char('/') + QString::fromStdString(nameFor(attempt)));
+    if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return file.fileName();
+    if (!file.exists()) return {};  // the folder is read-only, the disk is full...
+  }
+  return {};
+}
+
+}  // namespace
 
 std::string screenshotTitle(const QString& location, bool isLocalFile, const QString& mediaTitle) {
   if (isLocalFile) return QFileInfo(location).completeBaseName().toStdString();
@@ -24,21 +44,15 @@ std::string screenshotTitle(const QString& location, bool isLocalFile, const QSt
 }
 
 QString createScreenshotFile(const QString& folder, const std::string& title, double seconds) {
-  QString path = folder;
-  if (path.isEmpty()) {
-    path = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-    if (path.isEmpty()) path = QDir::homePath();
-    path += QStringLiteral("/Chobi");
-  }
-  if (!QDir().mkpath(path)) return {};
-  for (int attempt = 1; attempt < 1000; ++attempt) {
-    const QString name =
-        QString::fromStdString(core::screenshotFileName(title, seconds, attempt));
-    QFile file(path + QLatin1Char('/') + name);
-    if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return file.fileName();
-    if (!file.exists()) return {};  // the folder is read-only, the disk is full...
-  }
-  return {};
+  return createFile(folder, QStandardPaths::PicturesLocation, [&](int attempt) {
+    return core::screenshotFileName(title, seconds, attempt);
+  });
+}
+
+QString createClipFile(const QString& folder, const std::string& title, double start, double end) {
+  return createFile(folder, QStandardPaths::MoviesLocation, [&](int attempt) {
+    return core::clipFileName(title, start, end, attempt);
+  });
 }
 
 }  // namespace chobi

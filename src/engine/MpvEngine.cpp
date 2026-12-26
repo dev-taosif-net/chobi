@@ -21,6 +21,7 @@
 #include "core/AudioChoice.h"
 #include "core/Language.h"
 #include "core/MediaFormats.h"
+#include "engine/ClipWriter.h"
 
 namespace chobi {
 namespace {
@@ -243,6 +244,8 @@ bool isBitmapSubtitle(const core::Track& t) {
 MpvEngine::MpvEngine(const Options& options, QObject* parent)
     : PlayerEngine(parent),
       verboseLog_(options.verboseLog),
+      fontsDir_(options.fontsDir.toUtf8()),
+      subtitleFont_(options.subtitleFont.toUtf8()),
       nightModeFilter_(options.nightModeFilter) {
   mpv_ = mpv_create();
   if (!mpv_) {
@@ -307,8 +310,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   // Screenshots of 10-bit video would otherwise be 16-bit PNGs: far larger, slower to write, and
   // many programs show them wrong.
   set("screenshot-high-bit-depth", "no");
-  if (!options.fontsDir.isEmpty()) set("sub-fonts-dir", options.fontsDir.toUtf8());
-  if (!options.subtitleFont.isEmpty()) set("sub-font", options.subtitleFont.toUtf8());
+  if (!fontsDir_.isEmpty()) set("sub-fonts-dir", fontsDir_);
+  if (!subtitleFont_.isEmpty()) set("sub-font", subtitleFont_);
 
   // Must happen before the render context exists: not render-thread safe.
   mpv_request_log_messages(mpv_, options.verboseLog ? "v" : "warn");
@@ -359,6 +362,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
 }
 
 MpvEngine::~MpvEngine() {
+  clip_.reset();  // a clip that isn't finished is lost
   if (!mpv_) return;
   mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
   mpv_terminate_destroy(mpv_);  // finishes writing screenshots
@@ -391,6 +395,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // After several quick open()s, files that are replaced already may still start.
       switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
+      sourcePath_.clear();
       setChapters({});
       emit fileStarted();
       break;
@@ -409,16 +414,20 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // may still be on its way.
       mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "chapter-list",
                              MPV_FORMAT_NODE);
+      mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "path",
+                             MPV_FORMAT_STRING);
       emit fileLoaded();
       break;
     case MPV_EVENT_GET_PROPERTY_REPLY:
       if (event.error >= 0 && state_.loaded &&
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
         const auto& property = *static_cast<const mpv_event_property*>(event.data);
-        if (std::strcmp(property.name, "chapter-list") != 0) {
+        if (std::strcmp(property.name, "track-list") == 0) {
           avoidCommentary(property);
         } else if (property.format == MPV_FORMAT_NODE) {
           setChapters(parseChapterList(*static_cast<const mpv_node*>(property.data)));
+        } else if (property.format == MPV_FORMAT_STRING) {
+          sourcePath_ = *static_cast<char* const*>(property.data);
         }
       }
       break;
@@ -944,6 +953,51 @@ void MpvEngine::takeScreenshot(const std::string& path) {
   pendingScreenshots_[serial] = QString::fromStdString(path);
   command({"screenshot-to-file", path.c_str(), state_.subtitlesVisible ? "subtitles" : "video"},
           kReplyScreenshotBase + serial);
+}
+
+void MpvEngine::saveClip(const std::string& path, double start, double end) {
+  const QString target = QString::fromStdString(path);
+  if (clip_ || switchingFile_ || !state_.loaded || sourcePath_.isEmpty() || !(end > start)) {
+    emit clipFinished(target, false);
+    return;
+  }
+  ClipWriter::Request request;
+  request.source = sourcePath_;
+  request.selfContained = selfContained(sourcePath_.toStdString());
+  request.target = target;
+  request.start = start;
+  request.end = end;
+  request.subtitleDelay = state_.subtitleDelay;
+  request.subtitleScale = state_.subtitleScale;
+  request.fontsDir = fontsDir_;
+  request.subtitleFont = subtitleFont_;
+  request.verboseLog = verboseLog_;
+  for (const core::Track& t : tracks_) {
+    if (!t.selected) continue;
+    if (t.type == core::TrackType::Audio) request.audioTrack = t.id;
+    if (t.type != core::TrackType::Subtitle || !state_.subtitlesVisible) continue;
+    if (!t.external) {
+      request.subtitleTrack = t.id;
+      continue;
+    }
+    // Its number would be another one there: the clip gets this file only.
+    request.subtitleFile = QByteArray::fromStdString(t.externalFile);
+    request.subtitleIndex = static_cast<int>(
+        std::count_if(tracks_.begin(), tracks_.end(), [&t](const core::Track& other) {
+          return other.type == t.type && other.externalFile == t.externalFile && other.id < t.id;
+        }));
+  }
+  clip_ = std::make_unique<ClipWriter>(std::move(request));
+  connect(clip_.get(), &ClipWriter::progress, this, &MpvEngine::clipProgress);
+  connect(clip_.get(), &QThread::finished, this, [this] {
+    const std::unique_ptr<ClipWriter> done = std::move(clip_);
+    emit clipFinished(done->target(), done->saved());
+  });
+  clip_->start(QThread::LowPriority);
+}
+
+void MpvEngine::cancelClip() {
+  if (clip_) clip_->cancel();
 }
 
 void MpvEngine::setSubtitleFloor(int percent) {

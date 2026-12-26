@@ -109,6 +109,7 @@ core::Key toCoreKey(int key) {
     case Qt::Key_Q: return core::Key::Q;
     case Qt::Key_S: return core::Key::S;
     case Qt::Key_T: return core::Key::T;
+    case Qt::Key_V: return core::Key::V;
     case Qt::Key_W: return core::Key::W;
     case Qt::Key_PageUp: return core::Key::PageUp;
     case Qt::Key_PageDown: return core::Key::PageDown;
@@ -218,8 +219,8 @@ QRect toRect(const core::Box& b) { return {b.x, b.y, b.width, b.height}; }
 
 constexpr QSize kMinimumSize(360, 220);
 
-// A file made for a screenshot. Goes again unless somebody takes the path out, also when the window
-// closes first and nobody ever hears of it.
+// A file made for a screenshot or clip. Goes again unless somebody takes the path out, also when
+// the window closes first and nobody ever hears of it.
 struct EmptyFile {
   QString path;
   explicit EmptyFile(QString p) : path(std::move(p)) {}
@@ -264,7 +265,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       updater_(services.updater),
       instance_(services.instance),
       mediaControls_(services.mediaControls),
-      screenshotFolder_(std::move(services.screenshotFolder)) {
+      screenshotFolder_(std::move(services.screenshotFolder)),
+      clipFolder_(std::move(services.clipFolder)) {
   setWindowTitle(QStringLiteral("Chobi"));
   setAcceptDrops(true);
   setFocusPolicy(Qt::StrongFocus);
@@ -441,6 +443,11 @@ void MainWindow::connectEngine() {
   });
   connect(engine_, &PlayerEngine::videoAspectChanged, this, &MainWindow::fitMiniPlayer);
   connect(engine_, &PlayerEngine::screenshotFinished, this, &MainWindow::onScreenshotFinished);
+  connect(engine_, &PlayerEngine::clipProgress, this, [this](double share) {
+    clipShare_ = share;
+    if (osdFollowsClip_ && osd_->isVisible()) showClipProgress();
+  });
+  connect(engine_, &PlayerEngine::clipFinished, this, &MainWindow::onClipFinished);
   connect(engine_, &PlayerEngine::warningRaised, this,
           [this](const QString& text) { showMessage(text.toStdString()); });
 }
@@ -1264,6 +1271,50 @@ void MainWindow::onScreenshotFinished(const QString& path, bool saved) {
   background::saves().start([path] { QFile::remove(path); });  // still empty
 }
 
+void MainWindow::saveClip() {
+  if (load_ != Load::Loaded || isSavingClip()) return;
+  const core::PlaybackState& s = engine_->state();
+  std::string title = screenshotTitle(currentLocation_, currentIsFile_,
+                                      QString::fromStdString(s.mediaTitle));
+  clip_ = Clip::Saving;
+  clipShare_ = 0;
+  showClipProgress();
+  lookUp(background::pictures(), [this, generation = generation_, folder = clipFolder_,
+                                  title = std::move(title), start = s.loopStart, end = s.loopEnd] {
+    auto file = std::make_shared<EmptyFile>(EmptyFile{createClipFile(folder, title, start, end)});
+    return [this, generation, file, start, end] {
+      if (!file->path.isEmpty() && generation == generation_ && clip_ == Clip::Saving) {
+        // From here on the engine takes care of it.
+        engine_->saveClip(std::exchange(file->path, {}).toStdString(), start, end);
+      } else {
+        onClipFinished({}, false);
+      }
+    };
+  });
+}
+
+void MainWindow::showClipProgress() {
+  showMessage(tr("Saving the clip: %1%").arg(std::floor(clipShare_ * 100)).toStdString());
+  osdFollowsClip_ = true;
+}
+
+void MainWindow::cancelClip() {
+  if (!isSavingClip()) return;
+  clip_ = Clip::Cancelled;
+  engine_->cancelClip();
+}
+
+void MainWindow::onClipFinished(const QString& path, bool saved) {
+  const bool cancelled = std::exchange(clip_, Clip::None) == Clip::Cancelled;
+  if (saved) {
+    showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)).toStdString());
+    return;
+  }
+  showMessage((cancelled ? tr("Clip cancelled") : tr("Could not save the clip")).toStdString());
+  if (path.isEmpty()) return;
+  background::saves().start([path] { QFile::remove(path); });  // if the engine never started
+}
+
 void MainWindow::minimize() {
   stopNextEpisode();
   saveSession();
@@ -1277,6 +1328,7 @@ void MainWindow::requestQuit() { close(); }
 
 void MainWindow::showMessage(const std::string& text) {
   osdFollowsPosition_ = false;
+  osdFollowsClip_ = false;
   setOsdText(QString::fromStdString(text));
   osd_->show();
   osd_->raise();
@@ -1652,6 +1704,11 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
       ->setEnabled(state.loaded);
   add(Glyph::Screenshot, tr("Screenshot\tC"), [this] { controller_.takeScreenshot(); })
       ->setEnabled(video);
+  if (isSavingClip()) {
+    add(Glyph::Clip, tr("Cancel the clip"), [this] { cancelClip(); });
+  } else {
+    add(Glyph::Clip, tr("Save clip\tV"), [this] { controller_.saveClip(); })->setEnabled(video);
+  }
   // Checked, a tick takes the place of the icon.
   const auto addSwitch = [add](Glyph glyph, const QString& text, bool on, auto slot) {
     QAction* action = add(glyph, text, slot);

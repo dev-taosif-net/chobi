@@ -34,6 +34,7 @@ enum class Glyph {
   Reset,
   Picture,
   Screenshot,
+  Clip,
   OnTop,
   MiniPlayer,
 };
