@@ -620,6 +620,11 @@ class MainWindowTest : public QObject {
       QVERIFY(bar->underMouse());
       QVERIFY(window->controlsVisible());
     }
+    for (int i = 0; i < 12; ++i) {  // in use without moving
+      QTest::qWait(500);
+      QTest::mouseClick(bar, Qt::LeftButton);
+      QVERIFY(window->controlsVisible());
+    }
     QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 10000);
     QVERIFY(!window->titleBarVisible());
     QTest::qWait(500);  // Qt reports the mouse once more, now over the picture

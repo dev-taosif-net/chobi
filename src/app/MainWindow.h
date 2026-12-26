@@ -165,6 +165,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void persistSettings();
   void showControls();
   void maybeHideControls();
+  bool eventFilter(QObject* watched, QEvent* event) override;
   bool mouseMoved(const QPoint& position);  // since the last time it had
   bool controlsMayHide() const;
   void updateFullscreenControls();

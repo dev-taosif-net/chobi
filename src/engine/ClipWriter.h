@@ -29,7 +29,7 @@ class ClipWriter final : public QThread {
     std::int64_t audioTrack = 0;     // 0: no sound
     std::int64_t subtitleTrack = 0;  // one in the source; 0: none
     QByteArray subtitleFile;         // instead of that: one from this file,
-    int subtitleIndex = 0;           // counted from 0
+    int subtitleStream = 0;          // see core::Track::streamIndex
     double subtitleDelay = 0;
     double subtitleScale = 1;
     QByteArray fontsDir, subtitleFont;  // as in MpvEngine::Options
@@ -52,9 +52,10 @@ class ClipWriter final : public QThread {
 
  private:
   bool write();
-  bool encode(mpv_handle* mpv);
-  bool isPlayable();
-  void addSubtitles(mpv_handle* mpv) const;
+  enum class Outcome { Encoded, Failed, NoSoundThere };
+  Outcome encode(mpv_handle* mpv, bool sound);
+  bool isComplete();
+  bool addSubtitles(mpv_handle* mpv) const;
   mpv_handle* create();
   void destroy(mpv_handle* mpv);
 

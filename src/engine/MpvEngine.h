@@ -4,6 +4,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <optional>
 
 #include <QByteArray>
 #include <QStringList>
@@ -99,6 +100,7 @@ class MpvEngine final : public PlayerEngine {
   void avoidCommentary(const mpv_event_property& trackList);
   void applyNightMode();
   void nightModeFailed();
+  void startClip(const QByteArray& source);
   void setChapters(std::vector<core::Chapter> chapters);
 
   mpv_handle* mpv_ = nullptr;
@@ -115,9 +117,14 @@ class MpvEngine final : public PlayerEngine {
   bool partiallySeekable_ = false;  // the cached part of a stream is
   std::uint64_t screenshotSerial_ = 0;
   std::map<std::uint64_t, QString> pendingScreenshots_;  // being written, by serial
-  QByteArray sourcePath_;  // of the open file; in a playlist, of the entry that is playing
   QByteArray fontsDir_, subtitleFont_;  // see Options
-  std::unique_ptr<ClipWriter> clip_;    // null: none is being saved
+  struct ClipOrder {
+    QString target;
+    double start, end;
+    std::int64_t entry;  // the file it is a part of
+  };
+  std::optional<ClipOrder> clipOrder_;  // waiting for the path of its file
+  std::unique_ptr<ClipWriter> clip_;    // being saved
   QString lastLogError_;
   // Subtitles waiting for their file: keyed by open() serial until mpv tells us the playlist
   // entry id, then by entry id until that entry's file-loaded event.

@@ -709,10 +709,8 @@ class MpvEngineTest : public QObject {
 
   // --- Clips --------------------------------------------------------------------------------
 
-  // Saves one of the open file, once it plays, and says whether that worked. Right after it opened the
-  // engine doesn't know its path yet; nobody can mark a section that fast.
+  // Saves one of the open file and says whether that worked.
   bool saveClip(const QString& path, double start, double end) {
-    if (!QTest::qWaitFor([&] { return engine->state().position > 0; }, 5000)) return false;
     QSignalSpy finished(engine.get(), &PlayerEngine::clipFinished);
     engine->saveClip(path.toStdString(), start, end);
     if (!QTest::qWaitFor([&] { return !finished.isEmpty(); }, 60000)) return false;
@@ -841,6 +839,64 @@ class MpvEngineTest : public QObject {
     QVERIFY2(d >= 0 && d < 5, qPrintable(QString::number(d)));
   }
 
+  void clipOfRgbKeepsItsColours() {
+    REQUIRE_FIXTURE("rgb.mkv");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("rgb.mkv")));
+    QVERIFY(saveClip(dir.filePath("r.mp4"), 0, 1.2));
+    const QImage expected = pictureAt(fixture("rgb.mkv"), 0.6);
+    const QImage actual = pictureAt(dir.filePath("r.mp4"), 0.6);
+    const QPoint green(300, 500);
+    QVERIFY(!expected.isNull() && !actual.isNull());
+    const QColor want = expected.pixelColor(green), have = actual.pixelColor(green);
+    QVERIFY2(std::abs(want.green() - have.green()) < 12 && std::abs(want.red() - have.red()) < 12 &&
+                 std::abs(want.blue() - have.blue()) < 12,
+             qPrintable(want.name() + ' ' + have.name()));
+  }
+
+  // The sound of some files ends early, for example before silent credits.
+  void clipWhereTheSoundIsOver() {
+    REQUIRE_FIXTURE("short_sound.mkv");
+    QTemporaryDir dir;
+    QVERIFY(load(fixture("short_sound.mkv")));
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+    QVERIFY(saveClip(dir.filePath("across.mp4"), 3, 8));
+    QVERIFY(saveClip(dir.filePath("after.mp4"), 8, 11));
+    QVERIFY(load(dir.filePath("across.mp4")));
+    QTRY_VERIFY(engine->state().duration > 4.5);
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+    QVERIFY(load(dir.filePath("after.mp4")));
+    QTRY_VERIFY(engine->state().duration > 2.5);
+  }
+
+  void clipIsNeverSilentlyIncomplete() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("truncated.mkv");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO HELLO HELLO\n");
+    srt.close();
+    const std::string file = srt.fileName().toStdString();
+    // The same file twice, as after dropping it on the window once more.
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, {{file, "", "", false}, {file, "", "", true}}));
+    QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Subtitle).size(), std::size_t{2});
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr);
+    engine->selectSubtitleTrack(2);  // mpv loads both at once: either may be the first
+    QCOMPARE(selectedOf(engine->tracks(), TrackType::Subtitle)->id, 2);
+    QVERIFY(saveClip(dir.filePath("twice.mp4"), 5, 7));
+    QVERIFY(srt.remove());  // the player still shows it
+    QVERIFY(!saveClip(dir.filePath("gone.mp4"), 5, 7));
+    QVERIFY(!QFile::exists(dir.filePath("gone.mp4")));
+    const QRect text(120, 158, 80, 16);
+    const QImage plain = pictureAt(fixture("h264_aac.mp4"), 6);
+    const QImage clip = pictureAt(dir.filePath("twice.mp4"), 1);
+    QVERIFY(difference(clip.copy(text), plain.copy(text)) > 10);
+
+    QVERIFY(load(fixture("truncated.mkv")));  // about 7 of 12 s
+    QVERIFY(!saveClip(dir.filePath("short.mp4"), 2, 12));
+  }
+
   // 10 bits and an odd size: H.264 as everybody can play it has neither.
   void clipPlaysEverywhere() {
     REQUIRE_FIXTURE("odd10.mkv");
@@ -867,7 +923,6 @@ class MpvEngineTest : public QObject {
     QCOMPARE(finished.takeFirst().at(1).toBool(), false);
 
     QVERIFY(load(fixture("long_gop.mp4")));
-    QTRY_VERIFY(engine->state().position > 0);
     engine->saveClip(first.toStdString(), 0, 30);
     engine->saveClip(second.toStdString(), 0, 30);
     QCOMPARE(finished.size(), 1);

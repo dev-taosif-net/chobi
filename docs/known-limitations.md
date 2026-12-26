@@ -99,6 +99,7 @@
 - HDR videos stay HDR in the clip, but with 8 bits, and look pale where HDR isn't supported.
 - Subtitles that are visible become part of the picture. Hide them (S) before pressing V for a clip
   without them.
+- If the source stops early, such as a partial download, or its subtitle file is gone, no clip is saved.
 - Builds whose FFmpeg has no libx264, such as Fedora's `ffmpeg-free`, can't save clips.
 
 ## Media keys and controls

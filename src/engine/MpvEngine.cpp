@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include <QByteArray>
@@ -47,6 +48,7 @@ enum PropertyId : std::uint64_t {
 };
 
 enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100, kReplyNightMode = 101 };
+constexpr std::uint64_t kReplyClipSource = std::uint64_t{1} << 30;  // no playlist entry gets there
 constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
 constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
 
@@ -130,6 +132,8 @@ std::vector<core::Track> parseTrackList(const mpv_node& root) {
         t.channels = static_cast<int>(v.u.int64);
       } else if (key == "external-filename") {
         t.externalFile = nodeString(v).toStdString();
+      } else if (key == "ff-index" && v.format == MPV_FORMAT_INT64) {
+        t.streamIndex = static_cast<int>(v.u.int64);
       } else if (key == "default") {
         t.isDefault = flag;
       } else if (key == "forced") {
@@ -362,7 +366,9 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
 }
 
 MpvEngine::~MpvEngine() {
-  clip_.reset();  // a clip that isn't finished is lost
+  // A clip that isn't finished is lost.
+  clip_.reset();
+  if (clipOrder_) QFile::remove(clipOrder_->target);
   if (!mpv_) return;
   mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
   mpv_terminate_destroy(mpv_);  // finishes writing screenshots
@@ -395,7 +401,6 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // After several quick open()s, files that are replaced already may still start.
       switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
-      sourcePath_.clear();
       setChapters({});
       emit fileStarted();
       break;
@@ -414,20 +419,23 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // may still be on its way.
       mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "chapter-list",
                              MPV_FORMAT_NODE);
-      mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "path",
-                             MPV_FORMAT_STRING);
       emit fileLoaded();
       break;
     case MPV_EVENT_GET_PROPERTY_REPLY:
+      if (event.reply_userdata == kReplyClipSource) {
+        const auto* property = static_cast<const mpv_event_property*>(event.data);
+        startClip(event.error >= 0 && property->format == MPV_FORMAT_STRING
+                      ? QByteArray(*static_cast<char* const*>(property->data))
+                      : QByteArray());
+        break;
+      }
       if (event.error >= 0 && state_.loaded &&
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
         const auto& property = *static_cast<const mpv_event_property*>(event.data);
-        if (std::strcmp(property.name, "track-list") == 0) {
+        if (std::strcmp(property.name, "chapter-list") != 0) {
           avoidCommentary(property);
         } else if (property.format == MPV_FORMAT_NODE) {
           setChapters(parseChapterList(*static_cast<const mpv_node*>(property.data)));
-        } else if (property.format == MPV_FORMAT_STRING) {
-          sourcePath_ = *static_cast<char* const*>(property.data);
         }
       }
       break;
@@ -957,16 +965,28 @@ void MpvEngine::takeScreenshot(const std::string& path) {
 
 void MpvEngine::saveClip(const std::string& path, double start, double end) {
   const QString target = QString::fromStdString(path);
-  if (clip_ || switchingFile_ || !state_.loaded || sourcePath_.isEmpty() || !(end > start)) {
+  if (clip_ || clipOrder_ || switchingFile_ || !state_.loaded || !(end > start)) {
     emit clipFinished(target, false);
     return;
   }
+  clipOrder_ = ClipOrder{target, start, end, currentEntry_};
+  // Not what open() got: that may be a playlist, and one of its videos is playing.
+  mpv_get_property_async(mpv_, kReplyClipSource, "path", MPV_FORMAT_STRING);
+}
+
+void MpvEngine::startClip(const QByteArray& source) {
+  if (!clipOrder_) return;
+  const ClipOrder order = *std::exchange(clipOrder_, std::nullopt);
+  if (source.isEmpty() || order.entry != currentEntry_) {
+    emit clipFinished(order.target, false);
+    return;
+  }
   ClipWriter::Request request;
-  request.source = sourcePath_;
-  request.selfContained = selfContained(sourcePath_.toStdString());
-  request.target = target;
-  request.start = start;
-  request.end = end;
+  request.source = source;
+  request.selfContained = selfContained(source.toStdString());
+  request.target = order.target;
+  request.start = order.start;
+  request.end = order.end;
   request.subtitleDelay = state_.subtitleDelay;
   request.subtitleScale = state_.subtitleScale;
   request.fontsDir = fontsDir_;
@@ -982,10 +1002,7 @@ void MpvEngine::saveClip(const std::string& path, double start, double end) {
     }
     // Its number would be another one there: the clip gets this file only.
     request.subtitleFile = QByteArray::fromStdString(t.externalFile);
-    request.subtitleIndex = static_cast<int>(
-        std::count_if(tracks_.begin(), tracks_.end(), [&t](const core::Track& other) {
-          return other.type == t.type && other.externalFile == t.externalFile && other.id < t.id;
-        }));
+    request.subtitleStream = t.streamIndex;
   }
   clip_ = std::make_unique<ClipWriter>(std::move(request));
   connect(clip_.get(), &ClipWriter::progress, this, &MpvEngine::clipProgress);
@@ -998,6 +1015,7 @@ void MpvEngine::saveClip(const std::string& path, double start, double end) {
 
 void MpvEngine::cancelClip() {
   if (clip_) clip_->cancel();
+  if (clipOrder_) clipOrder_->entry = -1;  // answered as soon as mpv has
 }
 
 void MpvEngine::setSubtitleFloor(int percent) {

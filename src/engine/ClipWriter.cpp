@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <utility>
 
 #include <QFile>
@@ -13,6 +12,9 @@
 
 namespace chobi {
 namespace {
+
+constexpr double kStallSeconds = 3;   // without progress: time to see what is wrong
+constexpr double kGiveUpSeconds = 60;  // a slow drive or server gets this long
 
 void setOption(mpv_handle* mpv, const char* name, const QByteArray& value) {
   mpv_set_option_string(mpv, name, value.constData());
@@ -73,15 +75,19 @@ void ClipWriter::destroy(mpv_handle* mpv) {
 }
 
 bool ClipWriter::write() {
-  mpv_handle* mpv = create();
-  if (!mpv) return false;
-  const bool encoded = encode(mpv);
-  destroy(mpv);  // this is what completes the file
+  bool sound = request_.audioTrack > 0;
+  Outcome outcome = Outcome::Failed;
+  do {
+    mpv_handle* mpv = create();
+    if (!mpv) return false;
+    outcome = encode(mpv, sound);
+    destroy(mpv);  // this is what completes the file
+  } while (outcome == Outcome::NoSoundThere && std::exchange(sound, false));
   // mpv doesn't tell whether that worked, for example with a full disk.
-  return encoded && !cancelled_ && isPlayable() && !cancelled_;
+  return outcome == Outcome::Encoded && !cancelled_ && isComplete() && !cancelled_;
 }
 
-bool ClipWriter::encode(mpv_handle* mpv) {
+ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
   setOption(mpv, "o", request_.target.toUtf8());
   setOption(mpv, "of", "mp4");
   setOption(mpv, "ofopts", "movflags=+faststart");  // plays while it is still downloading
@@ -92,8 +98,9 @@ bool ClipWriter::encode(mpv_handle* mpv) {
   setOption(mpv, "oac", "aac");
   setOption(mpv, "oacopts", "b=192k");
   setOption(mpv, "audio-channels", "stereo");
-  // What every device can decode. It needs even sizes.
-  setOption(mpv, "vf", "lavfi=[scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p]");
+  // What every device can decode. It needs even sizes. mpv converts the colours, not FFmpeg's scale:
+  // that one turns RGB into the colours of old television, whatever the size.
+  setOption(mpv, "vf", "format=fmt=yuv420p,lavfi=[scale=trunc(iw/2)*2:trunc(ih/2)*2]");
   setOption(mpv, "start", QByteArray::number(request_.start, 'f', 3));
   setOption(mpv, "end", QByteArray::number(request_.end, 'f', 3));
   setOption(mpv, "hr-seek", "yes");
@@ -101,7 +108,7 @@ bool ClipWriter::encode(mpv_handle* mpv) {
   const auto track = [](std::int64_t id) {
     return id > 0 ? QByteArray::number(qlonglong{id}) : QByteArray("no");
   };
-  setOption(mpv, "aid", track(request_.audioTrack));
+  setOption(mpv, "aid", track(sound ? request_.audioTrack : 0));
   setOption(mpv, "sid", track(request_.subtitleTrack));
   // As MpvEngine shows them.
   setOption(mpv, "sub-codepage", "auto");
@@ -113,25 +120,28 @@ bool ClipWriter::encode(mpv_handle* mpv) {
   if (request_.selfContained) setOption(mpv, "access-references", "no");
 
   mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE);
-  if (mpv_initialize(mpv) < 0) return false;
+  if (mpv_initialize(mpv) < 0) return Outcome::Failed;
   // After the source is open and before the first picture.
   if (!request_.subtitleFile.isEmpty()) mpv_hook_add(mpv, 0, "on_preloaded", 0);
   const char* load[] = {"loadfile", request_.source.constData(), nullptr};
-  if (mpv_command(mpv, load) < 0) return false;
+  if (mpv_command(mpv, load) < 0) return Outcome::Failed;
 
-  double reported = 0;
+  double reported = 0, stalled = 0;
+  bool started = false;
   while (!cancelled_) {
-    const mpv_event* event = mpv_wait_event(mpv, -1);
+    const mpv_event* event = mpv_wait_event(mpv, kStallSeconds);
     switch (event->event_id) {
       case MPV_EVENT_HOOK:
-        addSubtitles(mpv);
+        if (!addSubtitles(mpv)) return Outcome::Failed;
         mpv_hook_continue(mpv, static_cast<const mpv_event_hook*>(event->data)->id);
         break;
       case MPV_EVENT_PROPERTY_CHANGE: {
         const auto* p = static_cast<const mpv_event_property*>(event->data);
         if (p->format != MPV_FORMAT_DOUBLE) break;
-        const double share = std::clamp((*static_cast<const double*>(p->data) - request_.start) /
-                                            (request_.end - request_.start), 0.0, 1.0);
+        stalled = 0;
+        const double done = *static_cast<const double*>(p->data) - request_.start;
+        started = started || done > 0.5;
+        const double share = std::clamp(done / (request_.end - request_.start), 0.0, 1.0);
         if (share < reported + 0.01) break;
         reported = share;
         emit progress(share);
@@ -144,33 +154,44 @@ bool ClipWriter::encode(mpv_handle* mpv) {
       }
       case MPV_EVENT_END_FILE:
         return static_cast<const mpv_event_end_file*>(event->data)->reason ==
-               MPV_END_FILE_REASON_EOF;
-      case MPV_EVENT_SHUTDOWN: return false;
+                       MPV_END_FILE_REASON_EOF
+                   ? Outcome::Encoded
+                   : Outcome::Failed;
+      case MPV_EVENT_SHUTDOWN: return Outcome::Failed;
+      case MPV_EVENT_NONE:
+        // If the sound is over before the section starts, mpv waits for it for good.
+        if (sound && !started && number(mpv, "video-params/w") > 0 &&
+            number(mpv, "audio-params/samplerate") == 0) {
+          return Outcome::NoSoundThere;
+        }
+        stalled += kStallSeconds;
+        if (stalled >= kGiveUpSeconds) return Outcome::Failed;
+        break;
       default: break;
     }
+  }
+  return Outcome::Failed;
+}
+
+bool ClipWriter::addSubtitles(mpv_handle* mpv) const {
+  // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
+  mpv_set_property_string(mpv, "access-references", "yes");
+  const char* add[] = {"sub-add", request_.subtitleFile.constData(), "auto", nullptr};
+  if (mpv_command(mpv, add) < 0) return false;  // gone since the player read it
+  const std::int64_t count = number(mpv, "track-list/count");
+  for (std::int64_t i = 0; i < count; ++i) {
+    const QByteArray track = "track-list/" + QByteArray::number(qlonglong{i});
+    int external = 0;
+    mpv_get_property(mpv, (track + "/external").constData(), MPV_FORMAT_FLAG, &external);
+    if (!external || number(mpv, track + "/ff-index") != request_.subtitleStream) continue;
+    const QByteArray id = QByteArray::number(qlonglong{number(mpv, track + "/id")});
+    return mpv_set_property_string(mpv, "sid", id.constData()) >= 0;
   }
   return false;
 }
 
-void ClipWriter::addSubtitles(mpv_handle* mpv) const {
-  // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
-  mpv_set_property_string(mpv, "access-references", "yes");
-  // Tracks are numbered in the order they come, those of the source first.
-  std::int64_t last = 0;
-  const std::int64_t count = number(mpv, "track-list/count");
-  for (std::int64_t i = 0; i < count; ++i) {
-    const QByteArray track = "track-list/" + QByteArray::number(qlonglong{i});
-    char* type = mpv_get_property_string(mpv, (track + "/type").constData());
-    if (type && std::strcmp(type, "sub") == 0) last = std::max(last, number(mpv, track + "/id"));
-    mpv_free(type);
-  }
-  const char* add[] = {"sub-add", request_.subtitleFile.constData(), "auto", nullptr};
-  if (mpv_command(mpv, add) < 0) return;
-  mpv_set_property_string(
-      mpv, "sid", QByteArray::number(qlonglong{last + 1 + request_.subtitleIndex}).constData());
-}
-
-bool ClipWriter::isPlayable() {
+// Whether the clip can be played, and doesn't stop early because its source did.
+bool ClipWriter::isComplete() {
   mpv_handle* mpv = create();
   if (!mpv) return false;
   setOption(mpv, "vo", "null");
@@ -178,14 +199,16 @@ bool ClipWriter::isPlayable() {
   setOption(mpv, "pause", "yes");
   const QByteArray path = request_.target.toUtf8();
   const char* load[] = {"loadfile", path.constData(), nullptr};
-  bool playable = false;
+  bool complete = false;
   if (mpv_initialize(mpv) >= 0 && mpv_command(mpv, load) >= 0) {
     for (bool waiting = true; waiting && !cancelled_;) {
       switch (mpv_wait_event(mpv, -1)->event_id) {
         case MPV_EVENT_FILE_LOADED: {
           double duration = 0;
           mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &duration);
-          playable = duration > 0 && number(mpv, "current-tracks/video/id") > 0;
+          const double wanted = request_.end - request_.start;
+          complete = duration > 0 && duration >= wanted - std::max(2.0, wanted / 10) &&
+                     number(mpv, "current-tracks/video/id") > 0;
           waiting = false;
           break;
         }
@@ -196,7 +219,7 @@ bool ClipWriter::isPlayable() {
     }
   }
   destroy(mpv);
-  return playable;
+  return complete;
 }
 
 }  // namespace chobi

@@ -311,6 +311,10 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
 
   buildMenus();
   controls_->setMenus(audioMenu_, subtitleMenu_, speedMenu_);
+  for (QWidget* bar : {static_cast<QWidget*>(controls_), static_cast<QWidget*>(titleBar_)}) {
+    bar->installEventFilter(this);
+    for (QWidget* part : bar->findChildren<QWidget*>()) part->installEventFilter(this);
+  }
 
   hideTimer_.setSingleShot(true);
   hideTimer_.setInterval(kControlsHideMs);
@@ -1410,6 +1414,20 @@ bool MainWindow::mouseMoved(const QPoint& position) {
   if ((position - mouse_).manhattanLength() <= kStill) return false;
   mouse_ = position;
   return true;
+}
+
+// Clicking or turning the wheel on the bars keeps them, also with a mouse that stays in place.
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::Wheel:
+      if (hideTimer_.isActive()) hideTimer_.start();
+      break;
+    default: break;
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void MainWindow::updateFullscreenControls() {
