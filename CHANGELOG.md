@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-26
+
 ### Changed
 - **Fewer things twice.** "Load subtitle file…" is in the Subtitles menu only, "Check for updates" in
   the settings only ("Check now"), and the bar at the top in fullscreen no longer has a button of its
