@@ -821,9 +821,9 @@ class MpvEngineTest : public QObject {
     engine->selectAudioTrack(2);
     QVERIFY(saveClip(dir.filePath("sound.mp4"), 2, 4));
     QVERIFY(load(dir.filePath("sound.mp4")));
+    QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
     QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
     QCOMPARE(selectedOf(engine->tracks(), TrackType::Audio)->channels, 2);
-    QCOMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
   }
 
   // Phones film sideways and only note it down.
@@ -863,10 +863,12 @@ class MpvEngineTest : public QObject {
     QVERIFY(saveClip(dir.filePath("across.mp4"), 3, 8));
     QVERIFY(saveClip(dir.filePath("after.mp4"), 8, 11));
     QVERIFY(load(dir.filePath("across.mp4")));
-    QTRY_VERIFY(engine->state().duration > 4.5);
-    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+    // Until they are reported, both are still the video's before: 12 s long.
+    QTRY_VERIFY(std::fabs(engine->state().duration - 5) < 0.5);
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
     QVERIFY(load(dir.filePath("after.mp4")));
-    QTRY_VERIFY(engine->state().duration > 2.5);
+    QTRY_VERIFY(std::fabs(engine->state().duration - 3) < 0.5);
+    QTRY_VERIFY(tracksOf(engine->tracks(), TrackType::Audio).empty());
   }
 
   void clipIsNeverSilentlyIncomplete() {
