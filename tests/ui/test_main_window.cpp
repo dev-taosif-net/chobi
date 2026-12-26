@@ -604,6 +604,31 @@ class MainWindowTest : public QObject {
     QVERIFY(window->controlsVisible());
   }
 
+  // Going fullscreen with the button leaves the mouse on the bar.
+  void barsHideUnderAMouseThatRests() {
+    openAndLoad(makeFolder("resting", {"clip.mkv"}).first());
+    window->setFullscreen(true);
+    QTRY_VERIFY(window->titleBarVisible());
+    QTRY_COMPARE(window->size(), window->screen()->size());
+    auto* bar = window->findChild<chobi::ControlsBar*>();
+    const auto pointAt = [bar](int x, int y) {
+      QCursor::setPos(bar->mapToGlobal(bar->rect().center() + QPoint(x, y)));
+    };
+    for (int i = 0; i < 40; ++i) {  // longer than the bars take to hide
+      pointAt(i % 2 * 20, 0);
+      QTest::qWait(100);
+      QVERIFY(bar->underMouse());
+      QVERIFY(window->controlsVisible());
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!window->controlsVisible(), 10000);
+    QVERIFY(!window->titleBarVisible());
+    QTest::qWait(500);  // Qt reports the mouse once more, now over the picture
+    QVERIFY(!window->controlsVisible());
+    pointAt(0, -100);
+    QTRY_VERIFY(window->controlsVisible());
+    QVERIFY(window->titleBarVisible());
+  }
+
   // A title comes out of the file. "<img src=//server/x>" in it must stay text.
   void titleIsNeverRichText() {
     const QString title = QStringLiteral("<img src='file:///x.png'> Tom & Jerry");

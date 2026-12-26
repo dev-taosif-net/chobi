@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -1386,9 +1387,12 @@ bool MainWindow::controlsMayHide() const {
 
 void MainWindow::maybeHideControls() {
   if (!controlsMayHide()) return;
-  if (!nextBar_->isHidden() ||  // it sits on top of the control bar
-      controls_->underMouse() || titleBar_->underMouse() || controls_->isInteracting() ||
-      QApplication::activePopupWidget()) {
+  // Moves on the bars aren't reported here. A mouse that only rests there, as after a click on the
+  // fullscreen button, doesn't keep them.
+  const bool usingBars =
+      mouseMoved(QCursor::pos()) && (controls_->underMouse() || titleBar_->underMouse());
+  if (usingBars || !nextBar_->isHidden() ||  // it sits on top of the control bar
+      controls_->isInteracting() || QApplication::activePopupWidget()) {
     hideTimer_.start();
     return;
   }
@@ -1397,6 +1401,15 @@ void MainWindow::maybeHideControls() {
   updateSubtitleFloor();
   video_->setCursor(Qt::BlankCursor);
   setCursor(Qt::BlankCursor);
+}
+
+// Qt also reports a mouse that stays where it is, for example when the bar below it hides: that must
+// not bring the bar back. With a scaled display the same place may differ by a pixel.
+bool MainWindow::mouseMoved(const QPoint& position) {
+  constexpr int kStill = 2;
+  if ((position - mouse_).manhattanLength() <= kStill) return false;
+  mouse_ = position;
+  return true;
 }
 
 void MainWindow::updateFullscreenControls() {
@@ -1568,7 +1581,7 @@ void MainWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void MainWindow::mouseMoveEvent(QMouseEvent* event) {
-  showControls();
+  if (mouseMoved(event->globalPosition().toPoint())) showControls();
   // Dragging the picture moves the window like its title bar does. The threshold keeps
   // clicks and double-clicks (fullscreen) from turning into moves.
   if (dragPending_ && event->buttons().testFlag(Qt::LeftButton) &&

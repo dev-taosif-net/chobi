@@ -165,6 +165,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void persistSettings();
   void showControls();
   void maybeHideControls();
+  bool mouseMoved(const QPoint& position);  // since the last time it had
   bool controlsMayHide() const;
   void updateFullscreenControls();
   void setTitleBarVisible(bool visible);
@@ -220,6 +221,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   GlassMenu* chapterMenu_;  // in the context menu only
   GlassMenu* pictureMenu_;
   QTimer hideTimer_;
+  QPoint mouse_;  // on the screen, see mouseMoved()
   QTimer osdTimer_;
   bool osdFollowsPosition_ = false;
   bool osdFollowsClip_ = false;  // the same for the progress of a clip

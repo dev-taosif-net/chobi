@@ -40,6 +40,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
   read the new file.
 
 ### Fixed
+- The bars also hide when the mouse rests on one of them, as it does after a click on the fullscreen
+  button. They used to stay until it moved away.
 - Closing Chobi, or switching to another video, right after opening one no longer forgets where you
   had stopped.
 - Skipping quickly through videos no longer loses or mixes up where you had stopped, and a broken
