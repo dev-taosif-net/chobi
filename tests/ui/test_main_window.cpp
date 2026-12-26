@@ -310,6 +310,8 @@ class MainWindowTest : public QObject {
       QApplication::sendEvent(slider, &move);
     };
     const QString bangla = QString::fromUtf8(u8"সোনার বাংলা");
+    // In a narrow window the handle at the start would cover the first mark, and show its own time.
+    engine->seekAbsolute(2300, true);
     for (const QSize size : {QSize(1280, 720), QSize(500, 340), QSize(360, 220)}) {
       window->resize(size);
       QTRY_COMPARE(window->size(), size);
