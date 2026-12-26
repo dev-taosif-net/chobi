@@ -572,6 +572,11 @@ class MainWindowTest : public QObject {
     QStringList texts;
     for (const QLabel* label : window->findChildren<QLabel*>()) texts << label->text();
     QVERIFY2(texts.contains(QStringLiteral("clip6.mkv")), qPrintable(texts.join(" | ")));
+    int waysOut = 0;
+    for (const QToolButton* b : window->findChildren<QToolButton*>()) {
+      if (b->isVisible() && b->toolTip() == QStringLiteral("Exit fullscreen (F)")) ++waysOut;
+    }
+    QCOMPARE(waysOut, 1);  // on the control bar only
     window->setFullscreen(false);
     QTRY_VERIFY(!window->titleBarVisible());
     window->setFullscreen(true);

@@ -7,8 +7,9 @@ class QLabel;
 
 namespace chobi {
 
-// Bar at the top for fullscreen, where the window's own title bar is gone: the video's title and the
-// window buttons. MainWindow shows and hides it together with the control bar.
+// Bar at the top for fullscreen, where the window's own title bar is gone: the video's title,
+// minimize and close. MainWindow shows and hides it together with the control bar, which has the
+// button that leaves fullscreen.
 class TitleBar final : public GlassPanel {
   Q_OBJECT
 
@@ -21,7 +22,6 @@ class TitleBar final : public GlassPanel {
 
  signals:
   void minimizeClicked();
-  void exitFullscreenClicked();
   void closeClicked();
 
  protected:

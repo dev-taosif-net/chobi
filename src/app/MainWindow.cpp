@@ -347,8 +347,6 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
           [this] { controller_.toggleFullscreen(); });
   connect(controls_, &ControlsBar::settingsClicked, this, &MainWindow::openSettings);
   connect(titleBar_, &TitleBar::minimizeClicked, this, &MainWindow::minimize);
-  connect(titleBar_, &TitleBar::exitFullscreenClicked, this,
-          [this] { controller_.toggleFullscreen(); });
   connect(nextBar_, &NextEpisodeBar::playRequested, this, [this] {
     if (!controls_->isSeeking()) openLocation(nextEpisodePath_);  // about to seek back
   });
@@ -1731,8 +1729,6 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
                           : tr("Stop repeating\tL"),
       [this] { controller_.cycleLoop(); })
       ->setEnabled(state.loaded);
-  add(Glyph::AddSubtitle, tr("Load subtitle file…"), [this] { openSubtitleDialog(); })
-      ->setEnabled(state.loaded);
   add(Glyph::Screenshot, tr("Screenshot\tC"), [this] { controller_.takeScreenshot(); })
       ->setEnabled(video);
   if (isSavingClip()) {
@@ -1740,22 +1736,17 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   } else {
     add(Glyph::Clip, tr("Save clip\tV"), [this] { controller_.saveClip(); })->setEnabled(video);
   }
-  // Checked, a tick takes the place of the icon.
-  const auto addSwitch = [add](Glyph glyph, const QString& text, bool on, auto slot) {
-    QAction* action = add(glyph, text, slot);
-    action->setCheckable(on);
-    action->setChecked(on);
-  };
   if (canStayOnTop()) {
-    addSwitch(Glyph::OnTop, tr("Always on top\tT"), onTop_,
-              [this] { controller_.toggleAlwaysOnTop(); });
+    QAction* onTop =
+        add(Glyph::OnTop, tr("Always on top\tT"), [this] { controller_.toggleAlwaysOnTop(); });
+    // Checked, a tick takes the place of the icon.
+    onTop->setCheckable(onTop_);
+    onTop->setChecked(onTop_);
   }
-  addSwitch(Glyph::MiniPlayer, tr("Mini player\tI"), mini_,
-            [this] { controller_.toggleMiniPlayer(); });
+  if (!mini_) {  // the large button on top leaves it
+    add(Glyph::MiniPlayer, tr("Mini player\tI"), [this] { controller_.toggleMiniPlayer(); });
+  }
   add(Glyph::Settings, tr("Settings…"), [this] { openSettings(); });
-  if (updater_ && updater_->enabled()) {
-    add(Glyph::Update, tr("Check for updates…"), [this] { checkForUpdates(true); });
-  }
   m->addSeparator();
   add(Glyph::Close, tr("Quit\tCtrl+Q"), [this] { close(); });
   return menu;

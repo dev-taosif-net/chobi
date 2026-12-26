@@ -283,14 +283,44 @@ class LookTest : public QObject {
       }
       QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
                                    QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture",
-                                   "Repeat from here\tL", QStringLiteral("Load subtitle file…"),
-                                   "Screenshot\tC", "Save clip\tV", "Always on top\tT",
+                                   "Repeat from here\tL", "Screenshot\tC", "Save clip\tV", "Always on top\tT",
                                    "Mini player\tI",
                                    QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
       QCOMPARE(menu->actions().at(2)->text(), QStringLiteral("Subtitles\tOff"));
+    });
+  }
+
+  // With a gap between them, GNOME on Wayland closes the submenu as soon as it opens.
+  void submenusTouchTheirMenu() {
+    play();
+    engine->t.push_back(track(1, chobi::core::TrackType::Video, "", true));
+    withContextMenu([&](GlassMenu* menu) {
+      int submenus = 0;
+      for (QAction* a : menu->actions()) {
+        if (!a->menu()) continue;
+        ++submenus;
+        menu->setActiveAction(a);
+        QTest::keyClick(menu, Qt::Key_Right);
+        QTRY_VERIFY(a->menu()->isVisible());
+        const QRect sub = a->menu()->geometry(), main = menu->geometry();
+        QVERIFY2(sub.intersects(main.adjusted(-1, 0, 1, 0)), qPrintable(a->text()));
+        QVERIFY2(sub.intersected(main).width() <= GlassMenu::kPadding, qPrintable(a->text()));
+        a->menu()->close();
+      }
+      QCOMPARE(submenus, 4);
+    });
+  }
+
+  void contextMenuOfTheMiniPlayerOffersOneWayOut() {
+    play();
+    window->setMiniPlayer(true);
+    QVERIFY(window->isMiniPlayer());
+    withContextMenu([&](GlassMenu* menu) {
+      QVERIFY(menu->findChild<chobi::MenuTiles*>());
+      for (QAction* a : menu->actions()) QVERIFY(!a->text().startsWith("Mini player"));
     });
   }
 

@@ -58,6 +58,8 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] F and Enter toggle fullscreen; M mutes; S toggles subtitles; A cycles audio tracks (OSD shows the name)
 - [ ] Ctrl+Q quits; plain Q does nothing
 - [ ] With the audio or subtitle menu open, arrow keys move in the menu, not the video
+- [ ] Right-click, then rest the mouse on Audio, Subtitles, Speed and Picture: each submenu opens and
+      stays open, in a window and in fullscreen, also near the right edge (GNOME Wayland above all)
 
 **Next episode** (a folder with `Show S01E01.mkv`, `Show S01E02.mkv` and an unrelated video)
 - [ ] N/Page Down and P/Page Up walk through the folder; at either end a message shows and the

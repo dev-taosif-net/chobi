@@ -234,7 +234,7 @@ class UpdaterTest : public QObject {
     QVERIFY(available.isEmpty());
   }
 
-  // "Check for updates" in the menu while the update downloads: the answer used to replace, or
+  // "Check now" in the settings while the update downloads: the answer used to replace, or
   // take away, the release being installed.
   void checkingAgainDuringTheDownloadChangesNothing() {
     Updater::Config c = config(publish("0.3.0", newBuild, true, QByteArray(64, 'a')));
