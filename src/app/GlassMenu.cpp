@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <QScreen>
 #include <QToolButton>
+#include <QWindow>
 
 #include "app/Icons.h"
 #include "app/Theme.h"
@@ -51,6 +52,21 @@ void GlassMenu::popupAbove(const QRect& anchor, int gap) {
 
 bool GlassMenu::justClosed() const {
   return closed_.isValid() && closed_.elapsed() < kReopenGuardMs;
+}
+
+void GlassMenu::showEvent(QShowEvent* event) {
+  QMenu::showEvent(event);
+  // On Wayland a submenu must belong to the menu it opens from. Before 6.10, Qt takes the main
+  // window. The control bar opens the same menus, and then the main window is right.
+  static const bool wayland =
+      QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+  if (!wayland || !windowHandle() || !parentWidget()) return;
+  const QWidget* opener = parentWidget()->window();
+  for (const QObject* object : menuAction()->associatedObjects()) {
+    const auto* menu = qobject_cast<const QMenu*>(object);
+    if (menu && menu->isVisible()) opener = menu;
+  }
+  windowHandle()->setTransientParent(opener->windowHandle());
 }
 
 void GlassMenu::hideEvent(QHideEvent* event) {

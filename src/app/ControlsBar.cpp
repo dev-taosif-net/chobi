@@ -309,7 +309,9 @@ void ControlsBar::setFullscreen(bool fullscreen) {
 void ControlsBar::updateFullscreenButton() {
   fullscreenButton_->setIcon(
       icon(!mini_ && fullscreen_ ? Glyph::ExitFullscreen : Glyph::Fullscreen));
-  const QString tip = mini_ ? tr("Leave the mini player (I)") : tr("Fullscreen (F)");
+  const QString tip = mini_         ? tr("Leave the mini player (I)")
+                      : fullscreen_ ? tr("Exit fullscreen (F)")
+                                    : tr("Fullscreen (F)");
   fullscreenButton_->setToolTip(tip);
   fullscreenButton_->setAccessibleName(tip);
 }

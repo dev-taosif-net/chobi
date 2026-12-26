@@ -37,7 +37,6 @@ TitleBar::TitleBar(QWidget* parent) : GlassPanel(parent) {
   // Long titles are elided instead of widening the bar.
   titleLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   auto* minimize = makeButton(this, tr("Minimize"), Glyph::Minimize);
-  auto* exitFullscreen = makeButton(this, tr("Exit fullscreen (F)"), Glyph::ExitFullscreen);
   auto* close = makeButton(this, tr("Close"), Glyph::Close);
   close->setObjectName(QStringLiteral("close"));
   close->setProperty("danger", true);
@@ -47,11 +46,9 @@ TitleBar::TitleBar(QWidget* parent) : GlassPanel(parent) {
   layout->setSpacing(4);
   layout->addWidget(titleLabel_, 1);
   layout->addWidget(minimize);
-  layout->addWidget(exitFullscreen);
   layout->addWidget(close);
 
   connect(minimize, &QToolButton::clicked, this, &TitleBar::minimizeClicked);
-  connect(exitFullscreen, &QToolButton::clicked, this, &TitleBar::exitFullscreenClicked);
   connect(close, &QToolButton::clicked, this, &TitleBar::closeClicked);
 }
 

@@ -6,6 +6,16 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Changed
+- **Fewer things twice.** "Load subtitle file…" is in the Subtitles menu only, "Check for updates" in
+  the settings only ("Check now"), and the bar at the top in fullscreen no longer has a button of its
+  own to leave fullscreen: the control bar and the right-click menu have one. In the mini player, the
+  right-click menu offers the way back once.
+
+### Fixed
+- **Submenus of the right-click menu open on GNOME with Wayland.** Audio, Subtitles, Speed, Chapters
+  and Picture closed again as soon as the mouse opened them.
+
 ## [0.7.1] - 2026-12-26
 
 ### Added

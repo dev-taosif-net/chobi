@@ -215,7 +215,9 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption* option,
     case PM_MenuHMargin:
     case PM_MenuVMargin: return GlassMenu::kPadding;
     case PM_MenuScrollerHeight: return kMenuScroller;
-    case PM_SubMenuOverlap: return 10;  // a small gap between a menu and its submenu
+    // From the edge of the items: past the padding, so a submenu touches its menu. A gap between
+    // them breaks the rules of Wayland, and GNOME closes such a submenu at once.
+    case PM_SubMenuOverlap: return GlassMenu::kPadding + 1;
     case PM_IndicatorWidth: return widget && widget->inherits("QCheckBox")
                                        ? kSwitch.width()
                                        : QProxyStyle::pixelMetric(metric, option, widget);
