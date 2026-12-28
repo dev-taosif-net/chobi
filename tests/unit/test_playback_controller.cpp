@@ -33,6 +33,8 @@ struct RecordingEngine : IPlayerEngine {
   void setVolume(double v) override { s.volume = v; }
   void setMuted(bool m) override { s.muted = m; }
   void setSpeed(double v) override { s.speed = v; }
+  void stepFrame(bool forward) override { log.push_back(forward ? "frame +1" : "frame -1"); }
+  void setAudioDelay(double v) override { s.audioDelay = v; }
   void selectAudioTrack(std::int64_t id) override {
     for (Track& x : t) {
       if (x.type == TrackType::Audio) x.selected = x.id == id;
@@ -43,6 +45,12 @@ struct RecordingEngine : IPlayerEngine {
     for (Track& x : t) {
       if (x.type == TrackType::Subtitle) x.selected = x.id == id;
     }
+  }
+  void selectSecondSubtitle(std::int64_t id) override {
+    for (Track& x : t) {
+      if (x.type == TrackType::Subtitle) x.secondary = x.id == id;
+    }
+    log.push_back("second " + std::to_string(id));
   }
   void setSubtitlesVisible(bool v) override { s.subtitlesVisible = v; }
   void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
@@ -80,6 +88,9 @@ struct RecordingWindow : IWindowController {
   void showMessage(const std::string& m) override { log.push_back("msg " + m); }
   void showPosition() override { log.push_back("position"); }
   void rememberAudioLanguage(const std::string& l) override { log.push_back("remember " + l); }
+  void rememberSecondSubtitleLanguage(const std::string& l) override {
+    log.push_back("remember second " + l);
+  }
   void takeScreenshot() override { log.push_back("screenshot"); }
   bool saving = false;
   void saveClip() override { log.push_back("clip"); }
@@ -105,8 +116,9 @@ Track audio(std::int64_t id, bool selected, std::string lang = {}) {
   return t;
 }
 
-Track subtitle(std::int64_t id, bool selected) {
+Track subtitle(std::int64_t id, bool selected, std::string lang = {}) {
   Track t;
+  t.language = std::move(lang);
   t.id = id;
   t.type = TrackType::Subtitle;
   t.selected = selected;
@@ -133,7 +145,7 @@ class PlaybackControllerTest : public QObject {
   void init() {
     engine = {};
     window = {};
-    engine.s.loaded = true;
+    engine.s.loaded = engine.s.tracksKnown = true;
     engine.s.duration = 100;
     engine.s.position = 50;
   }
@@ -161,6 +173,88 @@ class PlaybackControllerTest : public QObject {
     engine.s.position = 55;
     c.trigger(Action::SeekBackward);
     QCOMPARE(engine.log.back(), std::string("seek -5.000000 relative"));
+  }
+
+  void framesOneByOne() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::NextFrame);
+    QCOMPARE(window.log.back(), std::string("msg No video"));
+    engine.t = {video()};
+    c.trigger(Action::NextFrame);  // stops at the picture on show
+    QCOMPARE(engine.log, std::vector<std::string>{"pause"});
+    c.trigger(Action::NextFrame);
+    QCOMPARE(engine.log.back(), std::string("frame +1"));
+    QCOMPARE(window.log.back(), std::string("position"));
+    c.trigger(Action::PreviousFrame);
+    QCOMPARE(engine.log.back(), std::string("frame -1"));
+
+    const std::size_t commands = engine.log.size();
+    engine.s.eofReached = true;
+    c.trigger(Action::NextFrame);
+    QCOMPARE(engine.log.size(), commands);
+    c.trigger(Action::PreviousFrame);
+    QCOMPARE(engine.log.size(), commands + 1);
+    engine.s.seekable = false;
+    c.trigger(Action::PreviousFrame);
+    QCOMPARE(engine.log.size(), commands + 1);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't go back"));
+  }
+
+  void audioDelay() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::AudioLater);
+    QCOMPARE(window.log.back(), std::string("msg No audio track"));
+    engine.t = {audio(1, true)};
+    for (int i = 0; i < 3; ++i) c.trigger(Action::AudioLater);
+    QCOMPARE(engine.s.audioDelay, 0.15);
+    QCOMPARE(window.log.back(), std::string("msg Audio 0.15 s later"));
+    for (int i = 0; i < 4; ++i) c.trigger(Action::AudioEarlier);
+    QCOMPARE(window.log.back(), std::string("msg Audio 0.05 s earlier"));
+    c.trigger(Action::AudioLater);
+    QCOMPARE(engine.s.audioDelay, 0.0);
+    QCOMPARE(window.log.back(), std::string("msg Audio: normal timing"));
+    c.changeAudioDelay(99);
+    QCOMPARE(window.log.back(), std::string("msg Audio 10.00 s later"));
+    c.resetAudioDelay();
+    QCOMPARE(engine.s.audioDelay, 0.0);
+  }
+
+  void secondSubtitle() {
+    PlaybackController c(engine, window);
+    engine.t = {subtitle(1, true, "en"), subtitle(2, false, "ben"), subtitle(3, false)};
+    engine.s.subtitlesVisible = false;
+    c.chooseSecondSubtitle(2);
+    QVERIFY(engine.t[1].secondary && engine.s.subtitlesVisible);
+    QCOMPARE(window.log,
+             std::vector<std::string>({"remember second bn", "msg Second subtitle: Bangla"}));
+    c.chooseSecondSubtitle(3);  // one without a language says nothing about other files
+    QCOMPARE(window.log.size(), std::size_t{3});
+
+    // The next file.
+    c.onFileChanged();
+    engine.log.clear();
+    engine.t = {subtitle(1, false, "en"), subtitle(2, false, "bn")};
+    c.onTracksChanged();
+    QVERIFY(engine.log.empty());  // none are shown
+    engine.t[0].selected = true;
+    c.onTracksChanged();
+    c.onTracksChanged();
+    QCOMPARE(engine.log, std::vector<std::string>{"second 2"});
+
+    // Off, which the engine takes for both; and on again.
+    engine.t[0].selected = engine.t[1].secondary = false;
+    c.onTracksChanged();
+    engine.t[0].selected = true;
+    c.onTracksChanged();
+    QCOMPARE(engine.log.size(), std::size_t{2});
+
+    c.chooseSecondSubtitle(0);
+    QCOMPARE(window.log.back(), std::string("msg Second subtitle off"));
+    c.onTracksChanged();
+    QVERIFY(!engine.t[1].secondary);
+    c.onFileChanged();
+    c.onTracksChanged();
+    QVERIFY(!engine.t[1].secondary);
   }
 
   void pictureKeysNeedAVideo() {

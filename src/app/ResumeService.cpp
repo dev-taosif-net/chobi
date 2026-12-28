@@ -4,15 +4,59 @@
 #include <utility>
 #include <vector>
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QMutexLocker>
 #include <QSaveFile>
 
+#include "app/MediaPath.h"
+#include "core/MediaFormats.h"
+
 namespace chobi {
+namespace {
+
+constexpr qint64 kFingerprintPart = 64 * 1024;  // from each end of the file
+
+struct FoundFile {
+  std::string key;
+  QString path;
+  std::uint64_t size;
+};
+
+std::vector<FoundFile> videosIn(const QString& folder) {
+  std::vector<FoundFile> out;
+  QDirIterator it(folder, QDir::Files);
+  while (it.hasNext()) {
+    it.next();
+    const QString name = it.fileName();
+    if (!core::isVideoExtension(lowerSuffix(name).toStdString())) continue;
+    const auto size = static_cast<std::uint64_t>(it.fileInfo().size());
+    out.push_back({core::ResumeStore::makeKey(name.toStdString(), size), it.filePath(), size});
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string ResumeService::fingerprintOf(const QString& path) {
+  QFile file(path);
+  const qint64 size = file.size();
+  if (size < kFingerprintPart || !file.open(QIODevice::ReadOnly)) return {};
+  QCryptographicHash hash(QCryptographicHash::Sha1);
+  const auto add = [&](qint64 from) {
+    const QByteArray part = file.seek(from) ? file.read(kFingerprintPart) : QByteArray();
+    hash.addData(part);
+    return part.size() == kFingerprintPart;
+  };
+  // Both: the start alone is much the same in all episodes of a series.
+  if (!add(0) || !add(size - kFingerprintPart)) return {};
+  return std::to_string(size) + '-' + hash.result().toHex().toStdString();
+}
 
 bool ResumeService::isDeletedOrReplaced(const std::string& key, const QString& path) {
   const QFileInfo info(path);
@@ -52,23 +96,53 @@ std::optional<double> ResumeService::lookup(const std::string& key) {
 
 void ResumeService::record(const std::string& key, const QString& videoPath, double position,
                            double duration) {
-  // Deleted while it was playing: forget it instead of saving a position for a missing file.
+  // Deleted, moved or renamed while it was playing: there is no file to save a position for.
   const bool gone = !videoPath.isEmpty() && isDeletedOrReplaced(key, videoPath);
+  const bool remember = core::ResumeStore::shouldRemember(position, duration);
 
   QMutexLocker lock(&mutex_);
   ensureLoadedLocked();
   pruneExpiredLocked();
-  const bool known = store_.lookup(key, now()).has_value();
+  const core::ResumeStore::Entry* entry = store_.find(key);
   if (gone) {
-    if (known) {
-      store_.remove(key);
+    if (entry) {
+      store_.detach(key);
       writeLocked();
     }
     return;
   }
-  if (!known && !core::ResumeStore::shouldRemember(position, duration)) return;  // nothing to do
-  store_.record(key, videoPath.toStdString(), position, duration, now());
+  if (!entry && !remember) return;  // nothing to do
+  std::string fingerprint;
+  if (remember && (!entry || entry->fingerprint.empty())) {
+    lock.unlock();  // a slow drive must not block a lookup
+    fingerprint = fingerprintOf(videoPath);
+    lock.relock();
+  }
+  store_.record(key, videoPath.toStdString(), position, duration, now(), fingerprint);
   writeLocked();
+}
+
+std::optional<double> ResumeService::adopt(const std::string& key, const QString& path) {
+  std::vector<core::ResumeStore::Entry> candidates;
+  {
+    QMutexLocker lock(&mutex_);
+    ensureLoadedLocked();
+    pruneExpiredLocked();
+    candidates = store_.withSize(static_cast<std::uint64_t>(QFileInfo(path).size()));
+  }
+  if (candidates.empty()) return std::nullopt;
+  const std::string fingerprint = fingerprintOf(path);
+  for (const core::ResumeStore::Entry& e : candidates) {
+    if (e.fingerprint != fingerprint || e.key == key) continue;
+    if (!e.path.empty() && !isDeletedOrReplaced(e.key, QString::fromStdString(e.path))) {
+      return e.position;  // a copy, and both may be watched
+    }
+    QMutexLocker lock(&mutex_);
+    store_.rename(e.key, key, path.toStdString());
+    writeLocked();
+    return e.position;
+  }
+  return std::nullopt;
 }
 
 void ResumeService::forget(const std::string& key) {
@@ -92,33 +166,59 @@ void ResumeService::clear() {
 }
 
 int ResumeService::pruneDeletedVideos() {
-  std::vector<std::pair<std::string, QString>> candidates;
+  std::vector<core::ResumeStore::Entry> candidates;
   {
     QMutexLocker lock(&mutex_);
     ensureLoadedLocked();
     pruneExpiredLocked();
     for (const core::ResumeStore::Entry& e : store_.entries()) {
-      if (!e.path.empty()) candidates.emplace_back(e.key, QString::fromStdString(e.path));
+      if (!e.path.empty()) candidates.push_back(e);
     }
   }
 
   // Filesystem checks happen unlocked: a slow network path must not block a lookup.
-  std::vector<std::string> stale;
+  struct Change {
+    std::string key;
+    FoundFile now;  // no key: nowhere to be seen
+  };
+  std::vector<Change> changes;
   QHash<QString, bool> folders;  // asking about one on an offline share takes seconds: ask once
-  for (const auto& [key, path] : candidates) {
+  QHash<QString, std::vector<FoundFile>> videos;  // in those folders that need a look
+  for (const core::ResumeStore::Entry& e : candidates) {
     if (stopPruning_) break;
+    const QString path = QString::fromStdString(e.path);
     const QString folder = QFileInfo(path).absolutePath();
     auto known = folders.constFind(folder);
     if (known == folders.constEnd()) known = folders.insert(folder, QFileInfo(folder).isDir());
     if (!*known) continue;  // drive/share offline
-    if (isDeletedOrReplaced(key, path)) stale.push_back(key);
+    if (!isDeletedOrReplaced(e.key, path)) continue;
+    Change change{e.key, {}};
+    if (!e.fingerprint.empty()) {
+      auto listed = videos.constFind(folder);
+      if (listed == videos.constEnd()) listed = videos.insert(folder, videosIn(folder));
+      for (const FoundFile& file : *listed) {
+        if (e.fingerprint.rfind(std::to_string(file.size) + '-', 0) == 0 &&
+            fingerprintOf(file.path) == e.fingerprint) {
+          change.now = file;
+          break;
+        }
+      }
+    }
+    changes.push_back(std::move(change));
   }
-  if (stale.empty()) return 0;
+  if (changes.empty()) return 0;
 
   QMutexLocker lock(&mutex_);
-  for (const std::string& key : stale) store_.remove(key);
+  for (const Change& c : changes) {
+    // A copy with a position of its own keeps that.
+    if (c.now.key.empty() || store_.find(c.now.key)) {
+      store_.detach(c.key);
+    } else {
+      store_.rename(c.key, c.now.key, c.now.path.toStdString());
+    }
+  }
   writeLocked();
-  return static_cast<int>(stale.size());
+  return static_cast<int>(changes.size());
 }
 
 void ResumeService::writeLocked() {

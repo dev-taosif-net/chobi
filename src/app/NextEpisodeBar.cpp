@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/NextEpisodeBar.h"
 
+#include <QEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QTextLayout>
@@ -70,6 +71,14 @@ NextEpisodeBar::NextEpisodeBar(QWidget* parent) : GlassPanel(parent) {
   timer_.setInterval(1000);
   connect(&timer_, &QTimer::timeout, this, &NextEpisodeBar::tick);
   hide();
+}
+
+void NextEpisodeBar::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) {
+    play_->setText(tr("Play now"));
+    cancel_->setText(tr("Cancel"));
+  }
+  GlassPanel::changeEvent(event);
 }
 
 void NextEpisodeBar::start(const QString& name) {

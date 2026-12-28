@@ -45,6 +45,11 @@ class KeyMapTest : public QObject {
     QTest::newRow("[") << Key::BracketLeft << false << Action::Slower;
     QTest::newRow("]") << Key::BracketRight << false << Action::Faster;
     QTest::newRow("\\") << Key::Backslash << false << Action::NormalSpeed;
+    QTest::newRow(".") << Key::Period << false << Action::NextFrame;
+    QTest::newRow(",") << Key::Comma << false << Action::PreviousFrame;
+    QTest::newRow("J") << Key::J << false << Action::AudioEarlier;
+    QTest::newRow("K") << Key::K << false << Action::AudioLater;
+    QTest::newRow("Ctrl+J") << Key::J << true << Action::None;
     QTest::newRow("D") << Key::D << false << Action::ToggleNightMode;
     QTest::newRow("W") << Key::W << false << Action::ToggleFillScreen;
     QTest::newRow("C") << Key::C << false << Action::TakeScreenshot;

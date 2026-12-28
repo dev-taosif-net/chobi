@@ -109,11 +109,13 @@ ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
     return id > 0 ? QByteArray::number(qlonglong{id}) : QByteArray("no");
   };
   setOption(mpv, "aid", track(sound ? request_.audioTrack : 0));
-  setOption(mpv, "sid", track(request_.subtitleTrack));
+  setOption(mpv, "sid", track(request_.subtitle.track));
+  setOption(mpv, "secondary-sid", track(request_.secondSubtitle.track));
   // As MpvEngine shows them.
   setOption(mpv, "sub-codepage", "auto");
   setOption(mpv, "sub-ass-override", "scale");
   setOption(mpv, "sub-delay", QByteArray::number(request_.subtitleDelay, 'f', 3));
+  setOption(mpv, "secondary-sub-delay", QByteArray::number(request_.subtitleDelay, 'f', 3));
   setOption(mpv, "sub-scale", QByteArray::number(request_.subtitleScale, 'f', 3));
   if (!request_.fontsDir.isEmpty()) setOption(mpv, "sub-fonts-dir", request_.fontsDir);
   if (!request_.subtitleFont.isEmpty()) setOption(mpv, "sub-font", request_.subtitleFont);
@@ -122,7 +124,9 @@ ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
   mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE);
   if (mpv_initialize(mpv) < 0) return Outcome::Failed;
   // After the source is open and before the first picture.
-  if (!request_.subtitleFile.isEmpty()) mpv_hook_add(mpv, 0, "on_preloaded", 0);
+  if (!request_.subtitle.file.isEmpty() || !request_.secondSubtitle.file.isEmpty()) {
+    mpv_hook_add(mpv, 0, "on_preloaded", 0);
+  }
   const char* load[] = {"loadfile", request_.source.constData(), nullptr};
   if (mpv_command(mpv, load) < 0) return Outcome::Failed;
 
@@ -132,7 +136,12 @@ ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
     const mpv_event* event = mpv_wait_event(mpv, kStallSeconds);
     switch (event->event_id) {
       case MPV_EVENT_HOOK:
-        if (!addSubtitles(mpv)) return Outcome::Failed;
+        // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
+        mpv_set_property_string(mpv, "access-references", "yes");
+        if (!addSubtitles(mpv, request_.subtitle, "sid") ||
+            !addSubtitles(mpv, request_.secondSubtitle, "secondary-sid")) {
+          return Outcome::Failed;
+        }
         mpv_hook_continue(mpv, static_cast<const mpv_event_hook*>(event->data)->id);
         break;
       case MPV_EVENT_PROPERTY_CHANGE: {
@@ -173,19 +182,20 @@ ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
   return Outcome::Failed;
 }
 
-bool ClipWriter::addSubtitles(mpv_handle* mpv) const {
-  // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
-  mpv_set_property_string(mpv, "access-references", "yes");
-  const char* add[] = {"sub-add", request_.subtitleFile.constData(), "auto", nullptr};
+bool ClipWriter::addSubtitles(mpv_handle* mpv, const Subtitle& subtitle,
+                              const char* selection) const {
+  if (subtitle.file.isEmpty()) return true;
+  const std::int64_t before = number(mpv, "track-list/count");
+  const char* add[] = {"sub-add", subtitle.file.constData(), "auto", nullptr};
   if (mpv_command(mpv, add) < 0) return false;  // gone since the player read it
   const std::int64_t count = number(mpv, "track-list/count");
-  for (std::int64_t i = 0; i < count; ++i) {
+  for (std::int64_t i = before; i < count; ++i) {
     const QByteArray track = "track-list/" + QByteArray::number(qlonglong{i});
     int external = 0;
     mpv_get_property(mpv, (track + "/external").constData(), MPV_FORMAT_FLAG, &external);
-    if (!external || number(mpv, track + "/ff-index") != request_.subtitleStream) continue;
+    if (!external || number(mpv, track + "/ff-index") != subtitle.stream) continue;
     const QByteArray id = QByteArray::number(qlonglong{number(mpv, track + "/id")});
-    return mpv_set_property_string(mpv, "sid", id.constData()) >= 0;
+    return mpv_set_property_string(mpv, selection, id.constData()) >= 0;
   }
   return false;
 }

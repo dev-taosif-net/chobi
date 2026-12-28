@@ -13,7 +13,8 @@ namespace chobi::core {
 // Remembers playback positions. Entries are keyed by file identity (name + size), so a file
 // replaced by a different one under the same name never resumes at a stale position. Each
 // entry also keeps the file's last known path, so positions of deleted videos can be dropped,
-// and the time it was last watched, so entries expire after kRetentionSeconds.
+// and the time it was last watched, so entries expire after kRetentionSeconds. A fingerprint of
+// what is in the file finds the entry again when the file got another name or place.
 // Pure in-memory logic with an injected clock (Unix seconds); the app layer does the I/O.
 class ResumeStore {
  public:
@@ -28,6 +29,7 @@ class ResumeStore {
     double position = 0;     // seconds
     std::int64_t updatedAt = 0;  // Unix seconds of the last save
     double duration = 0;         // seconds, 0 if unknown
+    std::string fingerprint;     // starts with the file's size and "-"; "" if unknown
   };
 
   explicit ResumeStore(std::size_t capacity = kDefaultCapacity);
@@ -36,18 +38,27 @@ class ResumeStore {
   static bool shouldRemember(double position, double duration);
 
   // Text format, one entry per line, oldest first:
-  //   "chobi-resume 3" header, then "<seconds>\t<updatedAt>\t<key>\t<path>\t<duration>".
-  // Older files are migrated: version 2 has no duration, version 1 also no time (updatedAt = now)
-  // and no path.
+  //   "chobi-resume 4" header, then
+  //   "<seconds>\t<updatedAt>\t<key>\t<path>\t<duration>\t<fingerprint>".
+  // Older files are migrated: version 3 has no fingerprint, version 2 also no duration, version 1
+  // also no time (updatedAt = now) and no path.
   void parse(std::string_view text, std::int64_t now);
   std::string serialize() const;
 
   // Expired entries are never returned, even before pruneExpired() runs.
   std::optional<double> lookup(std::string_view key, std::int64_t now) const;
   // Stores the position (refreshing its 7-day clock) when worth remembering, otherwise
-  // forgets the entry.
+  // forgets the entry. Without a fingerprint it keeps the one it had.
   void record(std::string_view key, std::string_view path, double position, double duration,
-              std::int64_t now);
+              std::int64_t now, std::string_view fingerprint = {});
+  // The entry of a file wherever it was, newest first; expired ones too.
+  const Entry* find(std::string_view key) const;
+  std::vector<Entry> withSize(std::uint64_t sizeBytes) const;  // only those with a fingerprint
+  // The file has another name or place now. The position stays, and its 7 days go on.
+  void rename(std::string_view key, std::string_view newKey, std::string_view newPath);
+  // The file is gone, or somewhere unknown. Keeps the position under the fingerprint alone, in case
+  // the file turns up; nothing says any more which video it was. Without one it is forgotten.
+  void detach(std::string_view key);
   // What can be offered to continue with, newest first: neither expired nor watched to the end,
   // and it is known where the file was.
   std::vector<Entry> unfinished(std::int64_t now) const;

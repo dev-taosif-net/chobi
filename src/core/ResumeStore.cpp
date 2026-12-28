@@ -11,6 +11,7 @@ namespace {
 constexpr std::string_view kHeaderV1 = "chobi-resume 1";
 constexpr std::string_view kHeaderV2 = "chobi-resume 2";
 constexpr std::string_view kHeaderV3 = "chobi-resume 3";
+constexpr std::string_view kHeaderV4 = "chobi-resume 4";
 
 // Keys and paths come from file names, which may contain almost any character. Escape the
 // three that would break the line format.
@@ -98,7 +99,11 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 
     if (first) {
       first = false;
-      version = line == kHeaderV3 ? 3 : line == kHeaderV2 ? 2 : line == kHeaderV1 ? 1 : 0;
+      version = line == kHeaderV4   ? 4
+                : line == kHeaderV3 ? 3
+                : line == kHeaderV2 ? 2
+                : line == kHeaderV1 ? 1
+                                    : 0;
       if (version == 0) return;  // unknown format: start fresh rather than misread
       continue;
     }
@@ -111,16 +116,19 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
       if (f.size() != 2 || f[1].empty()) continue;
       e.key = unescapeField(f[1]);
       e.updatedAt = now;  // unknown age: give it a full retention period
-    } else {  // "<seconds>\t<updatedAt>\t<key>\t<path>", since version 3 also "\t<duration>"
-      const std::size_t fields = version == 2 ? 4 : 5;
+    } else {
+      // "<seconds>\t<updatedAt>\t<key>\t<path>", since version 3 also "\t<duration>", since
+      // version 4 also "\t<fingerprint>".
+      const std::size_t fields = static_cast<std::size_t>(version) + 2;
       if (f.size() != fields || f[2].empty() || !parseNumber(f[1], &e.updatedAt)) continue;
       // The position is still good without it.
-      if (version == 3 && (!parseNumber(f[4], &e.duration) || !(e.duration > 0) ||
-                           !std::isfinite(e.duration))) {
+      if (version >= 3 &&
+          (!parseNumber(f[4], &e.duration) || !(e.duration > 0) || !std::isfinite(e.duration))) {
         e.duration = 0;
       }
       e.key = unescapeField(f[2]);
       e.path = unescapeField(f[3]);
+      if (version >= 4) e.fingerprint = unescapeField(f[5]);
     }
     // Saved while the clock was wrong. Such an entry would otherwise outlive the 7 days.
     e.updatedAt = std::clamp<std::int64_t>(e.updatedAt, 0, now);
@@ -129,7 +137,7 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 }
 
 std::string ResumeStore::serialize() const {
-  std::string out(kHeaderV3);
+  std::string out(kHeaderV4);
   out += '\n';
   for (const Entry& e : entries_) {
     const std::string position = formatSeconds(e.position);
@@ -143,6 +151,8 @@ std::string ResumeStore::serialize() const {
     out += escapeField(e.path);
     out += '\t';
     out += formatSeconds(e.duration);
+    out += '\t';
+    out += escapeField(e.fingerprint);
     out += '\n';
   }
   return out;
@@ -156,11 +166,13 @@ std::optional<double> ResumeStore::lookup(std::string_view key, std::int64_t now
 }
 
 void ResumeStore::record(std::string_view key, std::string_view path, double position,
-                         double duration, std::int64_t now) {
+                         double duration, std::int64_t now, std::string_view fingerprint) {
   if (key.empty()) return;
   if (shouldRemember(position, duration)) {
     const bool known = std::isfinite(duration) && duration > 0;
-    put({std::string(key), std::string(path), position, now, known ? duration : 0});
+    const Entry* before = fingerprint.empty() ? find(key) : nullptr;
+    put({std::string(key), std::string(path), position, now, known ? duration : 0,
+         before ? before->fingerprint : std::string(fingerprint)});
   } else {
     remove(key);
   }
@@ -176,6 +188,42 @@ std::vector<ResumeStore::Entry> ResumeStore::unfinished(std::int64_t now) const 
   std::stable_sort(out.begin(), out.end(),
                    [](const Entry& a, const Entry& b) { return a.updatedAt > b.updatedAt; });
   return out;
+}
+
+const ResumeStore::Entry* ResumeStore::find(std::string_view key) const {
+  const auto it = std::find_if(entries_.begin(), entries_.end(),
+                               [key](const Entry& e) { return e.key == key; });
+  return it == entries_.end() ? nullptr : &*it;
+}
+
+std::vector<ResumeStore::Entry> ResumeStore::withSize(std::uint64_t sizeBytes) const {
+  const std::string start = std::to_string(sizeBytes) + "-";
+  std::vector<Entry> out;
+  for (auto e = entries_.rbegin(); e != entries_.rend(); ++e) {
+    if (e->fingerprint.compare(0, start.size(), start) == 0) out.push_back(*e);
+  }
+  return out;
+}
+
+void ResumeStore::rename(std::string_view key, std::string_view newKey, std::string_view newPath) {
+  const Entry* entry = find(key);
+  if (!entry) return;
+  Entry changed = *entry;
+  changed.key = newKey;
+  changed.path = newPath;
+  if (key != newKey) remove(newKey);
+  std::replace_if(
+      entries_.begin(), entries_.end(), [key](const Entry& e) { return e.key == key; }, changed);
+}
+
+void ResumeStore::detach(std::string_view key) {
+  const Entry* entry = find(key);
+  if (!entry) return;
+  if (entry->fingerprint.empty()) {
+    remove(key);
+  } else {
+    rename(key, "moved:" + entry->fingerprint, {});
+  }
 }
 
 void ResumeStore::remove(std::string_view key) {

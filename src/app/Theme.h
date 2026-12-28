@@ -38,6 +38,10 @@ void apply(QApplication& app);
 // The UI font at `pixelSize`, with digits of equal width so running times don't jitter.
 QFont font(int pixelSize, QFont::Weight weight = QFont::Normal);
 
+// For the interface in Bangla: the bundled font has no Bangla letters. The one for subtitles does,
+// which is installed next to Chobi; without it the system's fonts help out.
+void loadBanglaFont();
+
 // Dark native title bar where the system lets an application ask for one (Windows 10/11).
 void darkenTitleBar(QWidget* window);
 

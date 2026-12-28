@@ -47,8 +47,10 @@ class ControlsBar final : public GlassPanel {
 
  protected:
   void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent* event) override;
 
  private:
+  void retranslate();
   void layoutRow();
   void layoutTwoRows();
   void layoutMini();

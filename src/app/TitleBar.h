@@ -4,6 +4,7 @@
 #include "app/GlassPanel.h"
 
 class QLabel;
+class QToolButton;
 
 namespace chobi {
 
@@ -26,11 +27,15 @@ class TitleBar final : public GlassPanel {
 
  protected:
   void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent* event) override;
 
  private:
   void updateTitleText();
+  void retranslate();
 
   QLabel* titleLabel_;
+  QToolButton* minimize_;
+  QToolButton* close_;
   QString title_;
 };
 

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/MediaProbe.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QSet>
 
+#include "app/BijoySubtitles.h"
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
 #include "core/MediaFormats.h"
 #include "core/ResumeStore.h"
+#include "core/Text.h"
 
 namespace chobi {
 namespace {
@@ -84,11 +88,11 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
 
   const QFileInfo info(path);
   if (!info.exists()) {
-    result.error = QStringLiteral("File not found.");
+    result.error = QString::fromStdString(core::tr("File not found."));
     return result;
   }
   if (info.isDir()) {
-    result.error = QStringLiteral("This is a folder, not a video file.");
+    result.error = QString::fromStdString(core::tr("This is a folder, not a video file."));
     return result;
   }
   result.exists = true;
@@ -96,7 +100,10 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
   const QString fileName = info.fileName();
   result.resumeKey = core::ResumeStore::makeKey(fileName.toStdString(),
                                                 static_cast<std::uint64_t>(info.size()));
-  if (resume) result.resumePosition = resume->lookup(result.resumeKey);
+  if (resume) {
+    result.resumePosition = resume->lookup(result.resumeKey);
+    if (!result.resumePosition) result.resumePosition = resume->adopt(result.resumeKey, path);
+  }
 
   const QDir dir = info.absoluteDir();
   std::vector<std::string> entries;
@@ -121,13 +128,29 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
   options.preferredLanguages = preferredLanguages;
   const std::vector<core::SubtitleFolder> folders =
       listSubtitleFolders(dir, fileName.toStdString(), subtitleFolders, onlyVideo);
+  bool newLanguage = false;
   for (core::SubtitleCandidate& c :
        core::findSubtitles(fileName.toStdString(), entries, options, folders)) {
     const std::string name = c.folder.empty() ? c.fileName : c.folder + '/' + c.fileName;
     const QString subPath = dir.filePath(QString::fromStdString(name));
     const QFileInfo file(subPath);
     if (!file.isFile() || !file.isReadable()) continue;
-    result.subtitles.push_back({subPath, std::move(c)});
+    const QString copy = unicodeCopy(subPath, c.languageTag);
+    if (!copy.isEmpty() && c.language.empty()) {
+      c.language = c.languageTag = "bn";
+      newLanguage = true;
+    }
+    result.subtitles.push_back({copy.isEmpty() ? subPath : copy, std::move(c)});
+  }
+  if (newLanguage) {  // findSubtitles() goes by this first
+    const auto rank = [&](const ExternalSubtitle& s) {
+      const auto it =
+          std::find(preferredLanguages.begin(), preferredLanguages.end(), s.info.language);
+      if (it != preferredLanguages.end()) return it - preferredLanguages.begin();
+      return static_cast<std::ptrdiff_t>(preferredLanguages.size()) + !s.info.language.empty();
+    };
+    std::stable_sort(result.subtitles.begin(), result.subtitles.end(),
+                     [&](const auto& a, const auto& b) { return rank(a) < rank(b); });
   }
   return result;
 }

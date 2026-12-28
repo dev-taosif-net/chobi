@@ -18,8 +18,13 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   `Movie.en.srt`, `Movie.en-US.srt`, `Movie.bn.srt`, `Movie.ass`… and never an unrelated file.
   SRT, ASS/SSA and WebVTT, Unicode (Bangla and English), automatic encoding detection. A `Subs`,
   `Subtitles` or `Sub` folder next to the video is searched too.
+- **Two subtitles at once:** a second language at the top of the picture, for example Bangla below and
+  English above, to follow a film while learning the language. Remembered for later videos.
+- **Old Bangla subtitles just work:** files typed in Bijoy (SutonnyMJ), which other players show as
+  `Avgvi †mvbvi evsjv`, are recognized and shown as আমার সোনার বাংলা.
 - **Subtitle delay and size**: correct subtitles that are out of sync, and make them as large as
   you like. The delay is for the current video only; the size is remembered.
+- **Preview over the seek bar:** point at it and see the picture there before you jump.
 - **Chapters:** marks and names on the seek bar, a list in the menu, keys to jump. Any section can be
   repeated.
 - **Clips:** cut a minute out of an hour-long film and share it. Mark the section with L and L, press
@@ -28,6 +33,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   the corner of the screen, and always on top.
 - **Night mode** makes quiet dialogue louder and loud scenes quieter; **volume boost** adds up to
   12 dB for quiet films.
+- **Audio delay** for wireless headphones and speakers whose sound comes late; **frame by frame** with
+  `,` and `.`.
 - **Media keys** on keyboards and headphones, and the desktop's media controls (Windows media panel,
   MPRIS on Linux).
 - Multiple audio tracks with language, codec and channel layout; switching keeps the position.
@@ -36,8 +43,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   "Open With", `chobi file.mkv`) plays in that window, which comes to the front; the position of
   the video it replaces is saved. `chobi --new-window file.mkv` opens a separate window.
 - **Resume where you stopped** (on by default): every video continues from where you left it.
-  A saved position is kept for 7 days after you last watched that video, and is removed as
-  soon as the video file is deleted.
+  A saved position is kept for 7 days after you last watched that video. Rename the video or move it
+  to another folder, and it still continues from there.
 - **Continue watching:** the start screen lists the videos you haven't finished, with progress and
   time left; one click goes on.
 - **Plays the next episode** (on by default): when `Show S01E03.mkv` ends, `Show S01E04.mkv` from
@@ -47,6 +54,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   video starts at 86.
 - **Remembers your audio language:** pick Hindi, English or Bangla once, and later videos start with
   an audio track in that language if they have one.
+- **English and Bangla interface**, in the language of your system or the one you choose.
 - **Updates itself**: a daily check for new releases (signed, can be turned off); the AppImage and
   the Windows installer version install updates with one click.
 - **The screen stays on while a video plays**, and only then: paused or at the end, it may turn off
@@ -80,6 +88,8 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | N, Page Down | Next video in the folder |
 | P, Page Up | Previous video in the folder |
 | Z / X | Subtitles 0.1 s earlier / later |
+| J / K | Sound 0.05 s earlier / later |
+| , / . | Previous / next frame (pauses) |
 | + / − | Subtitles bigger / smaller (= works like +) |
 | O, Ctrl+O | Open a file |
 | Media keys | Play / pause, stop (back to the start), next and previous video; also from other windows |
@@ -98,14 +108,16 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 
 | Option | Default | Effect |
 |---|---|---|
-| Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, **7 days after you last watched it**, or **when the video file is deleted** (checked at every start). "Forget saved positions" clears them all. |
+| Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, or **7 days after you last watched it**. A renamed or moved video keeps its position. "Forget saved positions" clears them all. |
 | Show unfinished videos on the start screen | on | Lists up to 5 of them, newest first. Needs the option above. |
 | Play the next episode automatically | on | At the end of an episode, the next one in the same folder starts after 5 seconds. Only when both names show the same series and consecutive episodes, such as `S01E03`, `1x03`, `Episode 3`, `পর্ব ৩` or `Show - 03`; after the last episode of a season, the next season's first. |
 | Remember volume level for the next video | on | The last volume is restored for the next video and the next session. |
+| Show a preview picture over the seek bar | on | For video files on your computer or network drives, not for streams. |
+| Language | As in the system | English or বাংলা. Changes at once. |
 | Check for updates automatically | on | At most once a day; "Check now" checks immediately. Shown only in builds that can update. |
 
-The language of the audio track you picked last is kept here too (`audio/language`), without an
-option of its own.
+The languages of the audio track and the second subtitle you picked last are kept here too
+(`audio/language`, `subtitles/secondLanguage`), without an option of their own.
 
 Settings live in `~/.config/Chobi/settings.ini` (Windows: `%LOCALAPPDATA%\Chobi\settings.ini`);
 the last subtitle size and night mode are kept there too. Saved positions are in `~/.local/share/Chobi/resume.tsv`
@@ -161,7 +173,9 @@ CI also uploads a portable Windows development build as an artifact on every pus
 
 Chobi একটি হালকা, দ্রুত ভিডিও প্লেয়ার, যা Linux ও Windows-এ চলে। ভিডিওর ফোল্ডারে একই নামের
 সাবটাইটেল (যেমন `Movie.bn.srt`) থাকলে নিজে থেকেই লোড করে, বাংলা লেখা সঠিকভাবে দেখায়, আর একাধিক
-অডিও ট্র্যাকের মধ্যে ভিডিও না থামিয়েই বদলানো যায়। কীবোর্ড শর্টকাট উপরের টেবিলে দেওয়া আছে।
+অডিও ট্র্যাকের মধ্যে ভিডিও না থামিয়েই বদলানো যায়। বিজয়ে (SutonnyMJ) লেখা পুরোনো সাবটাইটেলও ঠিকভাবে
+দেখায়, আর একসঙ্গে দুই ভাষার সাবটাইটেল দেখা যায়। মেনু ও সেটিংস বাংলায় দেখতে **সেটিংস → ভাষা** থেকে
+বাংলা বেছে নিন। কীবোর্ড শর্টকাট উপরের টেবিলে দেওয়া আছে।
 
 ## License
 

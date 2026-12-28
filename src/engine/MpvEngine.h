@@ -7,6 +7,7 @@
 #include <optional>
 
 #include <QByteArray>
+#include <QPointer>
 #include <QStringList>
 
 #include "engine/PlayerEngine.h"
@@ -19,6 +20,7 @@ struct mpv_node;
 namespace chobi {
 
 class ClipWriter;
+class Thumbnailer;
 
 // libmpv-backed engine. All state reaches the UI through observed properties and events
 // (no polling). After construction only the asynchronous, render-thread-safe parts of the
@@ -55,11 +57,14 @@ class MpvEngine final : public PlayerEngine {
   void setVolume(double volume) override;
   void setMuted(bool muted) override;
   void setSpeed(double speed) override;
+  void stepFrame(bool forward) override;
   void selectAudioTrack(std::int64_t id) override;
   void setAudioLanguage(const std::string& language) override;
   void selectSubtitleTrack(std::int64_t id) override;
+  void selectSecondSubtitle(std::int64_t id) override;
   void setSubtitlesVisible(bool visible) override;
   void setSubtitleDelay(double seconds) override;
+  void setAudioDelay(double seconds) override;
   void setSubtitleScale(double scale) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
@@ -73,6 +78,8 @@ class MpvEngine final : public PlayerEngine {
   void saveClip(const std::string& path, double start, double end) override;
   void cancelClip() override;
   void setSubtitleFloor(int percent) override;
+  void setSubtitleCeiling(int percent) override;
+  void requestThumbnail(double seconds, const QSize& box) override;
   double videoAspect() const override { return picture_.aspect; }
   const core::PlaybackState& state() const override { return state_; }
   const std::vector<core::Track>& tracks() const override { return tracks_; }
@@ -97,7 +104,11 @@ class MpvEngine final : public PlayerEngine {
   void attachSubtitles(std::int64_t entryId);
   void placePicture();
   void placeSubtitles();
-  void avoidCommentary(const mpv_event_property& trackList);
+  void askForTracks();
+  void forgetTracks();
+  void setTracks(const mpv_event_property& trackList);
+  void avoidCommentary();
+  void stopThumbnails();
   void applyNightMode();
   void nightModeFailed();
   void startClip(const QByteArray& source);
@@ -122,9 +133,16 @@ class MpvEngine final : public PlayerEngine {
     QString target;
     double start, end;
     std::int64_t entry;  // the file it is a part of
+    // As it was seen and heard at that moment.
+    core::PlaybackState state;
+    std::vector<core::Track> tracks;
   };
   std::optional<ClipOrder> clipOrder_;  // waiting for the path of its file
   std::unique_ptr<ClipWriter> clip_;    // being saved
+  std::string openedSource_;            // of the last open()
+  QPointer<Thumbnailer> thumbnailer_;   // of that file, while somebody looks for a place in it
+  bool thumbnailsFailed_ = false;
+  bool stepping_ = false;  // mpv plays a moment for the next frame: that isn't playback
   QString lastLogError_;
   // Subtitles waiting for their file: keyed by open() serial until mpv tells us the playlist
   // entry id, then by entry id until that entry's file-loaded event.
@@ -133,6 +151,7 @@ class MpvEngine final : public PlayerEngine {
   std::map<std::int64_t, std::vector<core::SubtitleFile>> pendingByEntry_;
   std::int64_t currentEntry_ = -1;
   int subtitleFloor_ = 100;
+  int subtitleCeiling_ = 0;
   QByteArray nightModeFilter_;
   QByteArray subtitlePosition_ = "100.00";  // what mpv has for sub-pos
   std::string audioLanguage_;   // remembered language, see core/AudioChoice.h

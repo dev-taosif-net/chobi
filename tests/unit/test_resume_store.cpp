@@ -81,7 +81,7 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(s.lookup("10:old.mkv", kT0).value_or(-1), 120.5);
     QCOMPARE(s.entries().front().updatedAt, kT0);  // full 7 days from the upgrade
     QVERIFY(s.entries().front().path.empty());     // unknown path: only expiry applies
-    QVERIFY(s.serialize().rfind("chobi-resume 3\n", 0) == 0);
+    QVERIFY(s.serialize().rfind("chobi-resume 4\n", 0) == 0);
   }
 
   void migratesVersion2Files() {
@@ -93,15 +93,63 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(e.updatedAt, kT0 - kDay);
     QCOMPARE(e.path, std::string("/v/a.mkv"));
     QCOMPARE(e.duration, 0.0);
-    QCOMPARE(s.serialize(), "chobi-resume 3\n120.5\t" + std::to_string(kT0 - kDay) +
-                                "\t10:a.mkv\t/v/a.mkv\t0.0\n");
+    QCOMPARE(s.serialize(), "chobi-resume 4\n120.5\t" + std::to_string(kT0 - kDay) +
+                                "\t10:a.mkv\t/v/a.mkv\t0.0\t\n");
+  }
+
+  void migratesVersion3Files() {
+    ResumeStore s;
+    s.parse("chobi-resume 3\n120.5\t" + std::to_string(kT0) + "\t10:a.mkv\t/v/a.mkv\t900.0\n", kT0);
+    QCOMPARE(s.size(), std::size_t{1});
+    QCOMPARE(s.entries().front().duration, 900.0);
+    QVERIFY(s.entries().front().fingerprint.empty());
+  }
+
+  void findsAFileByItsFingerprint() {
+    ResumeStore s;
+    s.record("10:a.mkv", "/v/a.mkv", 600, 3600, kT0, "10-abc");
+    s.record("10:b.mkv", "/v/b.mkv", 700, 3600, kT0, "10-def");
+    s.record("100:c.mkv", "/v/c.mkv", 800, 3600, kT0, "100-abc");
+    s.record("10:old.mkv", "/v/old.mkv", 900, 3600, kT0);
+    QCOMPARE(s.withSize(10).size(), std::size_t{2});
+    QCOMPARE(s.withSize(10).front().key, std::string("10:b.mkv"));  // the newest
+    QVERIFY(s.withSize(1).empty());
+
+    s.record("10:a.mkv", "/v/a.mkv", 650, 3600, kT0 + 1);  // known already
+    QCOMPARE(s.find("10:a.mkv")->fingerprint, std::string("10-abc"));
+
+    ResumeStore t;
+    t.parse(s.serialize(), kT0 + 1);
+    QCOMPARE(t.serialize(), s.serialize());
+
+    s.rename("10:a.mkv", "10:new.mkv", "/w/new.mkv");
+    QVERIFY(!s.find("10:a.mkv"));
+    QCOMPARE(s.lookup("10:new.mkv", kT0 + 1).value_or(-1), 650.0);
+    QCOMPARE(s.find("10:new.mkv")->path, std::string("/w/new.mkv"));
+    QCOMPARE(s.find("10:new.mkv")->updatedAt, kT0 + 1);  // no new 7 days
+    QCOMPARE(s.size(), std::size_t{4});
+    s.rename("gone", "x", "/x");
+    QCOMPARE(s.size(), std::size_t{4});
+  }
+
+  void aLostFileKeepsOnlyItsFingerprint() {
+    ResumeStore s;
+    s.record("10:secret.mkv", "/v/secret.mkv", 600, 3600, kT0, "10-abc");
+    s.record("10:old.mkv", "/v/old.mkv", 600, 3600, kT0);
+    s.detach("10:secret.mkv");
+    s.detach("10:old.mkv");
+    QCOMPARE(s.size(), std::size_t{1});
+    QCOMPARE(s.withSize(10).front().position, 600.0);
+    QVERIFY(s.serialize().find("secret") == std::string::npos);
+    QVERIFY(s.unfinished(kT0).empty());  // nothing to offer
+    QVERIFY(s.pruneExpired(kT0 + 8 * kDay));
   }
 
   void aBadDurationCostsOnlyTheDuration() {
     ResumeStore s;
     const std::string t = std::to_string(kT0);
     for (const char* duration : {"", "abc", "-5", "nan", "inf"}) {
-      s.parse("chobi-resume 3\n50\t" + t + "\tk\t/a\t" + duration + "\n", kT0);
+      s.parse("chobi-resume 4\n50\t" + t + "\tk\t/a\t" + duration + "\t\n", kT0);
       QCOMPARE(s.lookup("k", kT0).value_or(-1), 50.0);
       QCOMPARE(s.entries().front().duration, 0.0);
     }

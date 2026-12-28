@@ -12,6 +12,7 @@ namespace chobi::core {
 
 struct PlaybackState {
   bool loaded = false;  // a file is open and its streams are known
+  bool tracksKnown = false;  // tracks() is about that file, no longer about the one before
   bool paused = false;
   bool muted = false;
   bool eofReached = false;
@@ -24,6 +25,7 @@ struct PlaybackState {
   double speed = 1;
   double subtitleDelay = 0;  // seconds; positive shows subtitles later
   double subtitleScale = 1;  // 1 is the normal size
+  double audioDelay = 0;     // seconds; positive plays the sound later
   double loopStart = -1;     // section played over and over, seconds; negative: not set
   double loopEnd = -1;       // it only repeats once both are set
   bool fillScreen = false;   // cut the picture's edges off instead of showing black bars
@@ -66,13 +68,18 @@ class IPlayerEngine {
   virtual void setVolume(double volume) = 0;
   virtual void setMuted(bool muted) = 0;
   virtual void setSpeed(double speed) = 0;
+  // Shows the next or the previous picture and stays paused there.
+  virtual void stepFrame(bool forward) = 0;
   virtual void selectAudioTrack(std::int64_t id) = 0;
   // Files opened from now on start with an audio track in this language (a core::languageKey)
   // if they have one, never with a commentary because of it. "": each file's own default.
   virtual void setAudioLanguage(const std::string& language) = 0;
-  virtual void selectSubtitleTrack(std::int64_t id) = 0;  // 0 disables subtitles
+  virtual void selectSubtitleTrack(std::int64_t id) = 0;  // 0 disables subtitles, both of them
+  // Another one, shown at the top of the picture. Text only. 0: none. Only for this file.
+  virtual void selectSecondSubtitle(std::int64_t id) = 0;
   virtual void setSubtitlesVisible(bool visible) = 0;
   virtual void setSubtitleDelay(double seconds) = 0;
+  virtual void setAudioDelay(double seconds) = 0;   // kept across files
   virtual void setSubtitleScale(double scale) = 0;  // kept across files
   virtual void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                                const std::string& language) = 0;

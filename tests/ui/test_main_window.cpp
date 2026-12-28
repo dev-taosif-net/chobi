@@ -383,6 +383,86 @@ class MainWindowTest : public QObject {
     QVERIFY(!engine->s.paused);
   }
 
+  void seekHintShowsPictures() {
+    const QString video = dir.filePath("clip.mp4");
+    touch(video);
+    openAndLoad(video, 5532);
+    window->resize(960, 540);
+    auto* slider = window->findChild<chobi::SeekSlider*>();
+    auto* bar = window->findChild<chobi::ControlsBar*>();
+    auto* hint = window->findChild<chobi::SeekHint*>();
+    const auto mouse = [&](QEvent::Type type, double share, Qt::MouseButtons buttons) {
+      const QPointF p(qRound(share * slider->width()), slider->height() / 2.0);
+      const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+      QMouseEvent event(type, p, slider->mapToGlobal(p), button, buttons, Qt::NoModifier);
+      QApplication::sendEvent(slider, &event);
+    };
+    const auto hover = [&](double share) { mouse(QEvent::MouseMove, share, Qt::NoButton); };
+    hover(0.30);
+    QVERIFY(hint->isVisible() && !hint->hasPictureArea());  // music has no pictures
+    const int low = hint->height();
+
+    chobi::core::Track picture;
+    picture.id = 1;
+    picture.selected = true;
+    engine->t = {picture};
+    engine->aspect = 2;
+    emit engine->tracksChanged();
+    emit engine->videoAspectChanged();
+    QVERIFY(hint->hasPictureArea());
+    QCOMPARE(hint->height(), low + 6 + 112);
+    QVERIFY(hint->geometry().bottom() < bar->y());
+    QVERIFY(!engine->thumbnails.empty());
+    QCOMPARE(engine->thumbnailBox, QSize(224, 126) * window->devicePixelRatioF());
+    QVERIFY(hint->picture().isNull());
+    QImage red(224, 112, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    emit engine->thumbnailReady(engine->thumbnails.back(), red);
+    QCOMPARE(hint->picture(), red);
+    const QImage shown = hint->grab().toImage();
+    QCOMPARE(shown.pixelColor(shown.width() / 2, shown.height() / 3), QColor(Qt::red));
+
+    // Again at a place seen before: no work for the engine.
+    hover(0.40);
+    const std::size_t asked = engine->thumbnails.size();
+    hover(0.30);
+    QCOMPARE(engine->thumbnails.size(), asked);
+    // While dragging, the video itself shows where it goes.
+    mouse(QEvent::MouseButtonPress, 0.30, Qt::LeftButton);
+    mouse(QEvent::MouseMove, 0.35, Qt::LeftButton);
+    QVERIFY(hint->isVisible() && !hint->hasPictureArea());
+    mouse(QEvent::MouseButtonRelease, 0.35, Qt::NoButton);
+    hover(0.50);
+    QVERIFY(hint->hasPictureArea());
+    // No room.
+    window->resize(500, 220);
+    hover(0.10);
+    QVERIFY(hint->isVisible() && !hint->hasPictureArea());
+    window->resize(960, 540);
+    hover(0.30);
+    QVERIFY(hint->hasPictureArea());
+
+    // This one has none after all.
+    emit engine->thumbnailReady(1, QImage());
+    QVERIFY(hint->isVisible() && !hint->hasPictureArea());
+    openAndLoad(video, 5532);  // a new chance
+    hover(0.31);
+    QVERIFY(hint->hasPictureArea());
+    AppSettings off = window->settings();
+    off.seekPreview = false;
+    window->applySettings(off);
+    QVERIFY(!hint->hasPictureArea());
+    waitForBackground();
+    QVERIFY(!store->load().seekPreview);
+
+    off.seekPreview = true;
+    window->applySettings(off);
+    window->openLocation("https://example.com/video.mp4");
+    engine->finishLoading(5532);
+    hover(0.32);
+    QVERIFY(hint->isVisible() && !hint->hasPictureArea());
+  }
+
   void seekHintGoesWithTheControls() {
     const QString video = dir.filePath("clip.mp4");
     touch(video);
@@ -1151,6 +1231,136 @@ class MainWindowTest : public QObject {
         QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther;
     QVERIFY(QFile::exists(dir.filePath("resume.tsv")));
     QVERIFY(!(QFile::permissions(dir.filePath("resume.tsv")) & others));
+  }
+
+  // Large enough to be told apart by what is in it.
+  static void writeVideo(const QString& path, char content) {
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QByteArray(200 * 1024, content));
+  }
+  static std::string bigKey(const QString& name) {
+    return chobi::core::ResumeStore::makeKey(name.toStdString(), 200 * 1024);
+  }
+
+  void positionFollowsARenamedVideo() {
+    const QString before = dir.filePath("before.mkv"), other = dir.filePath("other.mkv");
+    writeVideo(before, 'a');
+    writeVideo(other, 'b');  // same size
+    openAndLoad(before, 3600);
+    engine->s.position = 1234;
+    openAndLoad(other, 3600);
+    waitForBackground();
+    QCOMPARE(engine->opened.back().start, 0.0);
+
+    // To another folder and name, which nothing but opening it can find out.
+    QDir(dir.path()).mkpath("elsewhere");
+    const QString after = dir.filePath("elsewhere/after.mkv");
+    QVERIFY(QFile::rename(before, after));
+    QCOMPARE(resume->pruneDeletedVideos(), 1);
+    QVERIFY(!resume->lookup(bigKey("before.mkv")));
+    QVERIFY(resume->unfinished().empty());
+    openAndLoad(after, 3600);
+    QCOMPARE(engine->opened.back().start, 1234.0);
+    QCOMPARE(resume->lookup(bigKey("after.mkv")).value_or(-1), 1234.0);
+
+    // In the same folder: still on the list of unfinished videos.
+    engine->s.position = 1300;
+    window->openLocation(other);
+    waitForBackground();
+    QVERIFY(QFile::rename(after, dir.filePath("elsewhere/final.mkv")));
+    QCOMPARE(resume->pruneDeletedVideos(), 1);
+    QCOMPARE(resume->lookup(bigKey("final.mkv")).value_or(-1), 1300.0);
+    QCOMPARE(resume->unfinished().size(), std::size_t{1});
+    QCOMPARE(resume->unfinished().front().path, dir.filePath("elsewhere/final.mkv").toStdString());
+  }
+
+  void aCopyDoesNotTakeThePositionAway() {
+    writeVideo(dir.filePath("one.mkv"), 'c');
+    resume->record(bigKey("one.mkv"), dir.filePath("one.mkv"), 700, 3600);
+    QVERIFY(QFile::copy(dir.filePath("one.mkv"), dir.filePath("two.mkv")));
+    openAndLoad(dir.filePath("two.mkv"), 3600);
+    QCOMPARE(engine->opened.back().start, 700.0);
+    QCOMPARE(resume->lookup(bigKey("one.mkv")).value_or(-1), 700.0);
+    QVERIFY(!resume->lookup(bigKey("two.mkv")));
+  }
+
+  void subtitlesInBijoyBecomeReadable() {
+    const auto write = [&](const char* name, const char* text) {
+      QFile f(dir.filePath(name));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("1\n00:00:01,000 --> 00:00:04,000\n");
+      f.write(text);
+    };
+    const auto read = [](const std::string& path) {
+      QFile f(QString::fromStdString(path));
+      return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const QString bangla = QString::fromUtf8(u8"আমার সোনার বাংলা");
+    QDir(dir.path()).mkpath("bijoy");
+    touch(dir.filePath("bijoy/Film.mkv"));
+    write("bijoy/Film.srt", u8"Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm\n");
+    write("bijoy/Film.en.srt", "I love you\n");
+    openAndLoad(dir.filePath("bijoy/Film.mkv"));
+    const auto& subtitles = engine->opened.back().subtitles;
+    QCOMPARE(subtitles.size(), std::size_t{2});
+    QCOMPARE(subtitles[0].language, std::string("bn"));  // now known, and what the user prefers
+    QVERIFY(subtitles[0].select && !subtitles[1].select);
+    QCOMPARE(subtitles[0].title, std::string("Film.srt"));
+    QVERIFY(read(subtitles[0].path).contains(bangla));
+    QCOMPARE(subtitles[1].path, dir.filePath("bijoy/Film.en.srt").toStdString());  // as it is
+
+    write("late.srt", u8"Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm\n");
+    drop(window, {QUrl::fromLocalFile(dir.filePath("late.srt"))});
+    QTRY_COMPARE(engine->addedSubtitles.size(), std::size_t{1});
+    QVERIFY(read(engine->addedSubtitles[0].path).contains(bangla));
+    QCOMPARE(engine->addedSubtitles[0].title, std::string("late.srt"));
+    QCOMPARE(engine->addedSubtitles[0].language, std::string("bn"));
+  }
+
+  void secondSubtitleLanguageIsRemembered() {
+    using chobi::core::Track;
+    const auto subtitle = [](std::int64_t id, const char* language, bool selected) {
+      Track t;
+      t.id = id;
+      t.type = chobi::core::TrackType::Subtitle;
+      t.language = language;
+      t.selected = selected;
+      return t;
+    };
+    AppSettings settings;
+    settings.secondSubtitleLanguage = "bn";
+    createWindow(settings);
+    touch(dir.filePath("second.mkv"));
+    engine->t = {subtitle(1, "eng", true), subtitle(2, "ben", false)};
+    openAndLoad(dir.filePath("second.mkv"));
+    QVERIFY(engine->t[1].secondary);
+    AppSettings dialog = window->settings();
+    dialog.secondSubtitleLanguage.clear();  // from before the choice was made
+    window->applySettings(dialog);
+    QCOMPARE(window->settings().secondSubtitleLanguage, QStringLiteral("bn"));
+    store->saveSecondSubtitleLanguage("hi");
+    QCOMPARE(store->load().secondSubtitleLanguage, QStringLiteral("hi"));
+  }
+
+  void frameAndAudioDelayKeysRepeat() {
+    const QString video = dir.filePath("frames.mkv");
+    touch(video);
+    chobi::core::Track picture;
+    picture.id = 1;
+    picture.selected = true;
+    engine->t = {picture, audio(1, "en")};
+    openAndLoad(video);
+    engine->setPaused(true);
+    QTest::keyClick(window, Qt::Key_Period);
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_Comma, Qt::NoModifier, ",", true);
+    QApplication::sendEvent(window, &held);
+    QCOMPARE(engine->steps, (std::vector<int>{1, -1}));
+    QTest::keyClick(window, Qt::Key_K);
+    QTest::keyClick(window, Qt::Key_K);
+    QTest::keyClick(window, Qt::Key_J);
+    QCOMPARE(engine->s.audioDelay, 0.05);
+    QCOMPARE(window->osdText(), QStringLiteral("Audio 0.05 s later"));
   }
 
   void unpluggedDriveIsKept() {

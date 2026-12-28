@@ -24,10 +24,12 @@
 #include "app/Settings.h"
 #include "app/SingleInstance.h"
 #include "app/Theme.h"
+#include "app/UiText.h"
 #include "app/Updater.h"
 #include "app/WakeLock.h"
 #include "app/WarmUp.h"
 #include "core/Language.h"
+#include "core/Text.h"
 #include "engine/MpvEngine.h"
 #include "engine/MpvVideoWidget.h"
 
@@ -172,6 +174,7 @@ int main(int argc, char* argv[]) {
       QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
       QStringLiteral("/settings.ini"));
   const chobi::AppSettings settings = settingsStore->load();
+  chobi::applyUiLanguage(settings.uiLanguage);
 
   chobi::MpvEngine::Options options;
   options.initialVolume = settings.startupVolume();
@@ -186,9 +189,10 @@ int main(int argc, char* argv[]) {
 
   auto engine = std::make_unique<chobi::MpvEngine>(options);
   if (!engine->isValid()) {
-    QMessageBox::critical(nullptr, QStringLiteral("Chobi"),
-                          QStringLiteral("The playback engine could not start.\n\n") +
-                              engine->initError());
+    QMessageBox::critical(
+        nullptr, QStringLiteral("Chobi"),
+        QString::fromStdString(chobi::core::tr("The playback engine could not start.")) +
+            QStringLiteral("\n\n") + engine->initError());
     return 1;
   }
   chobi::bench::mark("engine-ready");

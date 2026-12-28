@@ -13,11 +13,14 @@ namespace {
 constexpr char kResume[] = "playback/resume";
 constexpr char kShowUnfinished[] = "playback/showUnfinished";
 constexpr char kAutoPlayNext[] = "playback/autoPlayNext";
+constexpr char kSeekPreview[] = "playback/seekPreview";
 constexpr char kRememberVolume[] = "audio/rememberVolume";
 constexpr char kVolume[] = "audio/volume";
 constexpr char kAudioLanguage[] = "audio/language";
 constexpr char kNightMode[] = "audio/nightMode";
 constexpr char kSubtitleScale[] = "subtitles/scale";
+constexpr char kSecondLanguage[] = "subtitles/secondLanguage";
+constexpr char kUiLanguage[] = "ui/language";
 constexpr char kCheckForUpdates[] = "updates/autoCheck";
 constexpr char kLastUpdateCheck[] = "updates/lastCheck";
 
@@ -34,12 +37,17 @@ AppSettings SettingsStore::load() const {
   s.resumePlayback = ini.value(kResume, s.resumePlayback).toBool();
   s.showUnfinished = ini.value(kShowUnfinished, s.showUnfinished).toBool();
   s.autoPlayNext = ini.value(kAutoPlayNext, s.autoPlayNext).toBool();
+  s.seekPreview = ini.value(kSeekPreview, s.seekPreview).toBool();
   s.rememberVolume = ini.value(kRememberVolume, s.rememberVolume).toBool();
   bool ok = false;
   const double volume = ini.value(kVolume, s.volume).toDouble(&ok);
   if (ok) s.volume = core::clampVolume(volume);
-  s.audioLanguage = QString::fromStdString(
-      core::languageKey(ini.value(kAudioLanguage).toString().toStdString()));
+  const auto language = [&ini](const char* key) {
+    return QString::fromStdString(core::languageKey(ini.value(key).toString().toStdString()));
+  };
+  s.audioLanguage = language(kAudioLanguage);
+  s.secondSubtitleLanguage = language(kSecondLanguage);
+  s.uiLanguage = language(kUiLanguage);
   const double scale = ini.value(kSubtitleScale, s.subtitleScale).toDouble(&ok);
   if (ok) s.subtitleScale = core::clampSubtitleScale(scale);
   s.nightMode = ini.value(kNightMode, s.nightMode).toBool();
@@ -54,19 +62,29 @@ void SettingsStore::save(const AppSettings& s) {
   ini.setValue(kResume, s.resumePlayback);
   ini.setValue(kShowUnfinished, s.showUnfinished);
   ini.setValue(kAutoPlayNext, s.autoPlayNext);
+  ini.setValue(kSeekPreview, s.seekPreview);
   ini.setValue(kRememberVolume, s.rememberVolume);
   ini.setValue(kVolume, core::clampVolume(s.volume));
   ini.setValue(kSubtitleScale, core::clampSubtitleScale(s.subtitleScale));
   ini.setValue(kNightMode, s.nightMode);
+  ini.setValue(kUiLanguage, s.uiLanguage);
   ini.setValue(kCheckForUpdates, s.checkForUpdates);
   ini.setValue(kLastUpdateCheck, s.lastUpdateCheck);
   ini.sync();
 }
 
 void SettingsStore::saveAudioLanguage(const QString& language) {
+  saveOne(kAudioLanguage, language);
+}
+
+void SettingsStore::saveSecondSubtitleLanguage(const QString& language) {
+  saveOne(kSecondLanguage, language);
+}
+
+void SettingsStore::saveOne(const char* key, const QString& value) {
   QMutexLocker lock(&mutex_);
   QSettings ini(path_, QSettings::IniFormat);
-  ini.setValue(kAudioLanguage, language);
+  ini.setValue(key, value);
   ini.sync();
 }
 

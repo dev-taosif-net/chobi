@@ -36,10 +36,12 @@ class UpdateBar final : public GlassPanel {
   void resizeEvent(QResizeEvent* event) override;
   void showEvent(QShowEvent* event) override;
   void hideEvent(QHideEvent* event) override;
+  void changeEvent(QEvent* event) override;
 
  private:
   enum class Mode { Available, Downloading, Installed, Error };
   void setMode(Mode mode);
+  void updateTexts();
   void placeChildren();
   int buttonsWidth() const;
   bool oneRow(int width) const;
@@ -47,6 +49,8 @@ class UpdateBar final : public GlassPanel {
 
   Mode mode_ = Mode::Available;
   int percent_ = 0;
+  QString detail_;  // the version, or what went wrong
+  bool installInApp_ = false;
   QRect progress_;  // the line drawn while downloading
   QLabel* label_;
   QPushButton* primary_;    // Update now / Restart now / Try again

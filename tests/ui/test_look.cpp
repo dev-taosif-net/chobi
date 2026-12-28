@@ -5,8 +5,12 @@
 #include <QtTest>
 
 #include <QCheckBox>
+#include <QFontDatabase>
+#include <QGlyphRun>
 #include <QLabel>
 #include <QPushButton>
+#include <QRawFont>
+#include <QTextLayout>
 #include <QToolButton>
 
 #include <algorithm>
@@ -16,13 +20,15 @@
 #include "app/ControlsBar.h"
 #include "app/GlassMenu.h"
 #include "app/MainWindow.h"
+#include "app/NextEpisodeBar.h"
 #include "app/SeekHint.h"
 #include "app/SeekSlider.h"
-#include "app/NextEpisodeBar.h"
 #include "app/SettingsDialog.h"
 #include "app/Theme.h"
 #include "app/TitleBar.h"
+#include "app/UiText.h"
 #include "app/UpdateBar.h"
+#include "core/Text.h"
 #include "engine/IVideoSurface.h"
 
 #ifdef Q_OS_WIN
@@ -141,6 +147,7 @@ class LookTest : public QObject {
   }
 
   void cleanup() {
+    chobi::applyUiLanguage("en");
     delete window;
     window = nullptr;
     delete engine;
@@ -459,7 +466,7 @@ class LookTest : public QObject {
     QTest::mousePress(audio, Qt::LeftButton);
     auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 5);  // two tracks, a line, volume boost, night mode
+    QCOMPARE(menu->actions().size(), 6);  // two tracks, a line, delay, volume boost, night mode
     const int barTop = audio->parentWidget()->mapToGlobal(QPoint(0, 0)).y();
     QVERIFY(menu->geometry().bottom() < barTop);
     menu->actions().at(1)->trigger();
@@ -544,8 +551,17 @@ class LookTest : public QObject {
     };
     GlassMenu* menu = open();
     QVERIFY(menu);
-    auto* boost = menu->findChild<chobi::MenuStepper*>();
-    QVERIFY(boost && boost->isEnabled());
+    const auto rows = menu->findChildren<chobi::MenuStepper*>();
+    QCOMPARE(rows.size(), 2);
+    chobi::MenuStepper *delay = rows[0], *boost = rows[1];
+    QCOMPARE(delay->value(), QStringLiteral("Normal"));
+    QCOMPARE(layoutProblem(delay), QString());
+    while (!delay->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(delay, Qt::Key_Right);
+    QCOMPARE(delay->value(), QStringLiteral("0.05 s later"));
+    QTest::keyClick(delay, Qt::Key_Return);
+    QCOMPARE(engine->s.audioDelay, 0.0);
+    QVERIFY(boost->isEnabled());
     QCOMPARE(boost->value(), QStringLiteral("+9 dB"));
     QCOMPARE(layoutProblem(boost), QString());
     while (!boost->hasFocus()) QTest::keyClick(menu, Qt::Key_Down);
@@ -574,8 +590,9 @@ class LookTest : public QObject {
     engine->t.clear();  // nothing to choose from, but the rest is for every video
     menu = open();
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 4);
-    QVERIFY(menu->findChild<chobi::MenuStepper*>()->isEnabled());
+    QCOMPARE(menu->actions().size(), 5);
+    QVERIFY(!menu->findChildren<chobi::MenuStepper*>()[0]->isEnabled());  // no sound to delay
+    QVERIFY(menu->findChildren<chobi::MenuStepper*>()[1]->isEnabled());
     menu->close();
   }
 
@@ -587,7 +604,7 @@ class LookTest : public QObject {
     const auto texts = [menu] {
       QStringList out;
       for (QAction* a : menu->actions()) out << a->text().remove(QChar(0x00D7));
-      return out;
+      return out.mid(0, out.indexOf(QString()));  // up to the line
     };
     QCOMPARE(texts(), (QStringList{"0.5", "0.75", "1\t\\", "1.25\t[", "1.5", "1.75\t]", "2"}));
     engine->setSpeed(0.75);
@@ -596,7 +613,124 @@ class LookTest : public QObject {
     engine->setSpeed(2);  // no faster one
     emit menu->aboutToShow();
     QCOMPARE(texts().last(), QStringLiteral("2"));
+    QVERIFY(!menu->actions().last()->isEnabled());  // no video
     menu->close();
+
+    chobi::core::Track video = track(1, chobi::core::TrackType::Video, "", true);
+    engine->t = {video};
+    engine->s.paused = true;
+    engine->finishLoading(100);
+    emit menu->aboutToShow();
+    QCOMPARE(menu->actions().last()->text(), QStringLiteral("Previous frame\t,"));
+    menu->actions().last()->trigger();
+    menu->actions().at(menu->actions().size() - 2)->trigger();
+    QCOMPARE(engine->steps, (std::vector<int>{-1, 1}));
+  }
+
+  void secondSubtitleMenu() {
+    using chobi::core::TrackType;
+    play();
+    const auto entry = [this] {
+      QTest::qWait(120);
+      openSubtitleMenu();
+      auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+      QAction* found = nullptr;
+      for (QAction* a : menu->actions()) {
+        if (a->text().startsWith("Second subtitle")) found = a;
+      }
+      menu->close();
+      return found;
+    };
+    QVERIFY(!entry());  // there is only one
+    engine->t.push_back(track(2, TrackType::Subtitle, "eng", false));
+    engine->t.push_back(track(3, TrackType::Subtitle, "fre", false));
+    engine->t.back().codec = "hdmv_pgs_subtitle";
+    QAction* second = entry();
+    QVERIFY(second && second->isEnabled());
+    QMenu* menu = second->menu();
+    emit menu->aboutToShow();
+    QCOMPARE(menu->actions().size(), 2);  // Off and English: neither the first one nor pictures
+    QVERIFY(menu->actions()[0]->isChecked());
+    menu->actions()[1]->trigger();
+    QVERIFY(engine->t[3].secondary);
+    QCOMPARE(window->osdText(), QStringLiteral("Second subtitle: English · AAC"));
+    QCOMPARE(window->settings().secondSubtitleLanguage, QStringLiteral("en"));
+    second = entry();
+    QCOMPARE(second->text(), QStringLiteral("Second subtitle\tEnglish"));
+    emit menu->aboutToShow();
+    QVERIFY(menu->actions()[1]->isChecked());
+    menu->actions()[0]->trigger();
+    QVERIFY(!engine->t[3].secondary);
+    engine->setSubtitlesVisible(false);
+    QVERIFY(!entry()->isEnabled());
+  }
+
+  void banglaInterface() {
+    const QString settings = QString::fromUtf8(u8"সেটিংস"), cancel = QString::fromUtf8(u8"বাতিল");
+    play();
+    UpdateBar update;
+    update.showAvailable("1.2.3", true);
+    update.resize(900, 56);
+    QVERIFY(button(QStringLiteral("Settings")));
+    // Chosen in the dialog.
+    QTimer::singleShot(200, this, [&] {
+      auto* dialog = window->findChild<chobi::SettingsDialog*>();
+      QVERIFY(dialog);
+      auto* language = dialog->findChild<QPushButton*>("language");
+      QCOMPARE(language->text(), QStringLiteral("As in the system"));
+      QTimer::singleShot(100, this, [&] {
+        auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        QCOMPARE(menu->actions().size(), 3);
+        QVERIFY(menu->actions()[0]->isChecked());
+        menu->setActiveAction(menu->actions()[2]);
+        QTest::keyClick(menu, Qt::Key_Return);
+      });
+      language->click();
+      QCOMPARE(language->text(), QString::fromUtf8(u8"বাংলা"));
+      dialog->findChild<QPushButton*>("ok")->click();
+    });
+    window->openSettings();
+    QCOMPARE(window->settings().uiLanguage, QStringLiteral("bn"));
+
+    QTRY_VERIFY(button(settings) && !button(QStringLiteral("Settings")));
+    QCOMPARE(update.text(), QString::fromUtf8(u8"Chobi 1.2.3 এসেছে।"));
+    window->showMessage(chobi::core::tr("Muted"));
+    QCOMPARE(window->osdText(), QString::fromUtf8(u8"শব্দ বন্ধ"));
+    NextEpisodeBar next;
+    next.start("Show S01E02");
+    // In the font that comes with Chobi, whatever the system has.
+    QTextLayout bangla(settings, chobi::theme::font(14));
+    bangla.beginLayout();
+    bangla.createLine();
+    bangla.endLayout();
+    QStringList fonts;
+    for (const QGlyphRun& run : bangla.glyphRuns()) fonts << run.rawFont().familyName();
+    QVERIFY2(!fonts.isEmpty() && fonts.filter("Anek Bangla").size() == fonts.size(),
+             qPrintable(fonts.join(", ") + " of " +
+                        QFontDatabase::families().filter("Anek").join(", ")));
+    // From less than the smallest window gives it: another font may need more.
+    for (int width = 300; width <= 1400; width += 19) {
+      update.resize(width, update.preferredHeight(width));
+      next.resize(next.preferredSize(width));
+      for (const QWidget* bar : {static_cast<QWidget*>(&update), static_cast<QWidget*>(&next)}) {
+        const QString problem = layoutProblem(bar);
+        QVERIFY2(problem.isEmpty(),
+                 qPrintable(QStringLiteral("%1 px: %2").arg(width).arg(problem)));
+      }
+    }
+    withContextMenu([&](GlassMenu* menu) {
+      QStringList texts;
+      for (QAction* a : menu->actions()) texts << a->text();
+      QVERIFY2(texts.contains(QString::fromUtf8(u8"অডিও\tবাংলা")), qPrintable(texts.join('|')));
+      QVERIFY(texts.contains(QString::fromUtf8(u8"স্ক্রিনশট\tC")));  // the shortcut stays
+    });
+
+    AppSettings english = window->settings();
+    english.uiLanguage = "en";
+    window->applySettings(english);
+    QTRY_VERIFY(button(QStringLiteral("Settings")) && !button(settings));
+    QCOMPARE(update.text(), QStringLiteral("Chobi 1.2.3 is available."));
   }
 
   void subtitleMenuWithoutSubtitlesHasNothingToAdjust() {

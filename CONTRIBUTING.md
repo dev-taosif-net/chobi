@@ -19,6 +19,20 @@ cmake --build build && ctest --test-dir build --output-on-failure
 The integration tests generate their own media with ffmpeg; nothing binary is committed.
 A sanitizer build is available with `-DCHOBI_SANITIZE=ON` (CI runs it too).
 
+## The golden rule: every feature is properly tested
+
+No feature or fix is done until it is tested:
+
+- **It comes with automated tests**, in the same pull request: unit tests for rules in `src/core/`,
+  UI tests for what the user sees and presses, integration tests with the real libmpv for playback.
+- **Not only the good case:** also wrong input, limits, switching videos in the middle of it, and the
+  feature turned off. A bug fix has a test that fails without the fix.
+- **The whole suite passes**, also with `-DCHOBI_SANITIZE=ON`. A test that fails only sometimes is a
+  bug to be found, not a test to be run again.
+- **What a test can't see is tried by hand** and is in the checklist in
+  [docs/testing.md](docs/testing.md). Say openly in the pull request what you could not test, such
+  as another platform.
+
 ## Code layout and rules
 
 - `src/core/`: pure C++17, **no Qt, no libmpv**. Every behavior rule (key map, seeking and volume

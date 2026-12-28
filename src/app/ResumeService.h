@@ -17,7 +17,8 @@ namespace chobi {
 
 // Thread-safe, file-backed wrapper around core::ResumeStore. Called from worker threads only,
 // so the UI thread never touches the resume file. Saved positions are removed when they are
-// older than 7 days (core::ResumeStore::kRetentionSeconds) or when the video was deleted.
+// older than 7 days (core::ResumeStore::kRetentionSeconds). A video that was renamed or moved is
+// recognized by its fingerprint.
 class ResumeService {
  public:
   using Clock = std::function<std::int64_t()>;  // Unix seconds; injectable for tests
@@ -25,6 +26,10 @@ class ResumeService {
   explicit ResumeService(QString filePath, Clock clock = {});
 
   std::optional<double> lookup(const std::string& key);
+  // For a video without a saved position: the one it had under another name, which is its own from
+  // now on (or a copy of it, if that file is still there). Reads a little of the video if there is
+  // one of the same size to compare it with.
+  std::optional<double> adopt(const std::string& key, const QString& path);
   void record(const std::string& key, const QString& videoPath, double position,
               double duration);
   void forget(const std::string& key);
@@ -34,10 +39,15 @@ class ResumeService {
   // Whether the file at `path` is gone or is no longer the one the key was made for.
   static bool isDeletedOrReplaced(const std::string& key, const QString& path);
 
-  // Drops positions whose video file was deleted or replaced by a different file. Entries
+  // The size and a hash of the first and last part, "" if it is too small to tell files apart.
+  static std::string fingerprintOf(const QString& path);
+
+  // Looks after positions whose video file is gone or was replaced by a different file. If the file
+  // only has another name in the same folder, the position goes along; else only the fingerprint
+  // stays, or nothing without one. Entries
   // whose whole folder is missing (unplugged drive, offline share) are kept; the 7-day expiry
   // removes them if they never come back. Stats files without holding the lock. Returns the
-  // number of entries removed.
+  // number of entries changed.
   int pruneDeletedVideos();
   void stopPruning() { stopPruning_ = true; }  // thread-safe; quitting shouldn't wait for it
 

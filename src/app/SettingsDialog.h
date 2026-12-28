@@ -6,6 +6,7 @@
 #include "app/Settings.h"
 
 class QCheckBox;
+class QPushButton;
 
 namespace chobi {
 
@@ -32,11 +33,17 @@ class SettingsDialog final : public QDialog {
   void mousePressEvent(QMouseEvent* event) override;
 
  private:
+  QWidget* makeLanguageRow();
+  void chooseLanguage(const QString& language);
+
   QCheckBox* resume_;
   QCheckBox* showUnfinished_;
   QCheckBox* autoPlayNext_;
   QCheckBox* rememberVolume_;
+  QCheckBox* seekPreview_;
   QCheckBox* checkForUpdates_;
+  QPushButton* languageButton_;
+  QString language_;  // AppSettings::uiLanguage
 };
 
 }  // namespace chobi
