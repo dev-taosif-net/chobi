@@ -15,10 +15,13 @@ function(chobi_add_test name)
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t awake audio_choice chapter episodes language subtitle_finder keymap mini_player now_playing
-          picture_fit playback_controller resume_store screenshot_name time_format track_label version)
+foreach(t awake audio_choice bijoy chapter episodes language subtitle_choice subtitle_finder keymap
+          mini_player now_playing picture_fit playback_controller resume_store screenshot_name text
+          time_format track_label version)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
+# It looks through the code for text without a translation.
+target_compile_definitions(test_text PRIVATE CHOBI_SOURCE_DIR="${PROJECT_SOURCE_DIR}/src")
 
 # UI test: real MainWindow, fake engine, offscreen platform.
 chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h

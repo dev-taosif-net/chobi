@@ -15,7 +15,7 @@ namespace chobi {
 class ResumeService;
 
 struct ExternalSubtitle {
-  QString path;
+  QString path;  // to open; maybe a copy, see BijoySubtitles.h
   core::SubtitleCandidate info;
 };
 

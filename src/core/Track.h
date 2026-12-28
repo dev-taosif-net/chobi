@@ -24,6 +24,7 @@ struct Track {
   bool forced = false;
   bool external = false;
   bool selected = false;
+  bool secondary = false;  // subtitles only: shown along with the selected one
   bool hearingImpaired = false;
   bool albumArt = false;  // video only: a cover picture, not a film
 };
@@ -33,6 +34,13 @@ inline bool showsVideo(const std::vector<Track>& tracks) {
   return std::any_of(tracks.begin(), tracks.end(), [](const Track& t) {
     return t.type == TrackType::Video && t.selected && !t.albumArt;
   });
+}
+
+// Subtitles that are pictures, not text.
+inline bool isPictureSubtitle(const Track& t) {
+  return t.type == TrackType::Subtitle &&
+         (t.codec == "hdmv_pgs_subtitle" || t.codec == "dvd_subtitle" ||
+          t.codec == "dvb_subtitle" || t.codec == "xsub");
 }
 
 }  // namespace chobi::core

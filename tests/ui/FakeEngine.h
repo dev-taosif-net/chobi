@@ -20,8 +20,13 @@ class FakeEngine final : public chobi::PlayerEngine {
   chobi::core::PlaybackState s;
   std::vector<chobi::core::Track> t;
   std::vector<Opened> opened;
+  std::vector<chobi::core::SubtitleFile> addedSubtitles;
   std::vector<double> seeks;
+  std::vector<int> steps;          // frames: 1 or -1
+  std::vector<double> thumbnails;  // answer with emit thumbnailReady()
+  QSize thumbnailBox;
   int subtitleFloor = 100;
+  int subtitleCeiling = 0;
   double aspect = 0;
   std::string audioLanguage;
   std::vector<chobi::core::Chapter> c;
@@ -42,7 +47,7 @@ class FakeEngine final : public chobi::PlayerEngine {
     setZoom(1);
   }
   void stop() override {
-    s.loaded = false;
+    s.loaded = s.tracksKnown = false;
     emit fileEnded();
   }
   void setPaused(bool p) override {
@@ -67,6 +72,11 @@ class FakeEngine final : public chobi::PlayerEngine {
     s.speed = v;
     emit speedChanged(v);
   }
+  void stepFrame(bool forward) override { steps.push_back(forward ? 1 : -1); }
+  void setAudioDelay(double v) override {
+    s.audioDelay = v;
+    emit audioDelayChanged(v);
+  }
   void selectAudioTrack(std::int64_t id) override {
     for (auto& x : t) {
       if (x.type == chobi::core::TrackType::Audio) x.selected = x.id == id;
@@ -77,6 +87,12 @@ class FakeEngine final : public chobi::PlayerEngine {
   void selectSubtitleTrack(std::int64_t id) override {
     for (auto& x : t) {
       if (x.type == chobi::core::TrackType::Subtitle) x.selected = x.id == id;
+    }
+    emit tracksChanged();
+  }
+  void selectSecondSubtitle(std::int64_t id) override {
+    for (auto& x : t) {
+      if (x.type == chobi::core::TrackType::Subtitle) x.secondary = x.id == id;
     }
     emit tracksChanged();
   }
@@ -92,7 +108,10 @@ class FakeEngine final : public chobi::PlayerEngine {
     s.subtitleScale = v;
     emit subtitleScaleChanged(v);
   }
-  void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
+  void addSubtitleFile(const std::string& path, bool select, const std::string& title,
+                       const std::string& language) override {
+    addedSubtitles.push_back({path, title, language, select});
+  }
   void setLoop(double start, double end) override {
     s.loopStart = start;
     s.loopEnd = end;
@@ -118,12 +137,17 @@ class FakeEngine final : public chobi::PlayerEngine {
     s.nightMode = v;
     emit nightModeChanged(v);
   }
+  void requestThumbnail(double seconds, const QSize& box) override {
+    thumbnails.push_back(seconds);
+    thumbnailBox = box;
+  }
   void takeScreenshot(const std::string& path) override { screenshots.push_back(path); }
   void saveClip(const std::string& path, double start, double end) override {
     clips.push_back({path, start, end});
   }
   void cancelClip() override { ++cancelledClips; }
   void setSubtitleFloor(int percent) override { subtitleFloor = percent; }
+  void setSubtitleCeiling(int percent) override { subtitleCeiling = percent; }
   double videoAspect() const override { return aspect; }
   const chobi::core::PlaybackState& state() const override { return s; }
   const std::vector<chobi::core::Track>& tracks() const override { return t; }
@@ -131,10 +155,11 @@ class FakeEngine final : public chobi::PlayerEngine {
 
   // Test helper: pretend the last opened file finished loading.
   void finishLoading(double duration) {
-    s.loaded = true;
+    s.loaded = s.tracksKnown = true;
     s.duration = duration;
     s.position = 0;
     emit durationChanged(duration);
     emit fileLoaded();
+    emit tracksChanged();
   }
 };

@@ -61,7 +61,10 @@
   folder with the video's name inside that one.
 - Subtitles named only by their language (`English.srt`) are used when the folder holds a single
   video, or when they are in a folder with the video's name.
-- Bijoy/SutonnyMJ "ASCII" Bangla subtitles are not Unicode and render as Latin gibberish.
+- Bijoy/SutonnyMJ "ASCII" Bangla is converted in subtitle files (SRT, WebVTT, ASS/SSA), not in tracks
+  inside a video. A file with only a few words of it may not be recognized.
+- The second subtitle is shown at the top, without the styles of an ASS/SSA file. Picture subtitles
+  (Blu-ray PGS, DVD) can't be second.
 - Language tags in filenames must be ISO 639-1/639-2 codes or common English names
   (`Movie.en.srt`, `Movie.ben.srt`, `Movie.Bangla.srt`). Other tags are deliberately rejected so an
   unrelated file is never picked.
@@ -76,6 +79,8 @@
 
 - Volume boost without night mode can distort loud scenes.
 - Night mode also raises background noise in quiet scenes.
+- Chobi can't measure how late wireless headphones are: set the audio delay by ear. It is forgotten
+  when Chobi closes.
 
 ## Chapters and repeating a section
 
@@ -87,6 +92,10 @@
 
 - On Wayland, programs can't keep themselves on top or choose their place. Always on top isn't
   available there, and the mini player opens where the desktop puts it.
+- The preview over the seek bar shows the last keyframe before that place, which can be some seconds
+  earlier in videos with few keyframes. HDR videos look pale in it. Streams and files with an unusual
+  extension have none, nor does a window too small for it.
+- Going back a frame takes a moment: mpv decodes from the keyframe before.
 - Screenshots have the video's own size, without fill screen or zoom.
 - Zoom always goes to the middle of the picture.
 
@@ -134,8 +143,11 @@
 ## Resume positions
 
 - Saved positions last 7 days after the video was last watched, then they are removed.
-- Deleted videos are detected at the next start: moving or renaming a video looks the same as
-  deleting it, so its position is forgotten too.
+- A renamed or moved video is recognized by its size and a part of its content. Files under 64 KiB
+  aren't, nor are videos last watched with 0.7.2 or older until they are played again.
+- A deleted video looks the same as a moved one, so its position (without its name or place) is kept
+  until the 7 days are over, or until "Forget saved positions".
+- A video moved to another folder leaves "Continue watching" until you open it there.
 - The start screen lists only videos that are there right now. One on an unplugged drive shows up
   again the next time Chobi starts with the drive connected.
 - Videos last watched with 0.6 or older show no progress until they are played again: their length

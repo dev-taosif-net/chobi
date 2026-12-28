@@ -6,6 +6,27 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **Preview over the seek bar.** Point at it and see the picture there before you jump. Settings can
+  turn it off.
+- **Chobi in Bangla.** Menus, settings and messages follow the system's language; Settings → Language
+  chooses between English and Bangla.
+- **Old Bangla subtitles.** Files typed in Bijoy (SutonnyMJ) are recognized and shown as proper Bangla
+  instead of Latin gibberish. The file itself is not changed.
+- **Two subtitles at once.** Subtitles → Second subtitle shows another language at the top of the
+  picture. Chobi remembers it for later videos, and clips have both.
+- **Audio delay (J and K)** for wireless headphones and speakers whose sound comes late, in steps of
+  0.05 s, also in the Audio menu. It stays until Chobi is closed.
+- **Frame by frame** with `,` and `.`, also in the Speed menu.
+
+### Changed
+- **A renamed or moved video keeps its position**, and stays in "Continue watching" when it is renamed
+  within its folder.
+
+### Fixed
+- **A clip always has the audio track and subtitles of the moment you press V**, also right after
+  choosing others.
+
 ## [0.7.2] - 2026-12-26
 
 ### Changed

@@ -21,15 +21,18 @@ class ClipWriter final : public QThread {
   Q_OBJECT
 
  public:
+  struct Subtitle {
+    std::int64_t track = 0;  // one in the source; 0: none
+    QByteArray file;         // instead of that: one from this file,
+    int stream = 0;          // see core::Track::streamIndex
+  };
   struct Request {
     QByteArray source;  // path or URL
     bool selfContained = true;  // the source may not make mpv open other files
     QString target;     // overwritten
     double start = 0, end = 0;  // seconds
     std::int64_t audioTrack = 0;     // 0: no sound
-    std::int64_t subtitleTrack = 0;  // one in the source; 0: none
-    QByteArray subtitleFile;         // instead of that: one from this file,
-    int subtitleStream = 0;          // see core::Track::streamIndex
+    Subtitle subtitle, secondSubtitle;  // the second one at the top
     double subtitleDelay = 0;
     double subtitleScale = 1;
     QByteArray fontsDir, subtitleFont;  // as in MpvEngine::Options
@@ -55,7 +58,7 @@ class ClipWriter final : public QThread {
   enum class Outcome { Encoded, Failed, NoSoundThere };
   Outcome encode(mpv_handle* mpv, bool sound);
   bool isComplete();
-  bool addSubtitles(mpv_handle* mpv) const;
+  bool addSubtitles(mpv_handle* mpv, const Subtitle& subtitle, const char* selection) const;
   mpv_handle* create();
   void destroy(mpv_handle* mpv);
 

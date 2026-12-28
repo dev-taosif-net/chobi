@@ -611,6 +611,189 @@ class MpvEngineTest : public QObject {
     QVERIFY(tracksOf(engine->tracks(), TrackType::Subtitle).empty());
   }
 
+  void twoSubtitlesAtOnce() {
+    REQUIRE_FIXTURE("two_subs.mkv");
+    QVERIFY(load(fixture("two_subs.mkv")));  // English, then Bangla, which is preferred here
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) != nullptr);
+    QCOMPARE(selectedOf(engine->tracks(), TrackType::Subtitle)->id, 2);
+    QTRY_VERIFY(engine->state().tracksKnown);
+    const auto second = [&]() -> std::int64_t {
+      for (const Track* t : tracksOf(engine->tracks(), TrackType::Subtitle)) {
+        if (t->secondary) return t->selected ? -1 : t->id;
+      }
+      return 0;
+    };
+    const auto mpvHas = [&](const char* sid, const char* secondary) {
+      QTest::qWait(150);  // also for a late report, which must not change anything
+      char* a = mpv_get_property_string(engine->handle(), "sid");
+      char* b = mpv_get_property_string(engine->handle(), "secondary-sid");
+      const bool same = QByteArray(a) == sid && QByteArray(b) == secondary;
+      mpv_free(a);
+      mpv_free(b);
+      return same;
+    };
+    QTRY_VERIFY(engine->state().position > 0);  // or the seek waits for the start only
+    engine->setPaused(true);
+    QVERIFY(seekAndWait(2));
+    const QImage one = picture(true);
+    engine->selectSecondSubtitle(1);
+    QCOMPARE(second(), 1);
+    QVERIFY(mpvHas("2", "1"));
+    QCOMPARE(second(), 1);
+    const QImage two = picture(true);
+    const QRect top(0, 0, 320, 60), bottom(0, 120, 320, 60);
+    QVERIFY(two.copy(top) != one.copy(top));
+    QCOMPARE(two.copy(bottom), one.copy(bottom));
+    engine->setSubtitleCeiling(20);
+    QTest::qWait(150);
+    const QImage lower = picture(true);
+    QVERIFY(lower.copy(0, 0, 320, 20) == one.copy(0, 0, 320, 20));  // below what covers it
+    QVERIFY(lower.copy(0, 20, 320, 80) != one.copy(0, 20, 320, 80));
+
+    engine->setSubtitlesVisible(false);
+    QTRY_COMPARE(mpvValue("secondary-sub-visibility"), -1.0);  // a flag, no number
+    int visible = 1;
+    QTRY_VERIFY(mpv_get_property(engine->handle(), "secondary-sub-visibility", MPV_FORMAT_FLAG,
+                                 &visible) >= 0 &&
+                !visible);
+    engine->setSubtitlesVisible(true);
+
+    engine->selectSecondSubtitle(2);  // the first one: not twice
+    QCOMPARE(second(), 1);
+    engine->selectSubtitleTrack(1);  // the second one becomes the first
+    QCOMPARE(second(), 0);
+    QVERIFY(mpvHas("1", "no"));
+    engine->selectSecondSubtitle(2);
+    QVERIFY(mpvHas("1", "2"));
+    engine->selectSubtitleTrack(0);
+    QCOMPARE(second(), 0);
+    QVERIFY(mpvHas("no", "no"));
+
+    engine->selectSubtitleTrack(2);
+    engine->selectSecondSubtitle(1);
+    QVERIFY(mpvHas("2", "1"));
+    QVERIFY(load(fixture("two_subs.mkv")));  // not in the next one by itself
+    QTest::qWait(150);
+    QCOMPARE(second(), 0);
+  }
+
+  void framesOneByOne() {
+    REQUIRE_FIXTURE("h264_aac.mp4");  // 25 pictures a second
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_VERIFY(engine->state().position > 0);  // or the seek waits for the start only
+    engine->setPaused(true);
+    QVERIFY(seekAndWait(3));
+    QTest::qWait(100);
+    QSignalSpy paused(engine.get(), &PlayerEngine::pausedChanged);
+    double at = engine->state().position;
+    for (int i = 0; i < 3; ++i) {
+      engine->stepFrame(true);
+      QTRY_VERIFY2(std::fabs(engine->state().position - at - 0.04) < 0.01,
+                   qPrintable(QString::number(engine->state().position - at)));
+      at = engine->state().position;
+    }
+    engine->stepFrame(false);
+    QTRY_VERIFY(std::fabs(engine->state().position - at + 0.04) < 0.01);
+    QTest::qWait(150);
+    QVERIFY(engine->state().paused);
+    QVERIFY(paused.isEmpty());  // the play button doesn't flicker
+    engine->setPaused(false);
+    QTRY_VERIFY(engine->state().position > at + 0.3);  // and plays on
+    QVERIFY(!engine->state().paused);
+  }
+
+  void audioDelayIsKeptAcrossFiles() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setAudioDelay(-0.15);
+    QTRY_VERIFY(std::fabs(mpvValue("audio-delay") + 0.15) < 1e-4);
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTest::qWait(150);
+    QVERIFY(std::fabs(mpvValue("audio-delay") + 0.15) < 1e-4);
+    QCOMPARE(engine->state().audioDelay, -0.15);
+  }
+
+  void thumbnails() {
+    REQUIRE_FIXTURE("long_gop.mp4");  // keyframes at 0, 10 and 20 s only
+    REQUIRE_FIXTURE("turned.mp4");
+    const QSize box(224, 126);
+    const auto at = [&](double seconds) {
+      const QImage image = pictureAt(fixture("long_gop.mp4"), seconds);
+      return image.scaled(box, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+          .convertToFormat(QImage::Format_RGB32);
+    };
+    const QImage ten = at(10), twenty = at(20);
+    QVERIFY(load(fixture("long_gop.mp4")));
+    QTRY_VERIFY(engine->state().position > 0);  // or the seek waits for the start only
+    engine->setPaused(true);
+    QVERIFY(seekAndWait(3));
+    QTRY_COMPARE(engine->state().position, 3.0);
+    const double position = 3;
+    QSignalSpy ready(engine.get(), &PlayerEngine::thumbnailReady);
+    const auto wait = [&](int count) {
+      return QTest::qWaitFor([&] { return ready.count() >= count; }, 15000);
+    };
+    const auto last = [&] { return ready.last().at(1).value<QImage>(); };
+    engine->requestThumbnail(14, box);
+    QVERIFY(wait(1));
+    QCOMPARE(ready.last().at(0).toDouble(), 14.0);
+    QCOMPARE(last().size(), box);
+    QVERIFY2(
+        difference(last(), ten) < 12 && difference(last(), twenty) > 2 * difference(last(), ten),
+        qPrintable(
+            QStringLiteral("%1 %2").arg(difference(last(), ten)).arg(difference(last(), twenty))));
+    engine->requestThumbnail(29.9, box);
+    QVERIFY(wait(2));
+    QVERIFY(difference(last(), twenty) < 12);
+
+    // The mouse is faster: the last place counts, and those in between may be left out.
+    ready.clear();
+    for (int i = 0; i <= 200; ++i) engine->requestThumbnail(i * 0.1, box);
+    QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty() && ready.last().at(0).toDouble() == 20.0, 15000);
+    QVERIFY(ready.count() < 100);
+    engine->requestThumbnail(2, box * 2);  // moved to a screen with more pixels
+    QTRY_VERIFY_WITH_TIMEOUT(last().size() == box * 2, 15000);
+    QCOMPARE(engine->state().position, position);  // the video itself stayed where it was
+    QVERIFY(engine->state().paused);
+
+    // The next one, filmed upright. What was asked for before must not turn up in it.
+    engine->requestThumbnail(12, box);
+    ready.clear();
+    QVERIFY(load(fixture("turned.mp4")));
+    engine->requestThumbnail(1, box);
+    QVERIFY(wait(1));
+    QTest::qWait(100);
+    QCOMPARE(ready.count(), 1);
+    QVERIFY(std::abs(last().height() - 126) <= 2);
+    QVERIFY2(std::abs(last().width() - 71) <= 2, qPrintable(QString::number(last().width())));
+    engine->requestThumbnail(1.5, box);  // quitting doesn't wait for long
+    QElapsedTimer quitting;
+    quitting.start();
+    engine.reset();
+    QVERIFY(quitting.elapsed() < 3000);
+  }
+
+  void thumbnailsOnlyOfPlainVideos() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    const QString odd = dir.filePath("video.xyz");
+    QVERIFY(QFile::copy(fixture("h264_aac.mp4"), odd));
+    QVERIFY(load(odd));
+    QSignalSpy ready(engine.get(), &PlayerEngine::thumbnailReady);
+    engine->requestThumbnail(1, {224, 126});
+    QCOMPARE(ready.count(), 1);
+    QVERIFY(ready[0].at(1).value<QImage>().isNull());
+    // Broken in the middle, or gone since: says so instead of waiting for ever.
+    const QString gone = dir.filePath("gone.mp4");
+    QVERIFY(QFile::copy(fixture("h264_aac.mp4"), gone));
+    QVERIFY(load(gone));
+    QVERIFY(QFile::rename(gone, dir.filePath("moved.mp4")));
+    engine->requestThumbnail(1, {224, 126});
+    QVERIFY(ready.count() == 2 || ready.wait(10000));
+    QVERIFY(ready[1].at(1).value<QImage>().isNull());
+  }
+
   void subtitleDelayBelongsToOneVideoAndSizeToAll() {
     REQUIRE_FIXTURE("h264_aac.mp4");
     REQUIRE_FIXTURE("multi_audio.mkv");
@@ -824,6 +1007,33 @@ class MpvEngineTest : public QObject {
     QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
     QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
     QCOMPARE(selectedOf(engine->tracks(), TrackType::Audio)->channels, 2);
+  }
+
+  void clipHasBothSubtitles() {
+    REQUIRE_FIXTURE("two_subs.mkv");
+    REQUIRE_FIXTURE(kUnicodeBase + ".bn.srt");
+    QTemporaryDir dir;
+    // One inside the video and one from a file, both from 0.5 to 4 s.
+    QVERIFY(load(fixture("two_subs.mkv"), 0,
+                 {{fixture(kUnicodeBase + ".bn.srt").toStdString(), "", "bn", false}}));
+    QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Subtitle).size(), std::size_t{3});
+    engine->selectSubtitleTrack(1);
+    QVERIFY(saveClip(dir.filePath("one.mp4"), 1, 2));
+    engine->selectSecondSubtitle(3);
+    QVERIFY(saveClip(dir.filePath("two.mp4"), 1, 2));
+    engine->selectSubtitleTrack(3);
+    engine->selectSecondSubtitle(1);
+    QVERIFY(saveClip(dir.filePath("swapped.mp4"), 1, 2));
+    const QImage one = pictureAt(dir.filePath("one.mp4"), 0.5);
+    const QImage two = pictureAt(dir.filePath("two.mp4"), 0.5);
+    const QImage swapped = pictureAt(dir.filePath("swapped.mp4"), 0.5);
+    const QRect top(0, 0, 320, 60), bottom(0, 120, 320, 60);
+    const auto differ = [](const QImage& a, const QImage& b, const QRect& r) {
+      return difference(a.copy(r), b.copy(r)) > 0.5;
+    };
+    QVERIFY(differ(one, two, top) && !differ(one, two, bottom));
+    QVERIFY(differ(one, swapped, top) && differ(one, swapped, bottom));
+    QVERIFY(differ(two, swapped, top));
   }
 
   // Phones film sideways and only note it down.

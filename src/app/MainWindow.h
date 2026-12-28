@@ -32,6 +32,7 @@ class MediaSession;
 class NextEpisodeBar;
 class PlayerEngine;
 class ResumeService;
+class SeekHint;
 class SettingsStore;
 class StageView;
 class TitleBar;
@@ -84,6 +85,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void showMessage(const std::string& text) override;
   void showPosition() override;
   void rememberAudioLanguage(const std::string& language) override;
+  void rememberSecondSubtitleLanguage(const std::string& language) override;
   void takeScreenshot() override;
   void saveClip() override;
   bool isSavingClip() const override { return clip_ != Clip::None; }
@@ -129,8 +131,10 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void connectEngine();
   void rebuildAudioMenu();
   void rebuildSubtitleMenu();
+  void rebuildSecondSubtitleMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
-  void addSoundControls();  // volume boost and night mode
+  void addSoundControls(bool hasAudio);    // delay, volume boost and night mode
+  void updateSeekPreview();
   void rebuildChapterMenu();
   void onChaptersChanged();
   void onScreenshotFinished(const QString& path, bool saved);
@@ -215,9 +219,11 @@ class MainWindow final : public QWidget, public core::IWindowController {
   TitleBar* titleBar_;  // fullscreen only
   GlassLabel* osd_;
   StageView* stage_;  // drop hint, loading, errors
+  SeekHint* seekHint_;
   GlassTracker* glass_;
   GlassMenu* audioMenu_;
   GlassMenu* subtitleMenu_;
+  GlassMenu* secondSubtitleMenu_;  // inside that one
   GlassMenu* speedMenu_;
   GlassMenu* chapterMenu_;  // in the context menu only
   GlassMenu* pictureMenu_;

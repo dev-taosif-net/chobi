@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/Theme.h"
 
+#include <utility>
+
 #include <QApplication>
+#include <QFile>
 #include <QFontDatabase>
 #include <QLinearGradient>
 #include <QPainter>
@@ -78,13 +81,26 @@ void apply(QApplication& app) {
 }
 
 QFont font(int pixelSize, QFont::Weight weight) {
-  QFont f = family().isEmpty() ? QFont() : QFont(family());
+  QFont f;
+  // The second one only counts once it is loaded, and for letters the first one lacks.
+  if (!family().isEmpty()) f.setFamilies({family(), QStringLiteral("Anek Bangla SemiBold")});
   f.setPixelSize(pixelSize);
   f.setWeight(weight);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
   f.setFeature(QFont::Tag("tnum"), 1);
 #endif
   return f;
+}
+
+void loadBanglaFont() {
+  static bool loaded = false;
+  if (std::exchange(loaded, true)) return;
+  const QString program = QCoreApplication::applicationDirPath();
+  for (const char* folder : {"/fonts", "/../share/chobi/fonts"}) {
+    const QString file =
+        program + QLatin1String(folder) + QLatin1String("/AnekBangla-SemiBold.ttf");
+    if (QFile::exists(file) && QFontDatabase::addApplicationFont(file) >= 0) return;
+  }
 }
 
 void darkenTitleBar(QWidget* window) {

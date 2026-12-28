@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/TitleBar.h"
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QTextDocument>
@@ -12,12 +13,10 @@
 namespace chobi {
 namespace {
 
-QToolButton* makeButton(QWidget* parent, const QString& tip, Glyph glyph) {
+QToolButton* makeButton(QWidget* parent, Glyph glyph) {
   auto* b = new QToolButton(parent);
   b->setFocusPolicy(Qt::NoFocus);
   b->setAutoRaise(true);
-  b->setToolTip(tip);
-  b->setAccessibleName(tip);
   b->setProperty("round", true);
   b->setFixedSize(34, 34);
   b->setIconSize({18, 18});
@@ -36,20 +35,34 @@ TitleBar::TitleBar(QWidget* parent) : GlassPanel(parent) {
   titleLabel_->setTextFormat(Qt::PlainText);
   // Long titles are elided instead of widening the bar.
   titleLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  auto* minimize = makeButton(this, tr("Minimize"), Glyph::Minimize);
-  auto* close = makeButton(this, tr("Close"), Glyph::Close);
-  close->setObjectName(QStringLiteral("close"));
-  close->setProperty("danger", true);
+  minimize_ = makeButton(this, Glyph::Minimize);
+  close_ = makeButton(this, Glyph::Close);
+  close_->setObjectName(QStringLiteral("close"));
+  close_->setProperty("danger", true);
+  retranslate();
 
   auto* layout = new QHBoxLayout(this);
   layout->setContentsMargins(20, 5, 5, 5);
   layout->setSpacing(4);
   layout->addWidget(titleLabel_, 1);
-  layout->addWidget(minimize);
-  layout->addWidget(close);
+  layout->addWidget(minimize_);
+  layout->addWidget(close_);
 
-  connect(minimize, &QToolButton::clicked, this, &TitleBar::minimizeClicked);
-  connect(close, &QToolButton::clicked, this, &TitleBar::closeClicked);
+  connect(minimize_, &QToolButton::clicked, this, &TitleBar::minimizeClicked);
+  connect(close_, &QToolButton::clicked, this, &TitleBar::closeClicked);
+}
+
+void TitleBar::retranslate() {
+  for (const auto& [button, tip] :
+       {std::pair{minimize_, tr("Minimize")}, std::pair{close_, tr("Close")}}) {
+    button->setToolTip(tip);
+    button->setAccessibleName(tip);
+  }
+}
+
+void TitleBar::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) retranslate();
+  GlassPanel::changeEvent(event);
 }
 
 void TitleBar::setTitle(const QString& title) {

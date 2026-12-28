@@ -28,6 +28,8 @@ class IWindowController {
   virtual void showPosition() = 0;
   // The user picked an audio track in this language (a core::languageKey): keep it for later.
   virtual void rememberAudioLanguage(const std::string& language) = 0;
+  // The same for the second subtitle; "": the user wants none.
+  virtual void rememberSecondSubtitleLanguage(const std::string& language) = 0;
   virtual void takeScreenshot() = 0;  // finds a name for it, and reports how it went
   virtual void saveClip() = 0;        // the same, for the section that repeats
   virtual bool isSavingClip() const = 0;
@@ -47,6 +49,8 @@ inline constexpr double kMinLoopSeconds = 1.0;
 inline constexpr double kNearEndSeconds = 0.5;  // this close to the video's end is the end
 inline constexpr double kSubtitleDelayStep = 0.1;  // seconds
 inline constexpr double kMaxSubtitleDelay = 60.0;  // both ways
+inline constexpr double kAudioDelayStep = 0.05;    // the ear notices less than the eye reads
+inline constexpr double kMaxAudioDelay = 10.0;
 inline constexpr double kSubtitleScaleStep = 0.1;
 inline constexpr double kMinSubtitleScale = 0.5;
 inline constexpr double kMaxSubtitleScale = 2.0;
@@ -60,6 +64,7 @@ inline constexpr double kMaxZoom = 3.0;  // from 1
 double clampSeekTarget(double current, double delta, double duration);
 double clampVolume(double volume);
 double clampSubtitleDelay(double seconds);
+double clampAudioDelay(double seconds);
 double clampSubtitleScale(double scale);
 double clampVolumeBoost(double decibels);
 double clampZoom(double zoom);
@@ -85,11 +90,18 @@ class PlaybackController {
   void stop();  // back to the start, paused
   void toggleMute();
   void toggleSubtitles();
+  void chooseSecondSubtitle(std::int64_t id);  // the user's explicit choice; 0: none
+  // Shown by itself in files that have subtitles in it. See rememberSecondSubtitleLanguage().
+  void setSecondSubtitleLanguage(const std::string& language);
   void changeSubtitleDelay(double deltaSeconds);
   void resetSubtitleDelay();
   void changeSubtitleScale(double delta);
   void resetSubtitleScale();
   void setSpeed(double speed);
+  // The first press only pauses: the picture meant is the one on show then.
+  void stepFrame(bool forward);
+  void changeAudioDelay(double deltaSeconds);
+  void resetAudioDelay();
   void changeVolumeBoost(double delta);
   void resetVolumeBoost();
   void toggleNightMode();
@@ -119,6 +131,7 @@ class PlaybackController {
   bool hasSubtitles();  // tells the user when there are none
   bool hasVideo();      // the same
   void setSubtitleDelay(double seconds);
+  void setAudioDelay(double seconds);
   void setSubtitleScale(double scale);
   void setVolumeBoost(double decibels);
   void setZoom(double zoom);
@@ -127,6 +140,8 @@ class PlaybackController {
   IWindowController& window_;
   std::optional<double> pendingSeek_;  // target of an in-flight seek, so repeated keys add up
   std::int64_t lastSubtitleId_ = 0;
+  std::string secondLanguage_;
+  bool secondDecided_ = false;  // for this file: by the user, or from secondLanguage_
 };
 
 }  // namespace chobi::core

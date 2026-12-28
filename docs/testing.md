@@ -13,6 +13,9 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
 | `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle, subtitle delay and size steps and limits |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
+| `test_bijoy` | Bijoy to Unicode: conjuncts, reph, vowel signs, SRT/VTT/ASS markup kept, other languages never taken for Bijoy |
+| `test_subtitle_choice` | Which track becomes the second subtitle |
+| `test_text` | Every text of the interface has a Bangla translation with the same placeholders |
 | `test_language`, `test_track_label` | Language-tag parsing and comparison (`hi`, `hin`, `hi-IN`), labels with missing metadata |
 | `test_audio_choice` | Remembered audio language: which picks count, when a pick may carry over to the next file, never a commentary |
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1/v2→v3 file migration, file format, time display, time left (played + left = total) |
@@ -26,7 +29,7 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
 | `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
-| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, legacy encoding, broken files, partial download, 100-switch memory growth |
+| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, two subtitles at once, frame steps, audio delay, preview pictures, legacy encoding, broken files, partial download, 100-switch memory growth |
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
 
@@ -131,6 +134,21 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] At 200% with the control bar shown, two-line subtitles stay above it
 - [ ] ASS subtitles with signs over the picture: at 150% the dialogue grows, the signs don't move
 
+- [ ] Second subtitle: at the top, below the title bar in fullscreen; S hides both; the next film with
+      the same two languages shows both again
+- [ ] A subtitle file typed in Bijoy next to the video, and one dropped onto the window: proper Bangla
+- [ ] Bluetooth headphones: K or J until lips and sound match; open another video: still right
+
+**Preview and frames**
+- [ ] Move along the seek bar of a long film, quickly and slowly: the picture follows, playback doesn't
+      stutter; also with 4K HEVC, from a network share, in fullscreen and at 150 % scaling
+- [ ] `.` and `,` one by one and held down; Space plays on
+
+**Bangla interface**
+- [ ] Settings → Language → বাংলা: menus, tooltips, settings and messages change at once, nothing is
+      cut off; back to English
+- [ ] With the system in Bangla and a fresh profile, Chobi starts in Bangla
+
 **Robustness**
 - [ ] Random/garbage file: clear error, player still usable
 - [ ] Partially downloaded MKV: plays the available part
@@ -152,7 +170,8 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Watch a video past 30 s, close the app, reopen the same video: continues from there
 - [ ] Turn "Resume…" off: the same video now starts from 0:00, and new positions aren't saved
 - [ ] "Forget saved positions" clears them (reopen a resumed video: starts at 0:00)
-- [ ] Delete a video that has a saved position, restart Chobi: its line is gone from `resume.tsv`
+- [ ] Rename a half-watched video, and move another to a different folder: both continue where they
+      were
 - [ ] A position not watched for more than 7 days is gone (edit the timestamp in `resume.tsv` to test)
 - [ ] Set volume to 86 (slider), close the app, open another video: volume is 86
 - [ ] Turn "Remember volume" off, restart: volume starts at 100

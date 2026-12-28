@@ -31,15 +31,18 @@ constexpr int kMiniTimeMinWidth = 340;  // narrower, the seek bar needs the room
 
 QIcon icon(Glyph glyph) { return glyphIcon(glyph, theme::kText); }
 
-QToolButton* makeButton(QWidget* parent, const QString& tip) {
+QToolButton* makeButton(QWidget* parent) {
   auto* b = new QToolButton(parent);
   b->setProperty("round", true);
   b->setFocusPolicy(Qt::NoFocus);
   b->setAutoRaise(true);
   b->setIconSize({20, 20});
-  b->setToolTip(tip);
-  b->setAccessibleName(tip);
   return b;
+}
+
+void setTip(QToolButton* button, const QString& tip) {
+  button->setToolTip(tip);
+  button->setAccessibleName(tip);
 }
 
 // "−1:19:38 / 1:32:12" with the total, which never changes, dimmed.
@@ -79,32 +82,29 @@ QString speedText(double speed) {
 }  // namespace
 
 ControlsBar::ControlsBar(QWidget* parent) : GlassPanel(parent) {
-  playButton_ = makeButton(this, tr("Play/Pause (Space)"));
+  playButton_ = makeButton(this);
   playButton_->setProperty("accent", true);
   playButton_->setIconSize({24, 24});
   positionLabel_ = new QLabel(this);
   positionLabel_->setFont(theme::font(14, QFont::Medium));
   positionLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-  positionLabel_->setToolTip(tr("Time played"));
   seekSlider_ = new SeekSlider(this);
   seekSlider_->setProperty("accent", true);
   remainingLabel_ = new TimeLeftLabel(this);
   remainingLabel_->setFont(theme::font(14, QFont::Medium));
-  remainingLabel_->setToolTip(tr("Time left / total length"));
-  muteButton_ = makeButton(this, tr("Mute (M)"));
+  muteButton_ = makeButton(this);
   volumeSlider_ = new QSlider(Qt::Horizontal, this);
   volumeSlider_->setProperty("knob", 10);
-  volumeSlider_->setAccessibleName(tr("Volume"));
   volumeSlider_->setFocusPolicy(Qt::NoFocus);
   volumeSlider_->setRange(0, 100);
-  audioButton_ = makeButton(this, tr("Audio track (A)"));
+  audioButton_ = makeButton(this);
   audioButton_->setIcon(icon(Glyph::AudioTrack));
-  subtitleButton_ = makeButton(this, tr("Subtitles (S)"));
+  subtitleButton_ = makeButton(this);
   subtitleButton_->setIcon(icon(Glyph::Subtitles));
-  speedButton_ = makeButton(this, tr("Playback speed"));
+  speedButton_ = makeButton(this);
   speedButton_->setFont(theme::font(14, QFont::Medium));
-  fullscreenButton_ = makeButton(this, tr("Fullscreen (F)"));
-  settingsButton_ = makeButton(this, tr("Settings"));
+  fullscreenButton_ = makeButton(this);
+  settingsButton_ = makeButton(this);
   settingsButton_->setIcon(icon(Glyph::Settings));
 
   connect(playButton_, &QToolButton::clicked, this, &ControlsBar::playPauseClicked);
@@ -115,12 +115,31 @@ ControlsBar::ControlsBar(QWidget* parent) : GlassPanel(parent) {
   connect(volumeSlider_, &QSlider::valueChanged, this,
           [this](int v) { emit volumeRequested(v); });
 
+  retranslate();
   setPaused(true);
   setMuted(false);
   setVolume(100);
   setSpeed(1);
   setFullscreen(false);
   setDuration(0);
+}
+
+void ControlsBar::retranslate() {
+  setTip(playButton_, tr("Play/Pause (Space)"));
+  positionLabel_->setToolTip(tr("Time played"));
+  remainingLabel_->setToolTip(tr("Time left / total length"));
+  setTip(muteButton_, tr("Mute (M)"));
+  volumeSlider_->setAccessibleName(tr("Volume"));
+  setTip(audioButton_, tr("Audio track (A)"));
+  setTip(subtitleButton_, tr("Subtitles (S)"));
+  setTip(speedButton_, tr("Playback speed"));
+  setTip(settingsButton_, tr("Settings"));
+  updateFullscreenButton();
+}
+
+void ControlsBar::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) retranslate();
+  GlassPanel::changeEvent(event);
 }
 
 int ControlsBar::preferredHeight(int width) const {
@@ -309,11 +328,9 @@ void ControlsBar::setFullscreen(bool fullscreen) {
 void ControlsBar::updateFullscreenButton() {
   fullscreenButton_->setIcon(
       icon(!mini_ && fullscreen_ ? Glyph::ExitFullscreen : Glyph::Fullscreen));
-  const QString tip = mini_         ? tr("Leave the mini player (I)")
-                      : fullscreen_ ? tr("Exit fullscreen (F)")
-                                    : tr("Fullscreen (F)");
-  fullscreenButton_->setToolTip(tip);
-  fullscreenButton_->setAccessibleName(tip);
+  setTip(fullscreenButton_, mini_         ? tr("Leave the mini player (I)")
+                            : fullscreen_ ? tr("Exit fullscreen (F)")
+                                          : tr("Fullscreen (F)"));
 }
 
 bool ControlsBar::isInteracting() const {

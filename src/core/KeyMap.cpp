@@ -35,6 +35,8 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::X: return Action::SubtitlesLater;
     case Key::Plus: return Action::SubtitlesBigger;
     case Key::Minus: return Action::SubtitlesSmaller;
+    case Key::J: return Action::AudioEarlier;
+    case Key::K: return Action::AudioLater;
     case Key::A: return Action::CycleAudioTrack;
     case Key::O: return Action::OpenFile;
     case Key::N:
@@ -45,6 +47,8 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::BracketLeft: return Action::Slower;
     case Key::BracketRight: return Action::Faster;
     case Key::Backslash: return Action::NormalSpeed;
+    case Key::Period: return Action::NextFrame;
+    case Key::Comma: return Action::PreviousFrame;
     case Key::D: return Action::ToggleNightMode;
     case Key::W: return Action::ToggleFillScreen;
     case Key::C: return Action::TakeScreenshot;
@@ -89,6 +93,8 @@ const char* actionName(Action action) {
     case Action::SubtitlesLater: return "SubtitlesLater";
     case Action::SubtitlesBigger: return "SubtitlesBigger";
     case Action::SubtitlesSmaller: return "SubtitlesSmaller";
+    case Action::AudioEarlier: return "AudioEarlier";
+    case Action::AudioLater: return "AudioLater";
     case Action::CycleAudioTrack: return "CycleAudioTrack";
     case Action::OpenFile: return "OpenFile";
     case Action::NextFile: return "NextFile";
@@ -99,6 +105,8 @@ const char* actionName(Action action) {
     case Action::Slower: return "Slower";
     case Action::Faster: return "Faster";
     case Action::NormalSpeed: return "NormalSpeed";
+    case Action::NextFrame: return "NextFrame";
+    case Action::PreviousFrame: return "PreviousFrame";
     case Action::ToggleNightMode: return "ToggleNightMode";
     case Action::ToggleFillScreen: return "ToggleFillScreen";
     case Action::TakeScreenshot: return "TakeScreenshot";

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/UpdateBar.h"
 
+#include <QEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
@@ -59,12 +60,43 @@ void UpdateBar::setMode(Mode mode) {
   mode_ = mode;
   primary_->setVisible(mode != Mode::Downloading);
   notes_->setVisible(mode == Mode::Available);
-  secondary_->setText(mode == Mode::Downloading ? tr("Cancel") : tr("Later"));
+  updateTexts();
   show();
   raise();
   placeChildren();
   update();
   emit layoutChanged();
+}
+
+void UpdateBar::updateTexts() {
+  notes_->setText(tr("What's new"));
+  secondary_->setText(mode_ == Mode::Downloading ? tr("Cancel") : tr("Later"));
+  switch (mode_) {
+    case Mode::Available:
+      label_->setText(tr("Chobi %1 is available.").arg(detail_));
+      primary_->setText(installInApp_ ? tr("Update now") : tr("Download"));
+      break;
+    case Mode::Downloading: label_->setText(tr("Downloading update… %1%").arg(percent_)); break;
+    case Mode::Installed:
+      label_->setText(tr("Chobi %1 is installed. Restart to use it; your video continues where "
+                         "you left off.")
+                          .arg(detail_));
+      primary_->setText(tr("Restart now"));
+      break;
+    case Mode::Error:
+      label_->setText(tr("Update failed: %1").arg(detail_));
+      primary_->setText(tr("Try again"));
+      break;
+  }
+}
+
+void UpdateBar::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) {
+    updateTexts();
+    placeChildren();
+    emit layoutChanged();
+  }
+  GlassPanel::changeEvent(event);
 }
 
 int UpdateBar::buttonsWidth() const {
@@ -156,31 +188,30 @@ void UpdateBar::paintEvent(QPaintEvent* event) {
 }
 
 void UpdateBar::showAvailable(const QString& version, bool installInApp) {
-  label_->setText(tr("Chobi %1 is available.").arg(version));
-  primary_->setText(installInApp ? tr("Update now") : tr("Download"));
+  detail_ = version;
+  installInApp_ = installInApp;
   setMode(Mode::Available);
 }
 
 void UpdateBar::showProgress(qint64 received, qint64 total) {
   const int percent = total > 0 ? static_cast<int>(received * 100 / total) : 0;
-  label_->setText(tr("Downloading update… %1%").arg(percent));
-  if (percent != percent_) {
-    percent_ = percent;
+  if (percent == percent_ && mode_ == Mode::Downloading) return;
+  percent_ = percent;
+  if (mode_ != Mode::Downloading) {
+    setMode(Mode::Downloading);
+  } else {
+    updateTexts();
     update();
   }
-  if (mode_ != Mode::Downloading) setMode(Mode::Downloading);
 }
 
 void UpdateBar::showInstalled(const QString& version) {
-  label_->setText(tr("Chobi %1 is installed. Restart to use it; your video continues where "
-                     "you left off.").arg(version));
-  primary_->setText(tr("Restart now"));
+  detail_ = version;
   setMode(Mode::Installed);
 }
 
 void UpdateBar::showError(const QString& message) {
-  label_->setText(tr("Update failed: %1").arg(message));
-  primary_->setText(tr("Try again"));
+  detail_ = message;
   setMode(Mode::Error);
 }
 

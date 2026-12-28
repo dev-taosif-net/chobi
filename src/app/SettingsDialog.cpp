@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/SettingsDialog.h"
 
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -12,6 +13,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
+#include "app/GlassMenu.h"
 #include "app/Icons.h"
 #include "app/Theme.h"
 
@@ -81,9 +83,9 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
                        current.resumePlayback);
   auto* hint = makeNote(
       this, 13,
-      tr("A position is saved after 30 seconds of watching. It is forgotten when the video is "
-         "watched to the end, when it hasn't been watched for 7 days, or when the video file "
-         "is deleted."));
+      tr("A position is saved after 30 seconds of watching, and found again if the video is renamed "
+         "or moved. It is forgotten when the video is watched to the end or not watched "
+         "for 7 days."));
   hint->setWordWrap(true);
   hint->setFixedWidth(kWidth - 2 * kMargin - 62);  // clear of the switches' column
   hint->setFixedHeight(hint->heightForWidth(hint->width()));
@@ -102,6 +104,8 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
 
   autoPlayNext_ = makeSwitch(this, "autoPlayNext", tr("Play the next episode automatically"),
                              current.autoPlayNext);
+  seekPreview_ = makeSwitch(this, "seekPreview", tr("Show a preview picture over the seek bar"),
+                            current.seekPreview);
   rememberVolume_ = makeSwitch(this, "rememberVolume",
                                tr("Remember volume level for the next video"),
                                current.rememberVolume);
@@ -159,13 +163,58 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   layout->addWidget(autoPlayNext_);
   layout->addSpacing(14);
   layout->addWidget(rememberVolume_);
+  layout->addSpacing(14);
+  layout->addWidget(seekPreview_);
   layout->addSpacing(15);
+  layout->addWidget(makeRule(this));
+  layout->addSpacing(10);
+  layout->addWidget(makeLanguageRow());
+  layout->addSpacing(10);
+  chooseLanguage(current.uiLanguage);
   layout->addWidget(updates);
   layout->addWidget(makeRule(this));
   layout->addSpacing(16);
   layout->addLayout(footer);
   setFixedWidth(kWidth);
   resume_->setFocus();  // Tab order starts at the first switch
+}
+
+QWidget* SettingsDialog::makeLanguageRow() {
+  auto* row = new QWidget(this);
+  auto* name = new QLabel(tr("Language"), row);
+  name->setFont(theme::font(14, QFont::Medium));
+  languageButton_ = makeButton(row, "language", {});
+  connect(languageButton_, &QPushButton::clicked, this, [this] {
+    GlassMenu menu(this);
+    auto* group = new QActionGroup(&menu);
+    // Each in its own language, so that nobody gets lost in one they can't read.
+    for (const auto& [text, language] :
+         {std::pair{tr("As in the system"), QString()},
+          std::pair{QStringLiteral("English"), QStringLiteral("en")},
+          std::pair{QStringLiteral("বাংলা"), QStringLiteral("bn")}}) {
+      QAction* action = menu.addAction(text);
+      action->setCheckable(true);
+      action->setChecked(language == language_);
+      group->addAction(action);
+      connect(action, &QAction::triggered, this,
+              [this, language = language] { chooseLanguage(language); });
+    }
+    menu.exec(languageButton_->mapToGlobal(QPoint(0, languageButton_->height() + 4)));
+  });
+  auto* layout = new QHBoxLayout(row);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->addWidget(name, 1);
+  layout->addWidget(languageButton_);
+  return row;
+}
+
+void SettingsDialog::chooseLanguage(const QString& language) {
+  language_ = language;
+  languageButton_->setText(language == QLatin1String("en")   ? QStringLiteral("English")
+                           : language == QLatin1String("bn") ? QStringLiteral("বাংলা")
+                                                             : tr("As in the system"));
+  languageButton_->setAccessibleName(tr("Language") + QStringLiteral(": ") +
+                                     languageButton_->text());
 }
 
 void SettingsDialog::paintEvent(QPaintEvent*) {
@@ -183,6 +232,8 @@ AppSettings SettingsDialog::settings(AppSettings base) const {
   base.showUnfinished = showUnfinished_->isChecked();
   base.autoPlayNext = autoPlayNext_->isChecked();
   base.rememberVolume = rememberVolume_->isChecked();
+  base.seekPreview = seekPreview_->isChecked();
+  base.uiLanguage = language_;
   base.checkForUpdates = checkForUpdates_->isChecked();
   return base;
 }

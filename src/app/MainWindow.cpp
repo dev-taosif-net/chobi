@@ -36,6 +36,7 @@
 #include <QWindow>
 
 #include "app/Background.h"
+#include "app/BijoySubtitles.h"
 #include "app/ContinueList.h"
 #include "app/ControlsBar.h"
 #include "app/FullscreenTransition.h"
@@ -57,6 +58,7 @@
 #include "app/StayOnTop.h"
 #include "app/Theme.h"
 #include "app/TitleBar.h"
+#include "app/UiText.h"
 #include "app/UnfinishedVideos.h"
 #include "app/UpdateBar.h"
 #include "app/Updater.h"
@@ -68,6 +70,7 @@
 #include "core/PlaybackSpeed.h"
 #include "core/ResumeStore.h"
 #include "core/SubtitleFinder.h"
+#include "core/Text.h"
 #include "core/TimeFormat.h"
 #include "core/TrackLabel.h"
 #include "engine/PlayerEngine.h"
@@ -97,11 +100,15 @@ core::Key toCoreKey(int key) {
     case Qt::Key_BracketLeft: return core::Key::BracketLeft;
     case Qt::Key_BracketRight: return core::Key::BracketRight;
     case Qt::Key_Backslash: return core::Key::Backslash;
+    case Qt::Key_Comma: return core::Key::Comma;
+    case Qt::Key_Period: return core::Key::Period;
     case Qt::Key_A: return core::Key::A;
     case Qt::Key_C: return core::Key::C;
     case Qt::Key_D: return core::Key::D;
     case Qt::Key_F: return core::Key::F;
     case Qt::Key_I: return core::Key::I;
+    case Qt::Key_J: return core::Key::J;
+    case Qt::Key_K: return core::Key::K;
     case Qt::Key_L: return core::Key::L;
     case Qt::Key_M: return core::Key::M;
     case Qt::Key_N: return core::Key::N;
@@ -151,7 +158,11 @@ bool repeatable(core::Action a) {
     case core::Action::SubtitlesEarlier:
     case core::Action::SubtitlesLater:
     case core::Action::SubtitlesBigger:
-    case core::Action::SubtitlesSmaller: return true;
+    case core::Action::SubtitlesSmaller:
+    case core::Action::AudioEarlier:
+    case core::Action::AudioLater:
+    case core::Action::NextFrame:
+    case core::Action::PreviousFrame: return true;
     default: return false;
   }
 }
@@ -196,6 +207,14 @@ QString titleToShare(const QString& title, const QString& location, bool isFile)
   return isVideoName(url.fileName()) ? url.fileName() : url.host();
 }
 
+// How much earlier or later the subtitles or the sound come.
+QString delayText(double seconds, int decimals) {
+  if (seconds == 0) return MainWindow::tr("Normal");
+  const QString amount = QString::number(std::fabs(seconds), 'f', decimals);
+  return seconds < 0 ? MainWindow::tr("%1 s earlier").arg(amount)
+                     : MainWindow::tr("%1 s later").arg(amount);
+}
+
 // Empties a menu that is about to be filled again. QMenu::clear() alone would leave the group of
 // the old choices behind, one more each time the menu opens.
 QActionGroup* startOver(QMenu* menu) {
@@ -212,6 +231,12 @@ QAction* addChoice(QMenu* menu, QActionGroup* group, const QString& text, bool c
   if (current) action->setFont(theme::font(14, QFont::Medium));
   group->addAction(action);
   return action;
+}
+
+// What a menu entry has room for.
+QString languageOf(const core::Track& t) {
+  const std::string language = core::languageDisplayName(core::normalizeLanguage(t.language));
+  return language.empty() ? MainWindow::tr("Track %1").arg(t.id) : menuText(core::tr(language));
 }
 
 core::Box toBox(const QRect& r) { return {r.x(), r.y(), r.width(), r.height()}; }
@@ -306,7 +331,10 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   glass_->track(controls_);
   glass_->track(titleBar_);
   glass_->track(osd_);
-  glass_->track(new SeekHint(controls_));
+  seekHint_ = new SeekHint(controls_);
+  glass_->track(seekHint_);
+  connect(seekHint_, &SeekHint::pictureWanted, engine_, &PlayerEngine::requestThumbnail);
+  connect(engine_, &PlayerEngine::thumbnailReady, seekHint_, &SeekHint::addPicture);
   glass_->track(nextBar_);
 
   buildMenus();
@@ -369,6 +397,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   if (!settings_.audioLanguage.isEmpty()) {
     engine_->setAudioLanguage(settings_.audioLanguage.toStdString());
   }
+  controller_.setSecondSubtitleLanguage(settings_.secondSubtitleLanguage.toStdString());
   if (settings_.nightMode) engine_->setNightMode(true);
 
   connectEngine();
@@ -424,7 +453,10 @@ void MainWindow::connectEngine() {
     stopNextEpisode();
     if (ended) lookForNextEpisode();
   });
-  connect(engine_, &PlayerEngine::tracksChanged, this, [this] { controller_.onTracksChanged(); });
+  connect(engine_, &PlayerEngine::tracksChanged, this, [this] {
+    controller_.onTracksChanged();
+    updateSeekPreview();
+  });
   connect(engine_, &PlayerEngine::chaptersChanged, this, &MainWindow::onChaptersChanged);
   connect(engine_, &PlayerEngine::loopChanged, this, [this](double start, double end) {
     controls_->seekSlider()->setLoop(start, end);
@@ -444,7 +476,10 @@ void MainWindow::connectEngine() {
       stage_->hide();
     }
   });
-  connect(engine_, &PlayerEngine::videoAspectChanged, this, &MainWindow::fitMiniPlayer);
+  connect(engine_, &PlayerEngine::videoAspectChanged, this, [this] {
+    fitMiniPlayer();
+    seekHint_->setPictureAspect(engine_->videoAspect());
+  });
   connect(engine_, &PlayerEngine::screenshotFinished, this, &MainWindow::onScreenshotFinished);
   connect(engine_, &PlayerEngine::clipProgress, this, [this](double share) {
     clipShare_ = share;
@@ -585,15 +620,18 @@ QString MainWindow::updateBarText() const {
 void MainWindow::buildMenus() {
   audioMenu_ = new GlassMenu(tr("Audio"), this);
   subtitleMenu_ = new GlassMenu(tr("Subtitles"), this);
+  secondSubtitleMenu_ = new GlassMenu(tr("Second subtitle"), this);
   speedMenu_ = new GlassMenu(tr("Speed"), this);
   chapterMenu_ = new GlassMenu(tr("Chapters"), this);
   pictureMenu_ = new GlassMenu(tr("Picture"), this);
   connect(audioMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildAudioMenu);
   connect(subtitleMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSubtitleMenu);
+  connect(secondSubtitleMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSecondSubtitleMenu);
   connect(speedMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildSpeedMenu);
   connect(chapterMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildChapterMenu);
   connect(pictureMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildPictureMenu);
-  for (GlassMenu* m : {audioMenu_, subtitleMenu_, speedMenu_, chapterMenu_, pictureMenu_}) {
+  for (GlassMenu* m :
+       {audioMenu_, subtitleMenu_, secondSubtitleMenu_, speedMenu_, chapterMenu_, pictureMenu_}) {
     glass_->track(m, GlassMenu::kRadius);
     connect(m, &QMenu::aboutToHide, this, [this] { hideTimer_.start(); });
   }
@@ -611,15 +649,31 @@ void MainWindow::rebuildAudioMenu() {
   }
   if (index == 0) audioMenu_->addAction(tr("No audio tracks"))->setEnabled(false);
   audioMenu_->addSeparator();
-  addSoundControls();
+  addSoundControls(index > 0);
 }
 
-void MainWindow::addSoundControls() {
+void MainWindow::addSoundControls(bool hasAudio) {
   const auto boostText = [](double decibels) {
     return decibels > 0 ? tr("+%1 dB").arg(std::lround(decibels)) : tr("Off");
   };
-  auto* boost = new MenuStepper(tr("Volume boost"), tr("Less"), tr("More"),
-                                boostText(core::kMaxVolumeBoost));
+  const auto addRow = [this](MenuStepper* stepper) {
+    auto* row = new QWidgetAction(audioMenu_);
+    row->setDefaultWidget(stepper);
+    audioMenu_->addAction(row);
+    return row;
+  };
+  const QString widest = delayText(-core::kMaxAudioDelay, 2);  // the rows line up
+  auto* delay = new MenuStepper(tr("Audio delay"), tr("Earlier (J)"), tr("Later (K)"), widest);
+  const auto showDelay = [delay](double s) { delay->setValue(delayText(s, 2), s == 0); };
+  showDelay(engine_->state().audioDelay);
+  connect(engine_, &PlayerEngine::audioDelayChanged, delay, showDelay);
+  connect(delay, &MenuStepper::stepped, this, [this](int direction) {
+    controller_.changeAudioDelay(direction * core::kAudioDelayStep);
+  });
+  connect(delay, &MenuStepper::resetRequested, this, [this] { controller_.resetAudioDelay(); });
+  addRow(delay)->setEnabled(hasAudio);
+
+  auto* boost = new MenuStepper(tr("Volume boost"), tr("Less"), tr("More"), widest);
   const auto showBoost = [boost, boostText](double dB) { boost->setValue(boostText(dB), dB == 0); };
   showBoost(engine_->state().volumeBoost);
   connect(engine_, &PlayerEngine::volumeBoostChanged, boost, showBoost);
@@ -627,9 +681,7 @@ void MainWindow::addSoundControls() {
     controller_.changeVolumeBoost(direction * core::kVolumeBoostStep);
   });
   connect(boost, &MenuStepper::resetRequested, this, [this] { controller_.resetVolumeBoost(); });
-  auto* row = new QWidgetAction(audioMenu_);
-  row->setDefaultWidget(boost);
-  audioMenu_->addAction(row);
+  addRow(boost);
 
   QAction* night = audioMenu_->addAction(tr("Night mode\tD"));
   night->setCheckable(true);
@@ -647,9 +699,13 @@ void MainWindow::rebuildSubtitleMenu() {
   };
   std::vector<Item> items;
   bool anySelected = false;
+  int texts = 0;
+  QString second;
   for (const core::Track& t : engine_->tracks()) {
     if (t.type != core::TrackType::Subtitle) continue;
     anySelected = anySelected || t.selected;
+    if (!core::isPictureSubtitle(t)) ++texts;
+    if (t.secondary) second = languageOf(t);
     items.push_back(
         {QStringLiteral("%1. %2").arg(items.size() + 1).arg(menuText(core::trackLabel(t))), t.id,
          t.selected});
@@ -667,12 +723,37 @@ void MainWindow::rebuildSubtitleMenu() {
     });
   }
   subtitleMenu_->addSeparator();
+  if (texts > 1) {
+    const QString title = tr("Second subtitle");
+    secondSubtitleMenu_->setTitle(second.isEmpty() ? title : title + QLatin1Char('\t') + second);
+    secondSubtitleMenu_->setIcon(glyphIcon(Glyph::Subtitles, theme::kAccentText, theme::kOnAccent));
+    subtitleMenu_->addMenu(secondSubtitleMenu_)->setEnabled(anySelected && visible);
+  }
   addSubtitleSteppers(!items.empty());
   subtitleMenu_->addSeparator();
   QAction* load = subtitleMenu_->addAction(glyphIcon(Glyph::AddSubtitle, theme::kDimText),
                                            tr("Load subtitle file…"));
   load->setEnabled(engine_->state().loaded);
   connect(load, &QAction::triggered, this, &MainWindow::openSubtitleDialog);
+}
+
+void MainWindow::rebuildSecondSubtitleMenu() {
+  QActionGroup* group = startOver(secondSubtitleMenu_);
+  std::vector<const core::Track*> choices;
+  bool any = false;
+  for (const core::Track& t : engine_->tracks()) {
+    if (t.type != core::TrackType::Subtitle || t.selected || core::isPictureSubtitle(t)) continue;
+    choices.push_back(&t);
+    any = any || t.secondary;
+  }
+  connect(addChoice(secondSubtitleMenu_, group, tr("Off"), !any), &QAction::triggered, this,
+          [this] { controller_.chooseSecondSubtitle(0); });
+  for (const core::Track* t : choices) {
+    QAction* a =
+        addChoice(secondSubtitleMenu_, group, menuText(core::trackLabel(*t)), t->secondary);
+    connect(a, &QAction::triggered, this,
+            [this, id = t->id] { controller_.chooseSecondSubtitle(id); });
+  }
 }
 
 void MainWindow::addSubtitleSteppers(bool enabled) {
@@ -682,14 +763,9 @@ void MainWindow::addSubtitleSteppers(bool enabled) {
     action->setEnabled(enabled);
     subtitleMenu_->addAction(action);
   };
-  const auto delayText = [](double seconds) {
-    if (seconds == 0) return tr("Normal");
-    const QString amount = QString::number(std::fabs(seconds), 'f', 1);
-    return seconds < 0 ? tr("%1 s earlier").arg(amount) : tr("%1 s later").arg(amount);
-  };
-  auto* delay = new MenuStepper(tr("Delay"), tr("Earlier (Z)"), tr("Later (X)"),
-                                delayText(-core::kMaxSubtitleDelay));
-  const auto showDelay = [delay, delayText](double s) { delay->setValue(delayText(s), s == 0); };
+  const QString widest = delayText(-core::kMaxSubtitleDelay, 1);  // both rows line up
+  auto* delay = new MenuStepper(tr("Delay"), tr("Earlier (Z)"), tr("Later (X)"), widest);
+  const auto showDelay = [delay](double s) { delay->setValue(delayText(s, 1), s == 0); };
   showDelay(engine_->state().subtitleDelay);
   connect(engine_, &PlayerEngine::subtitleDelayChanged, delay, showDelay);
   connect(delay, &MenuStepper::stepped, this, [this](int direction) {
@@ -698,8 +774,7 @@ void MainWindow::addSubtitleSteppers(bool enabled) {
   connect(delay, &MenuStepper::resetRequested, this, [this] { controller_.resetSubtitleDelay(); });
   addRow(delay);
 
-  auto* size = new MenuStepper(tr("Size"), tr("Smaller (−)"), tr("Bigger (+)"),
-                               delayText(-core::kMaxSubtitleDelay));  // both rows line up
+  auto* size = new MenuStepper(tr("Size"), tr("Smaller (−)"), tr("Bigger (+)"), widest);
   const auto showSize = [size](double scale) {
     size->setValue(QString::number(std::lround(scale * 100)) + QLatin1Char('%'), scale == 1);
   };
@@ -727,6 +802,17 @@ void MainWindow::rebuildSpeedMenu() {
     QAction* a = addChoice(speedMenu_, group, text, current);
     connect(a, &QAction::triggered, this, [this, speed] { engine_->setSpeed(speed); });
   }
+  speedMenu_->addSeparator();
+  const bool video = engine_->state().loaded && core::showsVideo(engine_->tracks());
+  for (const auto& [text, forward] :
+       {std::pair{tr("Next frame\t."), true}, std::pair{tr("Previous frame\t,"), false}}) {
+    QAction* a = speedMenu_->addAction(text);
+    a->setEnabled(video);
+    connect(a, &QAction::triggered, this, [this, forward = forward] {
+      if (!forward) stopNextEpisode();
+      controller_.stepFrame(forward);
+    });
+  }
 }
 
 void MainWindow::rebuildChapterMenu() {
@@ -739,7 +825,8 @@ void MainWindow::rebuildChapterMenu() {
   for (std::size_t i = 0; i < chapters.size(); ++i) {
     std::string name = core::chapterName(chapters, i);
     const std::string number = std::to_string(i + 1);
-    if (name != "Chapter " + number) name = number + ". " + name;  // the number once is enough
+    // The number once is enough.
+    if (name != core::tr("Chapter %1", {number})) name = number + ". " + name;
     const QString text =
         metrics.elidedText(QString::fromStdString(name), Qt::ElideRight, kMaxChapterTextWidth);
     const QString time =
@@ -819,6 +906,7 @@ void MainWindow::openLocation(const QString& location) {
   unfinished_->clear();
   stage_->hide();
   loadingTimer_.start();
+  updateSeekPreview();
   updateTitle();
 
   if (!source->isLocalFile) {
@@ -1004,11 +1092,19 @@ void MainWindow::onFileLoaded() {
   stage_->hide();
   controls_->setPaused(engine_->state().paused);  // the engine only reports changes
   updateTitle();
+  updateSeekPreview();
   showControls();
+}
+
+void MainWindow::updateSeekPreview() {
+  seekHint_->setPictureAspect(engine_->videoAspect());
+  seekHint_->setPicturesOn(settings_.seekPreview && currentIsFile_ && load_ == Load::Loaded &&
+                           core::showsVideo(engine_->tracks()));
 }
 
 void MainWindow::onFileFailed(const QString& message) {
   load_ = Load::None;
+  updateSeekPreview();
   stopNextEpisode();
   loadingTimer_.stop();
   lastError_ = message;
@@ -1050,9 +1146,16 @@ void MainWindow::loadSubtitleFile(const QString& path) {
   if (dot != std::string::npos && core::parseLanguageTag(stem.substr(dot + 1), &tag)) {
     language = tag.full;
   }
-  engine_->addSubtitleFile(path.toStdString(), true, fileName.toStdString(), language);
-  engine_->setSubtitlesVisible(true);
-  showMessage(tr("Subtitle: %1").arg(fileName).toStdString());
+  lookUp([this, generation = generation_, path, fileName, language = std::move(language)] {
+    const QString copy = unicodeCopy(path, language);
+    const std::string known = !copy.isEmpty() && language.empty() ? "bn" : language;
+    return [this, generation, file = copy.isEmpty() ? path : copy, fileName, known] {
+      if (generation != generation_ || !engine_->state().loaded) return;  // for the video before
+      engine_->addSubtitleFile(file.toStdString(), true, fileName.toStdString(), known);
+      engine_->setSubtitlesVisible(true);
+      showMessage(tr("Subtitle: %1").arg(fileName).toStdString());
+    };
+  });
 }
 
 void MainWindow::saveResumePosition() {
@@ -1099,16 +1202,31 @@ void MainWindow::rememberAudioLanguage(const std::string& language) {
   background::saves().start([store, value] { store->saveAudioLanguage(value); });
 }
 
+void MainWindow::rememberSecondSubtitleLanguage(const std::string& language) {
+  const QString value = QString::fromStdString(language);
+  if (value == settings_.secondSubtitleLanguage) return;
+  settings_.secondSubtitleLanguage = value;
+  if (!settingsStore_) return;
+  background::saves().start(
+      [store = settingsStore_, value] { store->saveSecondSubtitleLanguage(value); });
+}
+
 void MainWindow::applySettings(const AppSettings& settings) {
   const bool resumeTurnedOn = settings.resumePlayback && !settings_.resumePlayback;
   const bool offeredUnfinished = canOfferUnfinished();
-  const QString audioLanguage = settings_.audioLanguage;  // not one of the dialog's options
+  // Not among the dialog's options.
+  const QString audioLanguage = settings_.audioLanguage;
+  const QString secondLanguage = settings_.secondSubtitleLanguage;
+  const bool otherLanguage = settings.uiLanguage != settings_.uiLanguage;
   settings_ = settings;
   settings_.audioLanguage = audioLanguage;
+  settings_.secondSubtitleLanguage = secondLanguage;
   settings_.volume = engine_->state().volume;
   settings_.subtitleScale = engine_->state().subtitleScale;
   settings_.nightMode = engine_->state().nightMode;
   persistSettings();
+  if (otherLanguage) applyUiLanguage(settings_.uiLanguage);
+  updateSeekPreview();
   if (canOfferUnfinished() != offeredUnfinished) offerUnfinished();
   // Turning resume on mid-video: start tracking the current file from now on.
   if (resumeTurnedOn && engine_->state().loaded) {
@@ -1502,6 +1620,10 @@ void MainWindow::updateSubtitleFloor() {
     floor -= static_cast<int>(std::ceil(std::max(0.0, needed - 34.0 / 720) * 100));
   }
   engine_->setSubtitleFloor(std::max(floor, 0));
+  // The second subtitle, at the top, goes below the bars there.
+  const bool barsAbove = !titleBar_->isHidden() || (updateBar_ && !updateBar_->isHidden());
+  const double covered = barsAbove && height > 0 ? static_cast<double>(osdTop()) / height : 0;
+  engine_->setSubtitleCeiling(static_cast<int>(std::ceil(std::min(covered, 0.5) * 100)));
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
@@ -1521,7 +1643,8 @@ void MainWindow::keyPressEvent(QKeyEvent* event) {
   }
   stopSeekRepeat();  // like mpv, any other key press ends the repeat
   if (action == core::Action::SeekBackward || action == core::Action::PreviousChapter ||
-      action == core::Action::Pause || action == core::Action::Stop) {
+      action == core::Action::PreviousFrame || action == core::Action::Pause ||
+      action == core::Action::Stop) {
     stopNextEpisode();
   }
   controller_.trigger(action);
@@ -1668,9 +1791,7 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   QString audio, subtitles = tr("Off");
   for (const core::Track& t : engine_->tracks()) {
     if (!t.selected) continue;
-    const std::string language = core::languageDisplayName(core::normalizeLanguage(t.language));
-    const QString name =
-        language.empty() ? tr("Track %1").arg(t.id) : menuText(language);
+    const QString name = languageOf(t);
     if (t.type == core::TrackType::Audio) audio = name;
     if (t.type == core::TrackType::Subtitle && state.subtitlesVisible) subtitles = name;
   }

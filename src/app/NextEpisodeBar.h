@@ -32,6 +32,7 @@ class NextEpisodeBar final : public GlassPanel {
  protected:
   void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent* event) override;
 
  private:
   void tick();

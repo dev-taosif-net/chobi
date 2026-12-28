@@ -3,6 +3,7 @@
 # Toolkit-free logic: no Qt, no libmpv. Unit-tested on its own.
 add_library(chobi_core STATIC
   core/Awake.cpp
+  core/Bijoy.cpp
   core/Chapter.cpp
   core/Episodes.cpp
   core/KeyMap.cpp
@@ -17,7 +18,10 @@ add_library(chobi_core STATIC
   core/PlaybackSpeed.cpp
   core/ResumeStore.cpp
   core/ScreenshotName.cpp
+  core/SubtitleChoice.cpp
   core/SubtitleFinder.cpp
+  core/Text.cpp
+  core/TextBangla.cpp
   core/TimeFormat.cpp
   core/TrackLabel.cpp
 )
@@ -31,8 +35,10 @@ add_library(chobi_app STATIC
   engine/GlassBlur.cpp
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp
+  engine/Thumbnailer.cpp
   app/Background.cpp
   app/Bench.cpp
+  app/BijoySubtitles.cpp
   app/ContinueList.cpp
   app/ControlsBar.cpp
   app/FullscreenTransition.cpp
@@ -58,6 +64,7 @@ add_library(chobi_app STATIC
   app/Style.cpp
   app/Theme.cpp
   app/TitleBar.cpp
+  app/UiText.cpp
   app/UnfinishedVideos.cpp
   app/UpdateBar.cpp
   app/UpdateManifest.cpp

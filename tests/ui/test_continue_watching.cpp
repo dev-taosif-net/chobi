@@ -561,7 +561,7 @@ class ContinueWatchingTest : public QObject {
     QWidget* first = rows().first();
     const QPoint on(20, first->height() / 2);
     QTest::mousePress(first, Qt::LeftButton, Qt::NoModifier, on);
-    list()->setVideos({{keyFor("Other.mkv"), path("Other.mkv").toStdString(), 50, 0, 100}});
+    list()->setVideos({{keyFor("Other.mkv"), path("Other.mkv").toStdString(), 50, 0, 100, {}}});
     QTest::mouseRelease(first, Qt::LeftButton, Qt::NoModifier, on);
     QTRY_COMPARE(engine->opened.size(), std::size_t{1});
     QCOMPARE(engine->opened.back().location, path("New.mkv").toStdString());

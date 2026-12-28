@@ -49,7 +49,6 @@ class ContinueList::Row final : public QAbstractButton {
     forget->setProperty("round", true);
     forget->setIcon(glyphIcon(Glyph::Close, theme::kDimText));
     forget->setIconSize({16, 16});
-    forget->setToolTip(ContinueList::tr("Remove and forget the position"));
   }
 
   void setVideo(const Entry& video) {
@@ -62,6 +61,7 @@ class ContinueList::Row final : public QAbstractButton {
           core::formatTime(std::max(0.0, video.duration - video.position))));
     }
     setAccessibleName(left_.isEmpty() ? name_ : name_ + QStringLiteral(", ") + left_);
+    forget->setToolTip(ContinueList::tr("Remove and forget the position"));
     forget->setAccessibleName(ContinueList::tr("Forget %1").arg(name_));
     const QString where = file.fileName();
     setToolTip(Qt::mightBeRichText(where) ? Qt::convertFromPlainText(where) : where);
@@ -162,6 +162,15 @@ void ContinueList::placeRows() {
 void ContinueList::resizeEvent(QResizeEvent* event) {
   GlassPanel::resizeEvent(event);
   placeRows();
+}
+
+void ContinueList::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) {
+    setAccessibleName(tr("Continue watching"));
+    for (Row* row : rows_) row->setVideo(Entry(row->entry));
+    update();
+  }
+  GlassPanel::changeEvent(event);
 }
 
 void ContinueList::paintEvent(QPaintEvent* event) {

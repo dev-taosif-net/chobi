@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "core/Text.h"
+
 namespace chobi::core {
 namespace {
 
@@ -48,7 +50,7 @@ std::string chapterName(const std::vector<Chapter>& chapters, std::size_t index)
     }
   }
   if (!name.empty() && name.back() == ' ') name.pop_back();
-  return name.empty() ? "Chapter " + std::to_string(index + 1) : name;
+  return name.empty() ? tr("Chapter %1", {std::to_string(index + 1)}) : name;
 }
 
 }  // namespace chobi::core
