@@ -6,8 +6,11 @@
 
 #include <QCheckBox>
 #include <QFontDatabase>
+#include <QGlyphRun>
 #include <QLabel>
 #include <QPushButton>
+#include <QRawFont>
+#include <QTextLayout>
 #include <QToolButton>
 
 #include <algorithm>
@@ -696,7 +699,16 @@ class LookTest : public QObject {
     QCOMPARE(window->osdText(), QString::fromUtf8(u8"শব্দ বন্ধ"));
     NextEpisodeBar next;
     next.start("Show S01E02");
-    QVERIFY(QFontDatabase::families().contains(QStringLiteral("Anek Bangla SemiBold")));
+    // In the font that comes with Chobi, whatever the system has.
+    QTextLayout bangla(settings, chobi::theme::font(14));
+    bangla.beginLayout();
+    bangla.createLine();
+    bangla.endLayout();
+    QStringList fonts;
+    for (const QGlyphRun& run : bangla.glyphRuns()) fonts << run.rawFont().familyName();
+    QVERIFY2(!fonts.isEmpty() && fonts.filter("Anek Bangla").size() == fonts.size(),
+             qPrintable(fonts.join(", ") + " of " +
+                        QFontDatabase::families().filter("Anek").join(", ")));
     // From less than the smallest window gives it: another font may need more.
     for (int width = 300; width <= 1400; width += 19) {
       update.resize(width, update.preferredHeight(width));

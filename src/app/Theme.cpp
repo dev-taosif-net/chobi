@@ -82,8 +82,12 @@ void apply(QApplication& app) {
 
 QFont font(int pixelSize, QFont::Weight weight) {
   QFont f;
-  // The second one only counts once it is loaded, and for letters the first one lacks.
-  if (!family().isEmpty()) f.setFamilies({family(), QStringLiteral("Anek Bangla SemiBold")});
+  // The others only count once they are loaded, and for letters the first one lacks. Both are the
+  // same font: Windows may leave the weight out of its name.
+  if (!family().isEmpty()) {
+    f.setFamilies(
+        {family(), QStringLiteral("Anek Bangla SemiBold"), QStringLiteral("Anek Bangla")});
+  }
   f.setPixelSize(pixelSize);
   f.setWeight(weight);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
