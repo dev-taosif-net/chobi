@@ -5,6 +5,7 @@
 #include <QtTest>
 
 #include <QCheckBox>
+#include <QFontDatabase>
 #include <QLabel>
 #include <QPushButton>
 #include <QToolButton>
@@ -695,7 +696,9 @@ class LookTest : public QObject {
     QCOMPARE(window->osdText(), QString::fromUtf8(u8"শব্দ বন্ধ"));
     NextEpisodeBar next;
     next.start("Show S01E02");
-    for (int width = 336; width <= 1400; width += 19) {
+    QVERIFY(QFontDatabase::families().contains(QStringLiteral("Anek Bangla SemiBold")));
+    // From less than the smallest window gives it: another font may need more.
+    for (int width = 300; width <= 1400; width += 19) {
       update.resize(width, update.preferredHeight(width));
       next.resize(next.preferredSize(width));
       for (const QWidget* bar : {static_cast<QWidget*>(&update), static_cast<QWidget*>(&next)}) {

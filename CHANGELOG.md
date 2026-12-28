@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 ### Fixed
 - **A clip always has the audio track and subtitles of the moment you press V**, also right after
   choosing others.
+- **Right after changing videos**, the audio and subtitle choices are never those of the video before.
 
 ## [0.7.2] - 2026-12-26
 

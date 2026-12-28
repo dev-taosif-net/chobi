@@ -36,6 +36,11 @@ chobi_add_test(test_seek_slider SOURCES ui/test_seek_slider.cpp LIBS chobi_app L
 chobi_add_test(test_look SOURCES ui/test_look.cpp ui/FakeEngine.h LIBS chobi_app LABELS ui)
 target_compile_definitions(test_look PRIVATE CHOBI_PROGRAM="$<TARGET_FILE:chobi>")
 add_dependencies(test_look chobi)
+# Next to the program, as when installed: the system's Bangla font has other sizes.
+add_custom_command(TARGET test_look POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:test_look>/fonts
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${PROJECT_SOURCE_DIR}/assets/fonts/AnekBangla-SemiBold.ttf $<TARGET_FILE_DIR:test_look>/fonts)
 if(WIN32)
   target_link_libraries(test_look PRIVATE shell32 user32)
 endif()

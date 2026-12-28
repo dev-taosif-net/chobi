@@ -423,6 +423,43 @@ class MpvEngineTest : public QObject {
   }
 
   // Picking the subtitle that is already shown must not switch subtitles off in the next file.
+  // Another file's would have the wrong choices, and picking one of them would do anything.
+  void tracksGoWithTheirFile() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QTemporaryDir dir;
+    for (int i = 0; i < 10; ++i) {
+      QVERIFY(load(fixture("h264_aac.mp4")));
+      QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
+      std::vector<std::size_t> seen;
+      QObject context;
+      const auto look = [&] {
+        seen.push_back(tracksOf(engine->tracks(), TrackType::Audio).size());
+      };
+      connect(engine.get(), &PlayerEngine::fileStarted, &context, [&] {
+        seen.clear();  // until now it was about the file before
+        look();
+      });
+      connect(engine.get(), &PlayerEngine::fileLoaded, &context, look);
+      connect(engine.get(), &PlayerEngine::tracksChanged, &context, look);
+      QVERIFY(load(fixture("multi_audio.mkv")));
+      QTRY_VERIFY(tracksOf(engine->tracks(), TrackType::Audio).size() > 1);
+      // From the start of the file: not known yet, or all of them.
+      QVERIFY(std::find(seen.begin(), seen.end(), std::size_t{1}) == seen.end());
+    }
+    // A clip ordered before they are known has its sound all the same.
+    QSignalSpy finished(engine.get(), &PlayerEngine::clipFinished);
+    QObject context;
+    connect(engine.get(), &PlayerEngine::fileLoaded, &context,
+            [&] { engine->saveClip(dir.filePath("early.mp4").toStdString(), 1, 2); });
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    disconnect(engine.get(), nullptr, &context, nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 60000);
+    QVERIFY(finished[0].at(1).toBool());
+    QVERIFY(load(dir.filePath("early.mp4")));
+    QTRY_COMPARE(tracksOf(engine->tracks(), TrackType::Audio).size(), std::size_t{1});
+  }
+
   void fileSwitchKeepsEmbeddedSubtitles() {
     REQUIRE_FIXTURE("two_subs.mkv");
     REQUIRE_FIXTURE("one_sub.mkv");

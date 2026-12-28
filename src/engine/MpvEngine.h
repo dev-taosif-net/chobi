@@ -104,6 +104,8 @@ class MpvEngine final : public PlayerEngine {
   void attachSubtitles(std::int64_t entryId);
   void placePicture();
   void placeSubtitles();
+  void askForTracks();
+  void forgetTracks();
   void setTracks(const mpv_event_property& trackList);
   void avoidCommentary();
   void stopThumbnails();

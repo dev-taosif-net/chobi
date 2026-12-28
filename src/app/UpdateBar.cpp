@@ -128,9 +128,12 @@ void UpdateBar::placeChildren() {
   setRadius(row ? kRow / 2.0 : 24);
   const int buttonTop = row ? (kRow - kButtonHeight) / 2 : height() - 10 - kButtonHeight;
   int right = width() - (row ? kEdge : 12);
+  // In a small window with a wide font, the space around their texts gets less.
+  const int tooWide = qMax(0, buttonsWidth() - kGap - (right - 12));
+  const int buttons = mode_ == Mode::Available ? 3 : mode_ == Mode::Downloading ? 1 : 2;
   for (QPushButton* b : {secondary_, primary_, notes_}) {
     if (b->isHidden()) continue;
-    const int w = b->sizeHint().width();
+    const int w = b->sizeHint().width() - (tooWide + buttons - 1) / buttons;
     right -= w;
     b->setGeometry(right, buttonTop, w, kButtonHeight);
     right -= kGap;

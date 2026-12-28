@@ -329,7 +329,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kVolume, "volume", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kMute, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSpeed, "speed", MPV_FORMAT_DOUBLE);
-  mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NODE);
+  mpv_observe_property(mpv_, kTrackList, "track-list", MPV_FORMAT_NONE);
   mpv_observe_property(mpv_, kSeekable, "seekable", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kPartiallySeekable, "partially-seekable", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kSubVisibility, "sub-visibility", MPV_FORMAT_FLAG);
@@ -402,7 +402,8 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       currentEntry_ = static_cast<const mpv_event_start_file*>(event.data)->playlist_entry_id;
       // Entries older than the one starting now were replaced before they ever played.
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
-      state_.loaded = state_.tracksKnown = false;
+      state_.loaded = false;
+      forgetTracks();
       // After several quick open()s, files that are replaced already may still start.
       switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
@@ -415,10 +416,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       // Only the video had to be self-contained: an .idx subtitle needs the .sub next to it.
       setFlag("access-references", true);
       attachSubtitles(currentEntry_);
-      // Not from what is observed: such a report doesn't say which file it is about, and the
-      // previous file's may still be on its way.
-      mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
-                             MPV_FORMAT_NODE);
+      askForTracks();
       mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "chapter-list",
                              MPV_FORMAT_NODE);
       emit fileLoaded();
@@ -435,9 +433,9 @@ void MpvEngine::handleEvent(const mpv_event& event) {
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
         const auto& property = *static_cast<const mpv_event_property*>(event.data);
         if (std::strcmp(property.name, "chapter-list") != 0) {
-          state_.tracksKnown = true;
+          const bool first = !std::exchange(state_.tracksKnown, true);
           setTracks(property);
-          avoidCommentary();
+          if (first) avoidCommentary();
         } else if (property.format == MPV_FORMAT_NODE) {
           setChapters(parseChapterList(*static_cast<const mpv_node*>(property.data)));
         }
@@ -448,7 +446,8 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       break;
     case MPV_EVENT_END_FILE: {
       const auto* end = static_cast<const mpv_event_end_file*>(event.data);
-      state_.loaded = state_.tracksKnown = false;
+      state_.loaded = false;
+      forgetTracks();
       setChapters({});
       emit fileEnded();
       if (end->reason == MPV_END_FILE_REASON_ERROR && !switchingFile_) {  // else nobody asks any more
@@ -544,7 +543,9 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
         emit speedChanged(d);
       }
       break;
-    case kTrackList: setTracks(p); break;
+    case kTrackList:
+      if (state_.loaded) askForTracks();
+      break;
     case kSeekable:
     case kPartiallySeekable:
       (id == kSeekable ? seekable_ : partiallySeekable_) = flag;
@@ -607,6 +608,18 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
     default:
       break;
   }
+}
+
+// What is observed only says that something changed. A report with the tracks in it doesn't tell
+// which file it is about, and one about the file before may still be on its way.
+void MpvEngine::askForTracks() {
+  mpv_get_property_async(mpv_, static_cast<std::uint64_t>(currentEntry_), "track-list",
+                         MPV_FORMAT_NODE);
+}
+
+void MpvEngine::forgetTracks() {
+  state_.tracksKnown = false;
+  if (!tracks_.empty()) setTracks({});
 }
 
 void MpvEngine::setTracks(const mpv_event_property& trackList) {
@@ -1053,7 +1066,8 @@ void MpvEngine::startClip(const QByteArray& source) {
   request.fontsDir = fontsDir_;
   request.subtitleFont = subtitleFont_;
   request.verboseLog = verboseLog_;
-  for (const core::Track& t : order.tracks) {
+  // Ordered as soon as the file was open: by now they are known.
+  for (const core::Track& t : order.state.tracksKnown ? order.tracks : tracks_) {
     if (!t.selected && !t.secondary) continue;
     if (t.type == core::TrackType::Audio) request.audioTrack = t.id;
     if (t.type != core::TrackType::Subtitle || !order.state.subtitlesVisible) continue;
