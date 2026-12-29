@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stands in for the desktop's file dialog: always chooses FILE. Usage: portal.py FILE LOG"""
+"""Stands in for the desktop: its file dialog always chooses FILE, and its colours are light.
+
+Usage: portal.py FILE LOG [SECONDS]     SECONDS: how long each answer about the colours takes
+"""
 import sys
+import time
 
 import dbus
 import dbus.mainloop.glib
@@ -25,6 +29,11 @@ class Portal(dbus.service.Object):
         files = dbus.Array([GLib.filename_to_uri(sys.argv[1])], signature="s")
         GLib.timeout_add(500, lambda: request.Response(0, {"uris": files}))
         return dbus.ObjectPath(REQUEST)
+
+    @dbus.service.method("org.freedesktop.portal.Settings", in_signature="as", out_signature="a{sa{sv}}")
+    def ReadAll(self, groups):
+        time.sleep(float(sys.argv[3]) if len(sys.argv) > 3 else 0)  # one question after the other
+        return {"org.freedesktop.appearance": {"color-scheme": dbus.UInt32(0)}}
 
     @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
     def Get(self, interface, name):

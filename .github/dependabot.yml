@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # Actions are pinned to commits; this keeps the pins current. A new version waits a week, so that
+  # a compromised one is likely found out before it gets here.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

@@ -8,6 +8,22 @@ Please include your OS and version, the Chobi version (`chobi --version`), and f
 problems the output of `CHOBI_MPV_LOG=1 chobi yourfile.mkv 2> log.txt`. Do not attach copyrighted
 media; describe it (container, codecs) or share a short clip you made yourself.
 
+## Sending a change
+
+Anyone can; you don't need to be a member of the project.
+
+1. For anything large, open an issue first, so that no work is wasted. Issues labelled
+   [good first issue](https://github.com/dev-taosif-net/chobi/labels/good%20first%20issue) are a good start.
+2. Fork the repository and make a branch: `git switch -c fix/what-it-fixes`.
+3. Make the change with its tests, and run the suite (below).
+4. Push to your fork and open a pull request against `main`. A maintainer has to approve the CI run of
+   an outside contributor, so it may not start at once.
+5. When `CI passed` is green and the comments are resolved, a maintainer merges it as one commit.
+
+`main` is protected: nobody pushes to it directly, the maintainers included. New GitHub Actions must
+be pinned to a full commit, and need a maintainer to allow them first. Security problems go
+[here, privately](SECURITY.md), not into an issue or a pull request.
+
 ## Building and testing
 
 See [docs/building.md](docs/building.md). Before opening a pull request:

@@ -34,6 +34,8 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_app_entry` | Linux: the AppImage's own entry in the app menu: awkward paths, a moved file, entries of others left alone, asked once and never over a video, the switch in the settings |
 | `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
+| `test_release` | Linux: `scripts/release.sh` against a local stand-in for GitHub: the pull request, the tag only after the merge, and everything it must refuse |
+| `test_setup_release_key` | Linux: the signing key goes to the protected environment, is never printed, and is never replaced by accident |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
 
@@ -46,8 +48,9 @@ it on Ubuntu 26.04 and Debian 13 (Qt 6.10 and 6.8), and keeps a picture of every
 
 It proves that a menu closes on a click anywhere (quick, slow, on a busy Chobi, by touch), submenus open
 and stay, shortcuts work with Bangla and Russian layouts, a video opened from the desktop brings the
-window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu works, the title bar is dark, the picture shows without a graphics card, and always on top works
-through XWayland.
+window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu
+works, the title bar is dark, also on a slow desktop, the picture shows without a graphics card, and
+always on top works through XWayland.
 
 It needs root, so run it in a container; `.github/workflows/ci.yml` (job `desktop`) lists the packages:
 
