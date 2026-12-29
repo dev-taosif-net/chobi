@@ -66,6 +66,38 @@ Action actionForKey(Key key, KeyModifiers m) {
   return Action::None;
 }
 
+Key keyAtPlace(unsigned code) {
+  switch (code) {
+    case 12: return Key::Minus;
+    case 13: return Key::Plus;
+    case 16: return Key::Q;
+    case 17: return Key::W;
+    case 20: return Key::T;
+    case 23: return Key::I;
+    case 24: return Key::O;
+    case 25: return Key::P;
+    case 26: return Key::BracketLeft;
+    case 27: return Key::BracketRight;
+    case 30: return Key::A;
+    case 31: return Key::S;
+    case 32: return Key::D;
+    case 33: return Key::F;
+    case 36: return Key::J;
+    case 37: return Key::K;
+    case 38: return Key::L;
+    case 43: return Key::Backslash;
+    case 44: return Key::Z;
+    case 45: return Key::X;
+    case 46: return Key::C;
+    case 47: return Key::V;
+    case 49: return Key::N;
+    case 50: return Key::M;
+    case 51: return Key::Comma;
+    case 52: return Key::Period;
+    default: return Key::Unknown;
+  }
+}
+
 bool isMediaKey(Key key) {
   switch (key) {
     case Key::MediaPlayPause:

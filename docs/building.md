@@ -11,21 +11,21 @@ qtbase), libmpv ≥ 0.38 (client API 2.x). `ffmpeg` and `bash` are needed only t
 
 ```bash
 sudo apt install build-essential cmake ninja-build pkg-config git \
-                 qt6-base-dev qt6-wayland libmpv-dev ffmpeg fonts-noto-core
+                 qt6-base-dev qt6-wayland libwayland-dev libmpv-dev ffmpeg fonts-noto-core
 ```
 
 ### Fedora
 
 ```bash
 sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config qt6-qtbase-devel \
-                 qt6-qtwayland mpv-libs-devel ffmpeg-free google-noto-sans-bengali-fonts
+                 qt6-qtwayland wayland-devel mpv-libs-devel ffmpeg-free google-noto-sans-bengali-fonts
 ```
 (RPM Fusion's `mpv-libs-devel`/`ffmpeg` give wider codec coverage than `ffmpeg-free`.)
 
 ### Arch
 
 ```bash
-sudo pacman -S base-devel cmake ninja qt6-base qt6-wayland mpv ffmpeg noto-fonts
+sudo pacman -S base-devel cmake ninja qt6-base qt6-wayland wayland mpv ffmpeg noto-fonts
 ```
 
 ### Build, test, run, install

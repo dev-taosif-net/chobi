@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <iterator>
+#include <utility>
+
 #include <QtTest>
 
 #include "core/KeyMap.h"
@@ -81,6 +84,36 @@ class KeyMapTest : public QObject {
       QVERIFY(isMediaKey(key));
     }
     for (Key key : {Key::Unknown, Key::Space, Key::N, Key::P}) QVERIFY(!isMediaKey(key));
+  }
+
+  // For layouts without Latin letters. Every shortcut that is a letter or a sign has its place.
+  void placesOnTheKeyboard() {
+    const char* rows[] = {"QWERTYUIOP[]", "ASDFGHJKL;'", "ZXCVBNM,./"};
+    const unsigned starts[] = {16, 30, 44};
+    const std::pair<char, Key> known[] = {
+        {'Q', Key::Q}, {'W', Key::W}, {'T', Key::T}, {'I', Key::I}, {'O', Key::O}, {'P', Key::P},
+        {'[', Key::BracketLeft}, {']', Key::BracketRight}, {'A', Key::A}, {'S', Key::S},
+        {'D', Key::D}, {'F', Key::F}, {'J', Key::J}, {'K', Key::K}, {'L', Key::L}, {'Z', Key::Z},
+        {'X', Key::X}, {'C', Key::C}, {'V', Key::V}, {'N', Key::N}, {'M', Key::M},
+        {',', Key::Comma}, {'.', Key::Period}};
+    std::size_t found = 0;
+    for (int row = 0; row < 3; ++row) {
+      for (unsigned i = 0; rows[row][i]; ++i) {
+        Key expected = Key::Unknown;
+        for (const auto& [letter, key] : known) {
+          if (letter == rows[row][i]) expected = key;
+        }
+        QVERIFY2(keyAtPlace(starts[row] + i) == expected, &rows[row][i]);
+        if (expected != Key::Unknown) ++found;
+      }
+    }
+    QCOMPARE(found, std::size(known));
+    QCOMPARE(keyAtPlace(12), Key::Minus);
+    QCOMPARE(keyAtPlace(13), Key::Plus);
+    QCOMPARE(keyAtPlace(43), Key::Backslash);
+    for (unsigned code : {0u, 1u, 14u, 28u, 57u, 105u, 200u, ~0u}) {
+      QCOMPARE(keyAtPlace(code), Key::Unknown);
+    }
   }
 
   void backspaceNeverQuits() {

@@ -36,6 +36,7 @@
 #include <QWidgetAction>
 #include <QWindow>
 
+#include "app/AppEntry.h"
 #include "app/Background.h"
 #include "app/BijoySubtitles.h"
 #include "app/ContinueList.h"
@@ -137,6 +138,24 @@ core::Key toCoreKey(int key) {
     case Qt::Key_MediaPrevious: return core::Key::MediaPrevious;
     default: return core::Key::Unknown;
   }
+}
+
+// A Bangla, Arabic or Russian layout has no letters for the shortcuts. There the key counts that
+// has the letter on a US keyboard, where many such keyboards also print it.
+core::Key pressedKey(const QKeyEvent& event) {
+  const core::Key key = toCoreKey(event.key());
+  constexpr int kLatinEnd = 0x250;  // é or ß are letters of their own: no shortcut
+  const bool named = event.key() >= Qt::Key_Escape && event.key() != Qt::Key_unknown;
+  if (key != core::Key::Unknown || named || (event.key() > 0 && event.key() < kLatinEnd)) {
+    return key;
+  }
+#ifdef Q_OS_WIN
+  return core::keyAtPlace(event.nativeScanCode());
+#else
+  constexpr quint32 kXkbOffset = 8;  // X11 and Wayland count from there
+  const quint32 code = event.nativeScanCode();
+  return code > kXkbOffset ? core::keyAtPlace(code - kXkbOffset) : core::Key::Unknown;
+#endif
 }
 
 core::KeyModifiers toCoreModifiers(Qt::KeyboardModifiers m) {
@@ -295,7 +314,8 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
       instance_(services.instance),
       mediaControls_(services.mediaControls),
       screenshotFolder_(std::move(services.screenshotFolder)),
-      clipFolder_(std::move(services.clipFolder)) {
+      clipFolder_(std::move(services.clipFolder)),
+      appEntry_(std::move(services.appEntry)) {
   setWindowTitle(QStringLiteral("Chobi"));
   setAcceptDrops(true);
   setFocusPolicy(Qt::StrongFocus);
@@ -417,7 +437,10 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   }
   resize(960, 540);
   // Once the event loop runs: by then a video given at startup is on its way, and nothing is read.
-  QTimer::singleShot(0, this, &MainWindow::offerUnfinished);
+  QTimer::singleShot(0, this, [this] {
+    offerUnfinished();
+    lookForAppEntry();
+  });
 }
 
 MainWindow::~MainWindow() {
@@ -537,9 +560,7 @@ void MainWindow::triggerFromDesktop(core::Action action) {
 
 void MainWindow::connectUpdater() {
   if (!updater_ || !updater_->enabled()) return;
-  updateBar_ = new UpdateBar(this);
-  glass_->track(updateBar_);
-  connect(updateBar_, &UpdateBar::layoutChanged, this, &MainWindow::layoutOverlays);
+  createUpdateBar();
 
   auto markChecked = [this] {
     settings_.lastUpdateCheck = QDateTime::currentSecsSinceEpoch();
@@ -583,6 +604,49 @@ void MainWindow::connectUpdater() {
       QDateTime::currentSecsSinceEpoch() - settings_.lastUpdateCheck >= kAutoUpdateCheckInterval) {
     QTimer::singleShot(kAutoUpdateCheckDelayMs, this, [this] { checkForUpdates(false); });
   }
+}
+
+void MainWindow::createUpdateBar() {
+  if (updateBar_) return;
+  updateBar_ = new UpdateBar(this);
+  glass_->track(updateBar_);
+  connect(updateBar_, &UpdateBar::layoutChanged, this, &MainWindow::layoutOverlays);
+}
+
+// An AppImage isn't among the desktop's apps by itself. Offers that once, while nothing plays.
+void MainWindow::lookForAppEntry() {
+  if (!appEntry_) return;
+  lookUp([this, entry = appEntry_] {
+    entry->followAppImage();
+    const bool possible = entry->isPossible(), exists = entry->exists();
+    return [this, possible, exists] {
+      appEntryExists_ = exists;
+      if (!possible) appEntry_.reset();
+      const bool busy = load_ != Load::None || mini_ || (updateBar_ && !updateBar_->isHidden());
+      if (!possible || exists || settings_.appEntryOffered || busy) return;
+      createUpdateBar();
+      connect(updateBar_, &UpdateBar::appEntryAnswered, this, [this](bool wanted) {
+        settings_.appEntryOffered = true;
+        persistSettings();
+        if (wanted) setAppEntry(true);
+      });
+      updateBar_->offerAppEntry();
+    };
+  });
+}
+
+void MainWindow::setAppEntry(bool wanted) {
+  lookUp([this, entry = appEntry_, wanted] {
+    if (!wanted) entry->remove();
+    const bool done = wanted ? entry->add() : !entry->exists();
+    return [this, wanted, done] {
+      if (done) appEntryExists_ = wanted;
+      showMessage((!done    ? tr("Could not change the app menu")
+                   : wanted ? tr("Chobi is in the app menu now")
+                            : tr("Chobi is no longer in the app menu"))
+                      .toStdString());
+    };
+  });
 }
 
 // The mini player has no room for the bar.
@@ -910,6 +974,7 @@ void MainWindow::openLocation(const QString& location) {
   positionKnown_ = false;
   lastError_.clear();
   unfinished_->clear();
+  if (updateBar_ && updateBar_->isOffering()) updateBar_->hide();  // asks again another time
   stage_->hide();
   layoutStartScreen();
   loadingTimer_.start();
@@ -1262,7 +1327,11 @@ void MainWindow::applySettings(const AppSettings& settings) {
 
 void MainWindow::openSettings() {
   stopNextEpisode();
-  SettingsDialog dialog(settings_, updater_ && updater_->enabled(), this);
+  SettingsOffers offers;
+  offers.updates = updater_ && updater_->enabled();
+  offers.aboveOnWayland = xwaylandCouldKeepOnTop();
+  if (appEntry_) offers.appEntry = appEntryExists_;
+  SettingsDialog dialog(settings_, offers, this);
   connect(&dialog, &SettingsDialog::checkNowRequested, this, [this] { checkForUpdates(true); });
   connect(&dialog, &SettingsDialog::forgetPositionsRequested, this, [this] {
     if (!resume_) return;
@@ -1273,7 +1342,9 @@ void MainWindow::openSettings() {
   Veil veil(this);
   if (osd_->isVisible()) osd_->raise();
   glass_->track(&dialog, SettingsDialog::kRadius);
-  if (dialog.exec() == QDialog::Accepted) applySettings(dialog.settings(settings_));
+  if (dialog.exec() != QDialog::Accepted) return;
+  applySettings(dialog.settings(settings_));
+  if (appEntry_ && dialog.wantsAppEntry() != appEntryExists_) setAppEntry(dialog.wantsAppEntry());
 }
 
 void MainWindow::openFromAnotherLaunch(const QString& location, const QByteArray& activationToken) {
@@ -1312,6 +1383,10 @@ void MainWindow::setFullscreen(bool fullscreen) {
 }
 
 bool MainWindow::canStayOnTop() const { return chobi::canStayOnTop(); }
+
+bool MainWindow::canAllowStayOnTop() const {
+  return !chobi::canStayOnTop() && xwaylandCouldKeepOnTop();
+}
 
 void MainWindow::setAlwaysOnTop(bool onTop) {
   if (onTop == onTop_ || !canStayOnTop()) return;
@@ -1653,7 +1728,7 @@ void MainWindow::updateSubtitleFloor() {
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
-  const core::Key key = toCoreKey(event->key());
+  const core::Key key = pressedKey(*event);
   const core::Action action = core::actionForKey(key, toCoreModifiers(event->modifiers()));
   // One press must not count twice.
   const bool handledElsewhere =
@@ -1900,7 +1975,7 @@ std::unique_ptr<GlassMenu> MainWindow::buildContextMenu() {
   } else {
     add(Glyph::Clip, tr("Save clip\tV"), [this] { controller_.saveClip(); })->setEnabled(video);
   }
-  if (canStayOnTop()) {
+  if (canStayOnTop() || canAllowStayOnTop()) {  // the second says where to allow it
     QAction* onTop =
         add(Glyph::OnTop, tr("Always on top\tT"), [this] { controller_.toggleAlwaysOnTop(); });
     // Checked, a tick takes the place of the icon.

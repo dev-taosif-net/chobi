@@ -21,6 +21,8 @@ constexpr char kNightMode[] = "audio/nightMode";
 constexpr char kSubtitleScale[] = "subtitles/scale";
 constexpr char kSecondLanguage[] = "subtitles/secondLanguage";
 constexpr char kUiLanguage[] = "ui/language";
+constexpr char kAboveOnWayland[] = "window/aboveOnWayland";
+constexpr char kAppEntryOffered[] = "desktop/appEntryOffered";
 constexpr char kCheckForUpdates[] = "updates/autoCheck";
 constexpr char kLastUpdateCheck[] = "updates/lastCheck";
 
@@ -51,6 +53,8 @@ AppSettings SettingsStore::load() const {
   const double scale = ini.value(kSubtitleScale, s.subtitleScale).toDouble(&ok);
   if (ok) s.subtitleScale = core::clampSubtitleScale(scale);
   s.nightMode = ini.value(kNightMode, s.nightMode).toBool();
+  s.aboveOnWayland = ini.value(kAboveOnWayland, s.aboveOnWayland).toBool();
+  s.appEntryOffered = ini.value(kAppEntryOffered, s.appEntryOffered).toBool();
   s.checkForUpdates = ini.value(kCheckForUpdates, s.checkForUpdates).toBool();
   s.lastUpdateCheck = ini.value(kLastUpdateCheck, s.lastUpdateCheck).toLongLong();
   return s;
@@ -68,6 +72,8 @@ void SettingsStore::save(const AppSettings& s) {
   ini.setValue(kSubtitleScale, core::clampSubtitleScale(s.subtitleScale));
   ini.setValue(kNightMode, s.nightMode);
   ini.setValue(kUiLanguage, s.uiLanguage);
+  ini.setValue(kAboveOnWayland, s.aboveOnWayland);
+  ini.setValue(kAppEntryOffered, s.appEntryOffered);
   ini.setValue(kCheckForUpdates, s.checkForUpdates);
   ini.setValue(kLastUpdateCheck, s.lastUpdateCheck);
   ini.sync();

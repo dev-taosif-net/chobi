@@ -226,7 +226,8 @@ class LookTest : public QObject {
     const std::vector<std::function<void()>> states = {
         [&] { bar.showAvailable("0.5.0", true); }, [&] { bar.showProgress(42, 100); },
         [&] { bar.showInstalled("0.5.0"); },
-        [&] { bar.showError("The server sent a file that does not match its signature"); }};
+        [&] { bar.showError("The server sent a file that does not match its signature"); },
+        [&] { bar.offerAppEntry(); }};
     for (const auto& state : states) {
       state();
       for (int width = 336; width <= 1400; width += 19) {
@@ -766,6 +767,33 @@ class LookTest : public QObject {
     });
     window->openSettings();
     QVERIFY(!window->settings().rememberVolume);
+  }
+
+  // With everything that some system offers.
+  void settingsFitInBothLanguages() {
+    for (const char* language : {"en", "bn"}) {
+      chobi::applyUiLanguage(QLatin1String(language));
+      chobi::SettingsDialog dialog(AppSettings{}, {true, true, true});
+      dialog.fitInto(720);  // a screen of 768 pixels
+      dialog.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+      if (qEnvironmentVariableIsSet("CHOBI_SHOTS")) {
+        dialog.grab().save(qEnvironmentVariable("CHOBI_SHOTS") + "/settings-" + language + ".png");
+      }
+      QVERIFY2(dialog.height() <= 720, qPrintable(QString::number(dialog.height())));
+      for (const QWidget* w : dialog.findChildren<QWidget*>()) {
+        if (!qobject_cast<const QLabel*>(w) && !qobject_cast<const QAbstractButton*>(w)) continue;
+        if (!w->isVisible()) continue;
+        const bool wraps = w->hasHeightForWidth();
+        const QString what = w->property("text").toString();
+        QVERIFY2(w->height() >= (wraps ? w->heightForWidth(w->width()) : w->minimumSizeHint().height()),
+                 qPrintable(what));
+        QVERIFY2(wraps || w->width() >= w->sizeHint().width(), qPrintable(what));
+        const QRect place(w->mapTo(&dialog, QPoint()), w->size());
+        QVERIFY2(dialog.rect().contains(place), qPrintable(what));
+      }
+    }
+    chobi::applyUiLanguage(QStringLiteral("en"));
   }
 
   void playButtonShowsWhatAClickDoes() {

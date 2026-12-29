@@ -45,6 +45,10 @@ UpdateBar::UpdateBar(QWidget* parent) : GlassPanel(parent) {
       case Mode::Available:
       case Mode::Error: emit installClicked(); break;
       case Mode::Installed: emit restartClicked(); break;
+      case Mode::AppEntry:
+        hide();
+        emit appEntryAnswered(true);
+        break;
       case Mode::Downloading: break;
     }
   });
@@ -52,6 +56,7 @@ UpdateBar::UpdateBar(QWidget* parent) : GlassPanel(parent) {
   connect(secondary_, &QPushButton::clicked, this, [this] {
     if (mode_ == Mode::Downloading) emit cancelClicked();
     hide();
+    if (mode_ == Mode::AppEntry) emit appEntryAnswered(false);
   });
   hide();
 }
@@ -70,7 +75,9 @@ void UpdateBar::setMode(Mode mode) {
 
 void UpdateBar::updateTexts() {
   notes_->setText(tr("What's new"));
-  secondary_->setText(mode_ == Mode::Downloading ? tr("Cancel") : tr("Later"));
+  secondary_->setText(mode_ == Mode::Downloading ? tr("Cancel")
+                      : mode_ == Mode::AppEntry  ? tr("No, thanks")
+                                                 : tr("Later"));
   switch (mode_) {
     case Mode::Available:
       label_->setText(tr("Chobi %1 is available.").arg(detail_));
@@ -86,6 +93,10 @@ void UpdateBar::updateTexts() {
     case Mode::Error:
       label_->setText(tr("Update failed: %1").arg(detail_));
       primary_->setText(tr("Try again"));
+      break;
+    case Mode::AppEntry:
+      label_->setText(tr("Add Chobi to the app menu and to “Open with”?"));
+      primary_->setText(tr("Add"));
       break;
   }
 }
@@ -179,6 +190,7 @@ void UpdateBar::paintEvent(QPaintEvent* event) {
   p.drawEllipse(disc);
   const Glyph glyph = bad                       ? Glyph::Alert
                       : mode_ == Mode::Installed ? Glyph::Check
+                      : mode_ == Mode::AppEntry  ? Glyph::Folder
                                                  : Glyph::Update;
   glyphIcon(glyph, bad ? theme::kText : theme::kAccentText).paint(&p, disc.adjusted(10, 10, -10, -10));
   if (progress_.isNull()) return;
@@ -217,6 +229,8 @@ void UpdateBar::showError(const QString& message) {
   detail_ = message;
   setMode(Mode::Error);
 }
+
+void UpdateBar::offerAppEntry() { setMode(Mode::AppEntry); }
 
 QString UpdateBar::text() const { return label_->text(); }
 

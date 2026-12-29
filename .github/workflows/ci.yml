@@ -42,7 +42,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git ca-certificates \
-            qt6-base-dev libmpv-dev ffmpeg fonts-noto-core dbus-daemon
+            qt6-base-dev libwayland-dev libmpv-dev ffmpeg fonts-noto-core dbus-daemon
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: Configure
         run: >
@@ -56,6 +56,48 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
+
+  # Clicks, menus, keyboards, title bar and windows on a real desktop. The offscreen tests can't see
+  # what a desktop does differently from Windows.
+  desktop:
+    name: Desktop / GNOME on ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04
+            extra: gnome-shell-ubuntu-extensions yaru-theme-gnome-shell
+          - image: debian:trixie
+            extra: ""
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config git ca-certificates \
+            qt6-base-dev qt6-wayland qt6-xdgdesktopportal-platformtheme libwayland-dev libmpv-dev ffmpeg \
+            gnome-shell xwayland dbus-daemon python3-dbus python3-dbusmock python3-gi imagemagick desktop-file-utils \
+            libgl1-mesa-dri libegl-mesa0 xdg-desktop-portal xdg-desktop-portal-gnome \
+            ${{ matrix.extra }}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOBI_BUILD_TESTS=OFF
+          cmake --build build --target chobi
+      - name: Test
+        env:
+          CHOBI_DESKTOP_SHOTS: shots
+        run: python3 tests/desktop/test_desktop.py build/src/chobi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: failure()
+        with:
+          name: desktop-${{ strategy.job-index }}
+          path: shots
+          if-no-files-found: ignore
 
   windows:
     name: Windows / MSYS2 UCRT64

@@ -3,6 +3,7 @@
 
 #include <mpv/render_gl.h>
 
+#include <string_view>
 #include <vector>
 
 #include <QGuiApplication>
@@ -24,6 +25,15 @@ void* getProcAddress(void*, const char* name) {
   return ctx ? reinterpret_cast<void*>(ctx->getProcAddress(name)) : nullptr;
 }
 
+// By the name OpenGL gives its renderer.
+bool drawnByProcessor(std::string_view renderer) {
+  for (std::string_view name : {"llvmpipe", "softpipe", "SwiftShader", "GDI Generic",
+                                "Microsoft Basic Render Driver"}) {
+    if (renderer.find(name) != std::string_view::npos) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 MpvVideoWidget::MpvVideoWidget(MpvEngine* engine, QWidget* parent)
@@ -39,6 +49,16 @@ MpvVideoWidget::~MpvVideoWidget() { destroyRenderContext(); }
 
 void MpvVideoWidget::initializeGL() {
   if (render_ || !engine_ || !engine_->handle()) return;
+
+  // Without a graphics card (virtual machines, missing drivers) the processor draws. mpv's usual
+  // filters are slow there, and with Mesa's llvmpipe the picture often stays black.
+  const auto* renderer =
+      reinterpret_cast<const char*>(context()->functions()->glGetString(GL_RENDERER));
+  if (renderer && drawnByProcessor(renderer)) {
+    for (const char* filter : {"scale", "cscale", "dscale"}) {
+      mpv_set_property_string(engine_->handle(), filter, "bilinear");
+    }
+  }
 
   mpv_opengl_init_params glInit{&getProcAddress, nullptr};
   int advancedControl = 1;

@@ -33,6 +33,13 @@ chobi_add_test(test_continue_watching SOURCES ui/test_continue_watching.cpp ui/F
 chobi_add_test(test_start_screen SOURCES ui/test_start_screen.cpp ui/FakeEngine.h
   LIBS chobi_app LABELS ui)
 
+if(NOT WIN32)
+  chobi_add_test(test_app_entry SOURCES ui/test_app_entry.cpp ui/FakeEngine.h
+    LIBS chobi_app LABELS ui)
+  target_compile_definitions(test_app_entry PRIVATE
+    CHOBI_LINUX_FILES="${PROJECT_SOURCE_DIR}/packaging/linux")
+endif()
+
 chobi_add_test(test_seek_slider SOURCES ui/test_seek_slider.cpp LIBS chobi_app LABELS ui)
 
 # Look and layout: theme, bars at every width, menus, settings, blur regions, program icon.

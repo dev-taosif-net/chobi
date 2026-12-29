@@ -16,6 +16,9 @@
 #include <QWidget>
 
 #include "app/Style.h"
+#ifndef Q_OS_WIN
+#include "app/TitleBarColorLinux.h"
+#endif
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -117,7 +120,7 @@ void darkenTitleBar(QWidget* window) {
   const COLORREF caption = RGB(kSurface.red(), kSurface.green(), kSurface.blue());
   DwmSetWindowAttribute(hwnd, kCaptionColor, &caption, sizeof caption);
 #else
-  Q_UNUSED(window);
+  darkenQtTitleBar(window->windowHandle());
 #endif
 }
 

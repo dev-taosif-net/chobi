@@ -15,6 +15,19 @@ bool canStayOnTop() {
   return !QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
 }
 
+bool xwaylandCouldKeepOnTop() {
+#ifdef Q_OS_LINUX
+  return !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && !qEnvironmentVariableIsEmpty("DISPLAY");
+#else
+  return false;
+#endif
+}
+
+void startThroughXWayland() {
+  if (!xwaylandCouldKeepOnTop() || !qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) return;
+  qputenv("QT_QPA_PLATFORM", "xcb;wayland");  // the second if the first doesn't work after all
+}
+
 void setStaysOnTop(QWidget* window, bool onTop) {
 #ifdef Q_OS_WIN
   // Without Qt, which would work out the window's whole style anew, also while it is maximized.

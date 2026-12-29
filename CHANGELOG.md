@@ -18,6 +18,10 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **Audio delay (J and K)** for wireless headphones and speakers whose sound comes late, in steps of
   0.05 s, also in the Audio menu. It stays until Chobi is closed.
 - **Frame by frame** with `,` and `.`, also in the Speed menu.
+- **Linux: Chobi in the app menu and in "Open with"**, with its icon, also as an AppImage. It asks once;
+  Settings can change it later. The entry goes on working after the file is moved or updated.
+- **Linux: always on top with Wayland.** Settings → Allow always on top. It also puts the mini player
+  in the corner. Chobi then runs through XWayland.
 
 ### Changed
 - **A new start screen** instead of an empty frame: framed pictures, a button that opens a video, and
@@ -29,6 +33,14 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **A clip always has the audio track and subtitles of the moment you press V**, also right after
   choosing others.
 - **Right after changing videos**, the audio and subtitle choices are never those of the video before.
+- **Linux: a click outside always closes a menu.** On GNOME with Wayland it could stay open after a
+  click on Chobi's title bar or, with a maximized window, on the bar at the top of the screen.
+- **Shortcuts work with a Bangla keyboard layout**, and with others that have no Latin letters. The key
+  counts that has the letter on a US keyboard.
+- **Linux: a video opened while Chobi runs** brings the window to the front, also a minimized one.
+- **AppImage: the desktop's own file dialog** opens videos and subtitles, instead of a plain one.
+- **Linux: the title bar is dark** on GNOME with Wayland, like the rest of Chobi.
+- **The picture is no longer black without a graphics card**, for example in a virtual machine.
 
 ## [0.7.2] - 2026-12-26
 

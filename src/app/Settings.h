@@ -24,6 +24,9 @@ struct AppSettings {
   // The same for a second subtitle; "": none wanted.
   QString secondSubtitleLanguage;
   QString uiLanguage;  // "en" or "bn"; "": the system's
+  // Linux: run through XWayland, where a window may stay above others. From the next start.
+  bool aboveOnWayland = false;
+  bool appEntryOffered = false;  // the user has answered whether Chobi goes to the app menu
 
   // Volume the engine should start with.
   double startupVolume() const;

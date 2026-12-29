@@ -104,6 +104,10 @@ Action actionForKey(Key key, KeyModifiers modifiers);
 
 bool isMediaKey(Key key);
 
+// The key at a place of the keyboard, whatever the layout writes there: the one a US keyboard has.
+// The numbers are those of Linux (evdev), which are also the scan codes of Windows.
+Key keyAtPlace(unsigned code);
+
 const char* actionName(Action action);
 
 }  // namespace chobi::core

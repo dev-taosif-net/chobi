@@ -7,6 +7,7 @@ Comment[bn]=হালকা ভিডিও প্লেয়ার
 Exec=chobi -- %U
 Icon=io.github.dev_taosif_net.Chobi
 Terminal=false
+StartupNotify=true
 Categories=AudioVideo;Video;Player;Qt;
 Keywords=video;movie;player;subtitles;mkv;mp4;
 StartupWMClass=chobi

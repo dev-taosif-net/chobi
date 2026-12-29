@@ -77,7 +77,7 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | C | Screenshot, saved in `Pictures/Chobi` |
 | V | Save the section marked with L as a clip, in `Videos/Chobi` |
 | I | Mini player |
-| T | Always on top (not on Wayland) |
+| T | Always on top (on Wayland: first turn on Settings → Allow always on top) |
 | D | Night mode on / off |
 | [ / ] | Slower / faster (0.5× to 2×) |
 | \ | Normal speed |
@@ -132,7 +132,8 @@ Download from **[Releases](https://github.com/dev-taosif-net/chobi/releases/late
   folder but doesn't update itself.
 - **Linux (x86_64):** `Chobi-x.y.z-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
   It needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04+, Fedora 42+, Arch) and your normal
-  desktop graphics/audio libraries.
+  desktop graphics/audio libraries. The first time, it offers to add Chobi to your app menu and to
+  "Open with".
 
 ## Updates
 

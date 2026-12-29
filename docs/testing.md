@@ -32,9 +32,35 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
 | `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, two subtitles at once, frame steps, audio delay, preview pictures, legacy encoding, broken files, partial download, 100-switch memory growth |
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
+| `test_app_entry` | Linux: the AppImage's own entry in the app menu: awkward paths, a moved file, entries of others left alone, asked once and never over a video, the switch in the settings |
 | `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
+
+### On a real Linux desktop
+
+`tests/desktop/test_desktop.py` starts a GNOME Shell without a screen and uses Chobi in it with a real
+mouse pointer, touch and keyboard. Offscreen tests can't see what a desktop does differently from
+Windows: they all passed while menus stayed open, shortcuts were dead and windows stayed behind. CI runs
+it on Ubuntu 26.04 and Debian 13 (Qt 6.10 and 6.8), and keeps a picture of every failure.
+
+It proves that a menu closes on a click anywhere (quick, slow, on a busy Chobi, by touch), submenus open
+and stay, shortcuts work with Bangla and Russian layouts, a video opened from the desktop brings the
+window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu works, the title bar is dark, the picture shows without a graphics card, and always on top works
+through XWayland.
+
+It needs root, so run it in a container; `.github/workflows/ci.yml` (job `desktop`) lists the packages:
+
+```bash
+python3 tests/desktop/test_desktop.py build/src/chobi          # everything, about 2 minutes
+python3 tests/desktop/test_desktop.py build/src/chobi menu     # only the tests with "menu" in the name
+```
+
+**A new feature that touches windows, menus, the mouse, keys, files or the desktop gets a test there
+too.** Working on Windows says nothing about Linux.
+
+`packaging/linux/check-appimage.sh` looks whether an AppImage has everything a desktop needs. The release
+workflow stops if it doesn't.
 
 ## Manual checklist (per platform, per release)
 
@@ -158,6 +184,14 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Partially downloaded MKV: plays the available part
 - [ ] Unplug/replug a monitor, or move the window between monitors with different DPI
 - [ ] Suspend and resume while paused, then continue playback
+
+**Linux desktops** (what `tests/desktop` doesn't cover)
+- [ ] KDE Plasma: the menu and its submenus open, stay, and close on a click in the window, on the title
+      bar and on the desktop
+- [ ] GNOME and Plasma: Ctrl+O shows the desktop's own file dialog, and the chosen video opens
+- [ ] AppImage: "Add" in the bar; Chobi is in the app menu with its icon, and "Open with" opens a video.
+      Move the file and start it once: the entry still works. Switch it off in the settings: it is gone
+- [ ] Two monitors with different scaling: the menu opens at the mouse on both
 
 **Screen stays on** (set the display to turn off after 1 minute, and sleep after 2 if possible)
 - [ ] A video plays for 3 minutes without input: the display stays on. Pause it: the display turns

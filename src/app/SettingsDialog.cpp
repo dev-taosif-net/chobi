@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScreen>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -59,7 +60,7 @@ QWidget* makeRule(QWidget* parent) {
 
 }  // namespace
 
-SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable,
+SettingsDialog::SettingsDialog(const AppSettings& current, const SettingsOffers& offers,
                                QWidget* parent)
     : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
   setAttribute(Qt::WA_TranslucentBackground);
@@ -81,14 +82,14 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
 
   resume_ = makeSwitch(this, "resumePlayback", tr("Resume videos from where you stopped"),
                        current.resumePlayback);
-  auto* hint = makeNote(
+  hint_ = makeNote(
       this, 13,
       tr("A position is saved after 30 seconds of watching, and found again if the video is renamed "
          "or moved. It is forgotten when the video is watched to the end or not watched "
          "for 7 days."));
-  hint->setWordWrap(true);
-  hint->setFixedWidth(kWidth - 2 * kMargin - 62);  // clear of the switches' column
-  hint->setFixedHeight(hint->heightForWidth(hint->width()));
+  hint_->setWordWrap(true);
+  hint_->setFixedWidth(kWidth - 2 * kMargin - 62);  // clear of the switches' column
+  hint_->setFixedHeight(hint_->heightForWidth(hint_->width()));
   auto* forget = makeButton(this, "forgetPositions", tr("Forget saved positions"));
   connect(forget, &QPushButton::clicked, this, [this, forget] {
     emit forgetPositionsRequested();
@@ -125,7 +126,35 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   updatesLayout->addSpacing(10);
   updatesLayout->addWidget(checkNow, 0, Qt::AlignLeft);
   updatesLayout->addSpacing(16);
-  updates->setVisible(updatesAvailable);
+  updates->setVisible(offers.updates);
+
+  // What Linux desktops leave to the program or the user.
+  auto* desktop = new QWidget(this);
+  auto* desktopLayout = new QVBoxLayout(desktop);
+  desktopLayout->setContentsMargins(0, 0, 0, 0);
+  desktopLayout->setSpacing(0);
+  desktopLayout->addWidget(makeRule(desktop));
+  desktopLayout->addSpacing(15);
+  appEntry_ = makeSwitch(desktop, "appEntry", tr("Show Chobi in the app menu and in “Open with”"),
+                         offers.appEntry.value_or(false));
+  appEntry_->setVisible(offers.appEntry.has_value());
+  desktopLayout->addWidget(appEntry_);
+  if (offers.appEntry && offers.aboveOnWayland) desktopLayout->addSpacing(14);
+  aboveOnWayland_ = makeSwitch(desktop, "aboveOnWayland", tr("Allow always on top"),
+                               current.aboveOnWayland);
+  aboveOnWayland_->setVisible(offers.aboveOnWayland);
+  desktopLayout->addWidget(aboveOnWayland_);
+  if (offers.aboveOnWayland) {
+    auto* why = makeNote(desktop, 13,
+                         tr("For the mini player too. Uses XWayland from the next start."));
+    why->setWordWrap(true);
+    why->setFixedWidth(kWidth - 2 * kMargin - 62);
+    why->setFixedHeight(why->heightForWidth(why->width()));
+    desktopLayout->addSpacing(4);
+    desktopLayout->addWidget(why);
+  }
+  desktopLayout->addSpacing(15);
+  desktop->setVisible(offers.appEntry || offers.aboveOnWayland);
 
   auto* version = makeNote(
       this, 12, tr("Chobi %1 · Made by Taosif Bin Murtaza").arg(QStringLiteral(CHOBI_VERSION)));
@@ -152,7 +181,7 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   layout->addSpacing(14);
   layout->addWidget(resume_);
   layout->addSpacing(4);
-  layout->addWidget(hint);
+  layout->addWidget(hint_);
   layout->addSpacing(12);
   layout->addWidget(showUnfinished_);
   layout->addSpacing(14);
@@ -171,12 +200,22 @@ SettingsDialog::SettingsDialog(const AppSettings& current, bool updatesAvailable
   layout->addWidget(makeLanguageRow());
   layout->addSpacing(10);
   chooseLanguage(current.uiLanguage);
+  layout->addWidget(desktop);
   layout->addWidget(updates);
   layout->addWidget(makeRule(this));
   layout->addSpacing(16);
   layout->addLayout(footer);
   setFixedWidth(kWidth);
   resume_->setFocus();  // Tab order starts at the first switch
+  if (const QScreen* on = parent ? parent->screen() : screen()) {
+    fitInto(on->availableGeometry().height() - 48);  // Wayland doesn't tell how high the panel is
+  }
+}
+
+void SettingsDialog::fitInto(int height) {
+  if (sizeHint().height() <= height) return;
+  resume_->setToolTip(QStringLiteral("<qt>%1</qt>").arg(hint_->text()));  // rich text wraps
+  hint_->hide();
 }
 
 QWidget* SettingsDialog::makeLanguageRow() {
@@ -235,7 +274,10 @@ AppSettings SettingsDialog::settings(AppSettings base) const {
   base.seekPreview = seekPreview_->isChecked();
   base.uiLanguage = language_;
   base.checkForUpdates = checkForUpdates_->isChecked();
+  base.aboveOnWayland = aboveOnWayland_->isChecked();
   return base;
 }
+
+bool SettingsDialog::wantsAppEntry() const { return appEntry_->isChecked(); }
 
 }  // namespace chobi
