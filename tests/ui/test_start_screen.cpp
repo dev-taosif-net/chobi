@@ -92,7 +92,7 @@ class StartScreenTest : public QObject {
   void hold(const QString& url) {
     QMimeData mime;
     mime.setUrls({QUrl(url)});
-    QDragEnterEvent enter({200, 100}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QDragEnterEvent enter(QPoint(200, 100), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(window, &enter);
   }
 
