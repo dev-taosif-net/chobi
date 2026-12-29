@@ -43,7 +43,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git ca-certificates \
             qt6-base-dev libwayland-dev libmpv-dev ffmpeg fonts-noto-core dbus-daemon
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Configure
@@ -85,7 +85,7 @@ jobs:
             gnome-shell xwayland dbus-daemon python3-dbus python3-dbusmock python3-gi imagemagick desktop-file-utils \
             libgl1-mesa-dri libegl-mesa0 xdg-desktop-portal xdg-desktop-portal-gnome \
             ${{ matrix.extra }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Build
@@ -96,7 +96,7 @@ jobs:
         env:
           CHOBI_DESKTOP_SHOTS: shots
         run: python3 tests/desktop/test_desktop.py build/src/chobi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: failure()
         with:
           name: desktop-${{ strategy.job-index }}
@@ -110,7 +110,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e  # v2
@@ -133,7 +133,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Assemble portable development build
         run: bash packaging/windows/make-portable.sh build dist/chobi-windows-x64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: chobi-windows-x64-dev
           path: dist/chobi-windows-x64
