@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 - **Preview over the seek bar.** Point at it and see the picture there before you jump. Settings can
   turn it off.
