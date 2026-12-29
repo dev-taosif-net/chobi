@@ -20,6 +20,7 @@ class QThreadPool;
 
 namespace chobi {
 
+class AppEntry;
 class ContinueList;
 class ControlsBar;
 class FullscreenTransition;
@@ -58,6 +59,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     MediaControls* mediaControls = nullptr;  // null: media keys work only with the focus
     QString screenshotFolder = {};  // "": Chobi in the user's Pictures folder
     QString clipFolder = {};        // "": Chobi in the user's Videos folder
+    std::shared_ptr<AppEntry> appEntry = nullptr;  // null: installed otherwise
   };
 
   // `videoSurface` becomes a child of the window.
@@ -92,6 +94,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   bool isSavingClip() const override { return clip_ != Clip::None; }
   void showClipProgress() override;
   bool canStayOnTop() const override;
+  bool canAllowStayOnTop() const override;
   bool isAlwaysOnTop() const override { return onTop_; }
   void setAlwaysOnTop(bool onTop) override;
   bool isMiniPlayer() const override { return mini_; }
@@ -191,6 +194,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void updateMediaSession(const QString& title);
   void triggerFromDesktop(core::Action action);
   void connectUpdater();
+  void createUpdateBar();
+  void lookForAppEntry();
+  void setAppEntry(bool wanted);
   void checkForUpdates(bool userInitiated);
   void sayWhatUpdateBarHides();
   void restartIntoUpdate(const QString& executable);
@@ -279,6 +285,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   QMargins frame_;  // the window's title bar and borders
   QString screenshotFolder_;
   QString clipFolder_;
+  std::shared_ptr<AppEntry> appEntry_;  // null if Chobi can't add itself to the desktop's apps
+  bool appEntryExists_ = false;
   enum class Clip { None, Saving, Cancelled } clip_ = Clip::None;
   double clipShare_ = 0;  // how much of it is saved
   bool sessionSaved_ = false;

@@ -36,6 +36,8 @@ class IWindowController {
   virtual void showClipProgress() = 0;
   // False where the desktop doesn't let a window decide that (Wayland).
   virtual bool canStayOnTop() const = 0;
+  // Then whether the user can allow it in the settings.
+  virtual bool canAllowStayOnTop() const = 0;
   virtual bool isAlwaysOnTop() const = 0;
   virtual void setAlwaysOnTop(bool onTop) = 0;
   virtual bool isMiniPlayer() const = 0;

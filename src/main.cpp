@@ -15,6 +15,7 @@
 #include <QThreadPool>
 #include <QTimer>
 
+#include "app/AppEntry.h"
 #include "app/Background.h"
 #include "app/Bench.h"
 #include "app/MainWindow.h"
@@ -23,6 +24,7 @@
 #include "app/ResumeService.h"
 #include "app/Settings.h"
 #include "app/SingleInstance.h"
+#include "app/StayOnTop.h"
 #include "app/Theme.h"
 #include "app/UiText.h"
 #include "app/Updater.h"
@@ -116,7 +118,19 @@ int main(int argc, char* argv[]) {
   format.setSwapInterval(1);
   QSurfaceFormat::setDefaultFormat(format);
 
+  QCoreApplication::setApplicationName(QStringLiteral("Chobi"));  // part of the settings' path
+  auto settingsStore = std::make_shared<chobi::SettingsStore>(
+      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
+      QStringLiteral("/settings.ini"));
+#if defined(Q_OS_LINUX)
+  const bool choosesPlatform = qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM");
+  if (settingsStore->load().aboveOnWayland) chobi::startThroughXWayland();
+#endif
   QApplication app(argc, argv);
+#if defined(Q_OS_LINUX)
+  // A Chobi that this one starts, after an update, decides anew.
+  if (choosesPlatform) qunsetenv("QT_QPA_PLATFORM");
+#endif
   chobi::bench::mark("qapp-created");
   // Qt's Wayland backend emulates swap interval 1 by blocking the GUI thread until the frame
   // callback of the previous commit. The OSD and controls repaint in commits of their own, so
@@ -127,7 +141,6 @@ int main(int argc, char* argv[]) {
     format.setSwapInterval(0);
     QSurfaceFormat::setDefaultFormat(format);
   }
-  QApplication::setApplicationName(QStringLiteral("Chobi"));
   QApplication::setApplicationVersion(QStringLiteral(CHOBI_VERSION));
   QApplication::setDesktopFileName(QStringLiteral("io.github.dev_taosif_net.Chobi"));
   chobi::theme::apply(app);
@@ -170,9 +183,6 @@ int main(int argc, char* argv[]) {
 
   const std::vector<std::string> languages = preferredLanguages();
   // One small INI read at startup; every later write happens on the thread pool.
-  auto settingsStore = std::make_shared<chobi::SettingsStore>(
-      QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
-      QStringLiteral("/settings.ini"));
   const chobi::AppSettings settings = settingsStore->load();
   chobi::applyUiLanguage(settings.uiLanguage);
 
@@ -215,6 +225,9 @@ int main(int argc, char* argv[]) {
         resume, settingsStore, settings, languages, &updater,
         instance.isListening() ? &instance : nullptr, wakeLock.get()};
     services.mediaControls = mediaControls.get();
+    if (const auto places = chobi::AppEntry::defaultPlaces(); !places.appImage.isEmpty()) {
+      services.appEntry = std::make_shared<chobi::AppEntry>(places);
+    }
     chobi::MainWindow window(engine.get(), video, services);
 
     QObject::connect(engine.get(), &chobi::PlayerEngine::playbackRestarted, &window,

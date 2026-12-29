@@ -90,8 +90,11 @@
 
 ## Picture, screenshots and mini player
 
-- On Wayland, programs can't keep themselves on top or choose their place. Always on top isn't
-  available there, and the mini player opens where the desktop puts it.
+- On Wayland, programs can't keep themselves on top or choose their place: the mini player opens where
+  the desktop puts it, below other windows. Settings → Allow always on top changes both, from the next
+  start. Chobi then runs through XWayland. On GNOME its title bar is then as light or dark as the
+  desktop's own setting, and with a scaled screen the picture may be less sharp.
+- Without a graphics card the picture is scaled with a simple filter, which is a little less sharp.
 - The preview over the seek bar shows the last keyframe before that place, which can be some seconds
   earlier in videos with few keyframes. HDR videos look pale in it. Streams and files with an unusual
   extension have none, nor does a window too small for it.

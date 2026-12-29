@@ -2,6 +2,8 @@
 // Drives the real MainWindow (offscreen) with a fake engine: keyboard shortcuts, Backspace order,
 // drag-and-drop with awkward paths, external subtitle discovery, error display, and the
 // "resume where stopped" / "remember volume" settings.
+#include <atomic>
+
 #include <QtTest>
 
 #include <QCheckBox>
@@ -146,6 +148,37 @@ class MainWindowTest : public QObject {
     QTest::keyClick(window, Qt::Key_Right);
     QTest::keyClick(window, Qt::Key_Space);
     QVERIFY(engine->seeks.empty());
+  }
+
+  // What a Bangla, Russian or French keyboard sends: the letter it writes, and the key's place.
+  void shortcutsOnOtherKeyboardLayouts_data() {
+    QTest::addColumn<int>("key");
+    QTest::addColumn<int>("place");  // evdev
+    QTest::addColumn<bool>("mutes");
+    QTest::newRow("Bangla on M") << 0x09ae << 50 << true;         // ম
+    QTest::newRow("Bangla sign on M") << 0x0983 << 50 << true;    // ঃ
+    QTest::newRow("danda on M") << 0x0964 << 50 << true;          // ।
+    QTest::newRow("no single letter") << int(Qt::Key_unknown) << 50 << true;
+    QTest::newRow("Russian on M") << 0x042c << 50 << true;
+    QTest::newRow("Bangla M elsewhere") << 0x09ae << 21 << false;  // the place counts
+    QTest::newRow("Latin M elsewhere") << int(Qt::Key_M) << 39 << true;  // the letter counts
+    QTest::newRow("French comma on M") << int(Qt::Key_Comma) << 50 << false;
+    QTest::newRow("a letter with an accent") << 0xc9 << 50 << false;
+    QTest::newRow("a function key") << int(Qt::Key_F5) << 50 << false;
+    QTest::newRow("no place") << 0x09ae << -8 << false;
+  }
+  void shortcutsOnOtherKeyboardLayouts() {
+    QFETCH(int, key);
+    QFETCH(int, place);
+    QFETCH(bool, mutes);
+#ifdef Q_OS_WIN
+    const quint32 native = static_cast<quint32>(qMax(place, 0));
+#else
+    const quint32 native = static_cast<quint32>(place + 8);
+#endif
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, native, 0, 0);
+    QApplication::sendEvent(window, &press);
+    QCOMPARE(engine->s.muted, mutes);
   }
 
   void seekAndVolumeKeys() {
@@ -1617,6 +1650,29 @@ class MainWindowTest : public QObject {
     waitForBackground();
     QVERIFY(QFile::exists(saved));
     QVERIFY(!QFile::exists(failed));  // no empty file left behind
+  }
+
+  // C pressed quickly, before the folder exists.
+  void screenshotsAtTheSameMomentAllGetAFile() {
+    for (int round = 0; round < 200; ++round) {
+      const QString folder = dir.filePath(QStringLiteral("%1/Pictures/Chobi").arg(round));
+      QThreadPool pool;
+      pool.setMaxThreadCount(4);
+      QSemaphore ready, go;
+      std::atomic<int> made{0};
+      for (int i = 0; i < 4; ++i) {
+        pool.start([&] {
+          ready.release();
+          go.acquire();
+          if (!chobi::createScreenshotFile(folder, "Film", 1).isEmpty()) ++made;
+        });
+      }
+      ready.acquire(4);
+      go.release(4);
+      pool.waitForDone();
+      QCOMPARE(made.load(), 4);
+      QCOMPARE(QDir(folder).entryList(QDir::Files).size(), 4);
+    }
   }
 
   void clipsAreSavedInTheBackground() {

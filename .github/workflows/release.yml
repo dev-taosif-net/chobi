@@ -43,7 +43,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config git ca-certificates curl file \
-            qt6-base-dev qt6-wayland libmpv-dev ffmpeg
+            qt6-base-dev qt6-wayland qt6-xdgdesktopportal-platformtheme \
+            libwayland-dev libmpv-dev ffmpeg
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: Build
         run: |
@@ -54,7 +55,9 @@ jobs:
       - name: Package
         run: bash packaging/linux/build-appimage.sh build dist
       - name: Smoke test
-        run: dist/Chobi-*-x86_64.AppImage --appimage-extract-and-run --version
+        run: |
+          dist/Chobi-*-x86_64.AppImage --appimage-extract-and-run --version
+          bash packaging/linux/check-appimage.sh dist/Chobi-*-x86_64.AppImage
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: linux-appimage

@@ -36,6 +36,7 @@ add_library(chobi_app STATIC
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp
   engine/Thumbnailer.cpp
+  app/AppEntry.cpp
   app/Background.cpp
   app/Bench.cpp
   app/BijoySubtitles.cpp
@@ -79,9 +80,11 @@ target_compile_definitions(chobi_app PUBLIC CHOBI_VERSION="${PROJECT_VERSION}"
 # Keeping the screen on during playback, and media keys.
 if(WIN32)
   target_sources(chobi_app PRIVATE app/MediaControlsWindows.cpp app/SystemMediaWindows.cpp
+    app/MenuDismissalOther.cpp
     app/WakeLockWindows.cpp app/WarmUpWindows.cpp)
 else()
-  target_sources(chobi_app PRIVATE app/MediaControlsLinux.cpp app/WakeLockLinux.cpp
+  target_sources(chobi_app PRIVATE app/MediaControlsLinux.cpp app/MenuDismissalLinux.cpp
+    app/TitleBarColorLinux.cpp app/WakeLockLinux.cpp
     app/WarmUpLinux.cpp)
   # The desktop is told the same file types here as in the menu entry.
   set(desktop_file ${PROJECT_SOURCE_DIR}/packaging/linux/io.github.dev_taosif_net.Chobi.desktop)
@@ -91,7 +94,7 @@ else()
   string(REGEX REPLACE "\\\\?;" " " mime_types "${mime_types}")  # file(STRINGS) escapes them
   set_source_files_properties(app/MediaControlsLinux.cpp PROPERTIES
     COMPILE_DEFINITIONS "CHOBI_MIME_TYPES=\"${mime_types}\"")
-  target_link_libraries(chobi_app PUBLIC Qt6::DBus)
+  target_link_libraries(chobi_app PUBLIC Qt6::DBus PRIVATE PkgConfig::WaylandClient)
 endif()
 if(NOT CHOBI_ENABLE_UPDATER)
   target_compile_definitions(chobi_app PRIVATE CHOBI_DISABLE_UPDATER)

@@ -181,6 +181,8 @@ constexpr std::pair<std::string_view, std::string_view> kBangla[] = {
     {"Press L where the clip ends, then V", "ক্লিপ যেখানে শেষ, সেখানে L চাপুন, তারপর V"},
     {"Wayland doesn't allow this, but the desktop's window menu may",
      "Wayland এটা করতে দেয় না, তবে ডেস্কটপের উইন্ডো মেনু থেকে হতে পারে"},
+    {"Turn on “Allow always on top” in the settings first",
+     "আগে সেটিংসে “সবসময় উপরে রাখতে দিন” চালু করুন"},
     {"No longer on top", "আর উপরে থাকবে না"},
     {"Cannot open %1", "%1 খোলা যাচ্ছে না"},
     {"No next video", "পরে কোনো ভিডিও নেই"},
@@ -247,6 +249,15 @@ constexpr std::pair<std::string_view, std::string_view> kBangla[] = {
     {"cannot replace %1", "%1 বদলানো যাচ্ছে না"},
     {"cannot start the installer", "ইনস্টলার চালু করা যাচ্ছে না"},
 
+    // The app menu of the desktop
+    {"Add Chobi to the app menu and to “Open with”?",
+     "Chobi-কে অ্যাপ মেনু আর “Open with”-এ যোগ করবেন?"},
+    {"Add", "যোগ করুন"},
+    {"No, thanks", "না, থাক"},
+    {"Chobi is in the app menu now", "Chobi এখন অ্যাপ মেনুতে আছে"},
+    {"Chobi is no longer in the app menu", "Chobi আর অ্যাপ মেনুতে নেই"},
+    {"Could not change the app menu", "অ্যাপ মেনু বদলানো যায়নি"},
+
     // Settings
     {"Resume videos from where you stopped", "যেখানে থেমেছিলেন সেখান থেকে ভিডিও চালান"},
     {"A position is saved after 30 seconds of watching, and found again if the video is renamed "
@@ -264,6 +275,10 @@ constexpr std::pair<std::string_view, std::string_view> kBangla[] = {
     {"As in the system", "সিস্টেমের মতো"},
     {"Check for updates automatically (once a day)", "নিজে থেকে আপডেট খুঁজুন (দিনে একবার)"},
     {"Check now", "এখনই খুঁজুন"},
+    {"Show Chobi in the app menu and in “Open with”", "অ্যাপ মেনু আর “Open with”-এ Chobi দেখান"},
+    {"Allow always on top", "সবসময় উপরে রাখতে দিন"},
+    {"For the mini player too. Uses XWayland from the next start.",
+     "মিনি প্লেয়ারের জন্যও। পরের বার থেকে XWayland দিয়ে চলবে।"},
     {"Chobi %1 · Made by Taosif Bin Murtaza", "Chobi %1 · তৈরি করেছেন Taosif Bin Murtaza"},
     {"OK", "ঠিক আছে"},
 

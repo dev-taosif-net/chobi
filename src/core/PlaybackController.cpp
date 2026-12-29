@@ -540,7 +540,9 @@ void PlaybackController::saveClip() {
 
 void PlaybackController::toggleAlwaysOnTop() {
   if (!window_.canStayOnTop()) {
-    window_.showMessage(tr("Wayland doesn't allow this, but the desktop's window menu may"));
+    window_.showMessage(window_.canAllowStayOnTop()
+                            ? tr("Turn on “Allow always on top” in the settings first")
+                            : tr("Wayland doesn't allow this, but the desktop's window menu may"));
     return;
   }
   const bool onTop = !window_.isAlwaysOnTop();

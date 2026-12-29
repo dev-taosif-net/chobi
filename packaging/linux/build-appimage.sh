@@ -88,11 +88,10 @@ for dir in wayland-shell-integration wayland-decoration-client wayland-graphics-
     extra+=(--deploy-deps-only "$appdir/usr/plugins/$dir")
   fi
 done
-if [[ -f "$qt_plugins/platformthemes/libqxdgdesktopportal.so" ]]; then
-  mkdir -p "$appdir/usr/plugins/platformthemes"
-  cp "$qt_plugins/platformthemes/libqxdgdesktopportal.so" "$appdir/usr/plugins/platformthemes/"
-  extra+=(--deploy-deps-only "$appdir/usr/plugins/platformthemes")
-fi
+mkdir -p "$appdir/usr/plugins/platformthemes"
+cp "$qt_plugins/platformthemes/libqxdgdesktopportal.so" "$appdir/usr/plugins/platformthemes/" || {
+  echo "Qt's portal theme is missing: install qt6-xdgdesktopportal-platformtheme" >&2; exit 1; }
+extra+=(--deploy-deps-only "$appdir/usr/plugins/platformthemes")
 
 # Thin helpers around the system's graphics stack that not every desktop installs: Ubuntu 26.04's
 # default one lacks all three, and without them Chobi doesn't start. The system's own copy is
@@ -104,7 +103,10 @@ for lib in libOpenGL.so.0 libva-x11.so.2 libva-wayland.so.2; do
   cp -L "$path" "$appdir/usr/fallback/$lib/$lib"
 done
 
+# The Qt plugin's hook asks for the gtk2 theme on GNOME, which isn't in here, and it runs after ours:
+# the file dialogs would be Qt's plain ones.
 mkdir -p "$appdir/apprun-hooks"
+: > "$appdir/apprun-hooks/linuxdeploy-plugin-qt-hook.sh"
 cat > "$appdir/apprun-hooks/chobi-env.sh" <<'HOOK'
 # Native file dialogs via xdg-desktop-portal unless the user chose a theme.
 export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-xdgdesktopportal}"

@@ -15,6 +15,7 @@
 #include <QWindow>
 
 #include "app/Icons.h"
+#include "app/MenuDismissal.h"
 #include "app/Theme.h"
 
 namespace chobi {
@@ -56,6 +57,7 @@ bool GlassMenu::justClosed() const {
 
 void GlassMenu::showEvent(QShowEvent* event) {
   QMenu::showEvent(event);
+  closeOnUnseenClicks(this);
   // On Wayland a submenu must belong to the menu it opens from. Before 6.10, Qt takes the main
   // window. The control bar opens the same menus, and then the main window is right.
   static const bool wayland =

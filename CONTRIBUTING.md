@@ -27,6 +27,9 @@ No feature or fix is done until it is tested:
   UI tests for what the user sees and presses, integration tests with the real libmpv for playback.
 - **Not only the good case:** also wrong input, limits, switching videos in the middle of it, and the
   feature turned off. A bug fix has a test that fails without the fix.
+- **Windows and Linux are different.** Whatever touches windows, menus, the mouse, keys, files or the
+  desktop also gets a test in `tests/desktop/`, which uses Chobi on a real GNOME desktop. Offscreen
+  tests can't see such a fault.
 - **The whole suite passes**, also with `-DCHOBI_SANITIZE=ON`. A test that fails only sometimes is a
   bug to be found, not a test to be run again.
 - **What a test can't see is tried by hand** and is in the checklist in

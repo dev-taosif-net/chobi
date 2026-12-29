@@ -42,7 +42,7 @@ QFont font(int pixelSize, QFont::Weight weight = QFont::Normal);
 // which is installed next to Chobi; without it the system's fonts help out.
 void loadBanglaFont();
 
-// Dark native title bar where the system lets an application ask for one (Windows 10/11).
+// Dark title bar, like everything below it: Windows 10/11, and Wayland where Qt draws it.
 void darkenTitleBar(QWidget* window);
 
 // A frosted panel's own part: tint, hairline edge and lit top. The blur underneath, where there

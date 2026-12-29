@@ -96,8 +96,9 @@ struct RecordingWindow : IWindowController {
   void saveClip() override { log.push_back("clip"); }
   bool isSavingClip() const override { return saving; }
   void showClipProgress() override { log.push_back("clip progress"); }
-  bool wayland = false, onTop = false, mini = false;
+  bool wayland = false, xwayland = false, onTop = false, mini = false;
   bool canStayOnTop() const override { return !wayland; }
+  bool canAllowStayOnTop() const override { return wayland && xwayland; }
   bool isAlwaysOnTop() const override { return onTop; }
   void setAlwaysOnTop(bool v) override { onTop = v; }
   bool isMiniPlayer() const override { return mini; }
@@ -309,6 +310,10 @@ class PlaybackControllerTest : public QObject {
     c.trigger(Action::ToggleAlwaysOnTop);
     QVERIFY(!window.onTop);
     QVERIFY(window.log.back().find("Wayland") != std::string::npos);
+    window.xwayland = true;
+    c.trigger(Action::ToggleAlwaysOnTop);
+    QVERIFY(!window.onTop);
+    QVERIFY(window.log.back().find("settings") != std::string::npos);
   }
 
   void fullscreenKeyLeavesTheMiniPlayer() {
