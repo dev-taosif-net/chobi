@@ -34,6 +34,8 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_app_entry` | Linux: the AppImage's own entry in the app menu: awkward paths, a moved file, entries of others left alone, asked once and never over a video, the switch in the settings |
 | `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
+| `test_release` | Linux: `scripts/release.sh` against a local stand-in for GitHub: the pull request, the tag only after the merge, and everything it must refuse |
+| `test_setup_release_key` | Linux: the signing key goes to the protected environment, is never printed, and is never replaced by accident |
 
 CI also runs the suite under AddressSanitizer + UndefinedBehaviorSanitizer on Linux.
 

@@ -5,7 +5,8 @@
 #
 #   1. builds tools/chobi_sign.cpp,
 #   2. creates a new Ed25519 key in ~/.config/chobi-release/ (never inside the repo),
-#   3. stores the secret seed as the GitHub Actions secret CHOBI_UPDATE_SIGNING_SEED,
+#   3. stores the secret seed as CHOBI_UPDATE_SIGNING_SEED in the GitHub environment "release", which
+#      only the release workflow of a v* tag can read,
 #   4. writes the public key to packaging/update-signing-key.pub (commit this file).
 #
 # The secret is never printed. Back up ~/.config/chobi-release/update-signing-seed.txt
@@ -36,6 +37,11 @@ if [[ -f "$seed_file" ]]; then
   printf 'probe' > "$work/probe"
   CHOBI_UPDATE_SIGNING_SEED="$(cat "$seed_file")" "$work/chobi-sign" sign "$work/probe" \
     | sed -n 's/.*public key //p' > "$work/pub"
+elif [[ -s "$pub_file" && -z "${CHOBI_RELEASE_KEY_DIR:-}" ]]; then
+  # A second key would lock every installed copy out of updates.
+  echo "Chobi has a signing key already, but $seed_file isn't on this computer." >&2
+  echo "Copy it here from your backup. To replace a leaked key, see docs/releasing.md." >&2
+  exit 1
 else
   (umask 077; "$work/chobi-sign" keygen > "$work/keygen")
   sed -n 's/^seed[^:]*: //p' "$work/keygen" > "$seed_file"
@@ -45,10 +51,14 @@ else
   echo "Created a new signing key in $seed_file"
 fi
 
-gh secret set CHOBI_UPDATE_SIGNING_SEED -R "$github_repo" < "$seed_file"
+gh secret set CHOBI_UPDATE_SIGNING_SEED -R "$github_repo" --env release < "$seed_file"
+# Before, every workflow in the repository could read it.
+if grep -q "^CHOBI_UPDATE_SIGNING_SEED\b" <<< "$(gh secret list -R "$github_repo")"; then
+  gh secret delete CHOBI_UPDATE_SIGNING_SEED -R "$github_repo"
+fi
 cp "$work/pub" "$pub_file"
 echo
 echo "Done. Public key: $(cat "$pub_file")"
 echo "Next:"
-echo "  git add packaging/update-signing-key.pub && git commit -m 'Add update signing public key' && git push"
+echo "  If packaging/update-signing-key.pub changed, commit it and open a pull request."
 echo "  Back up $seed_file offline (losing it means users must reinstall manually once)."

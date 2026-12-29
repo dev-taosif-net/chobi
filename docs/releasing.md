@@ -4,13 +4,13 @@
 
 ```bash
 scripts/setup-release-key.sh
-git add packaging/update-signing-key.pub
-git commit -m "Add update signing public key" && git push
 ```
 
 The script creates an Ed25519 signing key in `~/.config/chobi-release/` (outside the repo), stores
-the secret as the GitHub Actions secret `CHOBI_UPDATE_SIGNING_SEED`, and writes the public half
-to `packaging/update-signing-key.pub`, which is compiled into the app.
+the secret as `CHOBI_UPDATE_SIGNING_SEED` in the GitHub environment `release`, which only a `v*` tag can
+use, and writes the public half to `packaging/update-signing-key.pub`, which is compiled into the app
+(commit it through a pull request). With a key already in place it needs that key on this computer, and
+never makes a second one by accident.
 
 **Back up `~/.config/chobi-release/update-signing-seed.txt` offline.** Installed copies only
 accept updates signed with this key. If it is lost, a new key is needed and every user has to
@@ -24,8 +24,15 @@ install the next version by hand once.
    scripts/release.sh 0.3.0
    ```
    The script checks that `main` is clean and in sync, bumps the version (CMake + AppStream),
-   dates the changelog, runs the unit tests, commits `Release 0.3.0`, tags `v0.3.0` and pushes.
-3. The tag runs `.github/workflows/release.yml` (about 15 minutes):
+   dates the changelog, runs the unit tests and opens the pull request `Release 0.3.0`.
+3. When its checks have passed, merge it, then tag it:
+   ```bash
+   git switch main && git pull
+   scripts/release.sh --publish 0.3.0
+   ```
+   A pushed tag can't be moved or deleted, and a published release can't be changed. If a release
+   fails because of the code, fix it and release the next version.
+4. The tag runs `.github/workflows/release.yml` (about 15 minutes):
    - **AppImage:** builds on Debian 13, runs all tests, packages, then starts the AppImage on
      Ubuntu 26.04, Fedora 43 and Arch to catch missing libraries.
    - **Windows:** MSYS2 build, all tests, portable zip, Inno Setup installer, and a list of the
@@ -35,7 +42,7 @@ install the next version by hand once.
 
    Watch it with `gh run watch`. To rehearse without publishing, use "Run workflow" on the
    Release workflow: same builds, artifacts only.
-4. Within a day, every installed copy offers the update (or immediately via Settings → Check
+5. Within a day, every installed copy offers the update (or immediately via Settings → Check
    now).
 
 ## How the in-app updater works
@@ -62,3 +69,26 @@ install the next version by hand once.
 If the key ever leaks: run `scripts/setup-release-key.sh` with a fresh `CHOBI_RELEASE_KEY_DIR`,
 commit the new public key, and release. Copies with the old key will refuse the new manifest, so
 announce in the release notes that users must download that version by hand.
+
+## How the repository is protected
+
+These are settings on GitHub, not files, so they are written down here.
+
+- **`main`** (ruleset "Protect main"): changes only through a pull request, for the owner too. The
+  check `CI passed` must be green on top of the latest `main`, and every review comment resolved.
+  Squash merges only; no force push, no deletion.
+- **Tags `v*`:** only an admin creates them (ruleset "Release tags: who"); nobody moves or deletes them
+  (ruleset "Release tags: fixed"). Published releases are immutable.
+- **Signing key:** in the environment `release`, which only `v*` tags may use. The workflow also
+  refuses a tag that isn't on `main`.
+- **Actions:** only GitHub's own and `msys2/setup-msys2`, pinned to a commit. The default token can only
+  read. Workflows of everyone outside the project wait for an approval, and never get secrets.
+- **Scanning:** CodeQL, secret scanning with push protection, Dependabot alerts and updates, and private
+  vulnerability reports.
+
+Approvals are not required while there is one maintainer, because nobody can approve their own pull
+request. Only people with write access can merge. **When a second maintainer joins, set "Required
+approvals" to 1** and turn on "Require review from Code Owners" in "Protect main".
+
+Before approving the workflow run of an outside pull request, look at what it changes in
+`.github/`, `scripts/`, `packaging/`, `third_party/` and the CMake files: that code runs in CI.

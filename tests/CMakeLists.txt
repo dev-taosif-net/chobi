@@ -23,6 +23,16 @@ endforeach()
 # It looks through the code for text without a translation.
 target_compile_definitions(test_text PRIVATE CHOBI_SOURCE_DIR="${PROJECT_SOURCE_DIR}/src")
 
+# The release scripts, against a stand-in for GitHub.
+find_program(CHOBI_GIT git)
+find_program(CHOBI_BASH bash)
+if(CHOBI_GIT AND CHOBI_BASH AND NOT WIN32)
+  foreach(t release setup_release_key)
+    add_test(NAME test_${t} COMMAND ${CHOBI_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_${t}.sh)
+    set_tests_properties(test_${t} PROPERTIES LABELS unit)
+  endforeach()
+endif()
+
 # UI test: real MainWindow, fake engine, offscreen platform.
 chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h
   LIBS chobi_app LABELS ui)
