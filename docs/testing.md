@@ -48,8 +48,9 @@ it on Ubuntu 26.04 and Debian 13 (Qt 6.10 and 6.8), and keeps a picture of every
 
 It proves that a menu closes on a click anywhere (quick, slow, on a busy Chobi, by touch), submenus open
 and stay, shortcuts work with Bangla and Russian layouts, a video opened from the desktop brings the
-window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu works, the title bar is dark, the picture shows without a graphics card, and always on top works
-through XWayland.
+window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu
+works, the title bar is dark, also on a slow desktop, the picture shows without a graphics card, and
+always on top works through XWayland.
 
 It needs root, so run it in a container; `.github/workflows/ci.yml` (job `desktop`) lists the packages:
 

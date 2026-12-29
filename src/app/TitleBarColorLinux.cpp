@@ -7,6 +7,7 @@
 #include <QDBusVariant>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QTimer>
 #include <QWindow>
 
 namespace chobi {
@@ -36,7 +37,9 @@ class DarkTitleBar final : public QObject {
   bool eventFilter(QObject* watched, QEvent* event) override {
     if (event->type() == QEvent::Expose || event->type() == QEvent::Resize) {
       const bool has = window_->frameMargins().top() > 0;
-      if (has && !hasTitleBar_) darken();
+      // A new title bar asks the desktop for its colour, but only in the next round of the event loop,
+      // and shows light until then. By waiting as it does, this comes after it.
+      if (has && !hasTitleBar_) QTimer::singleShot(0, this, &DarkTitleBar::darken);
       hasTitleBar_ = has;
     }
     return QObject::eventFilter(watched, event);
@@ -52,8 +55,7 @@ class DarkTitleBar final : public QObject {
  private:
   void darken() {
     sayDark();
-    // A new title bar first asks the desktop. Our question comes after its own, and so does the
-    // answer: dark has the last word.
+    // Our question comes after the title bar's own, and so does the answer: dark has the last word.
     QDBusMessage ask = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.portal.Desktop"), kPath, kSettings,
         QStringLiteral("ReadAll"));

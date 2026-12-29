@@ -5,6 +5,7 @@
 Usage: test_desktop.py CHOBI [NAME...]     CHOBI: the program, or an AppImage's AppRun
 See docs/testing.md for what it needs. Pictures of failures go to $CHOBI_DESKTOP_SHOTS.
 """
+import contextlib
 import os
 import re
 import shutil
@@ -78,6 +79,38 @@ def busy(pid, seconds):
     """Chobi doesn't answer for a while, like on a slow computer."""
     os.kill(pid, signal.SIGSTOP)
     threading.Timer(seconds, os.kill, (pid, signal.SIGCONT)).start()
+
+
+@contextlib.contextmanager
+def another_desktop(*arguments):
+    """A bus of its own, where only portal.py answers as the desktop."""
+    bus = f"unix:path={RUN}/other"
+    helpers = [subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={bus}"])]
+    try:
+        wait(lambda: os.path.exists(f"{RUN}/other"), 5, "a bus")
+        helpers.append(subprocess.Popen(["python3", f"{HERE}/portal.py", VIDEO, f"{RUN}/asked", *arguments],
+                                        env={**ENV, "DBUS_SESSION_BUS_ADDRESS": bus}))
+        time.sleep(1)
+        yield bus
+    finally:
+        for helper in helpers:
+            helper.kill()
+            helper.wait()
+        if os.path.exists(f"{RUN}/other"):
+            os.remove(f"{RUN}/other")
+
+
+def title_bar_is_dark(pid):
+    def light():
+        w = desk.window(pid)
+        return desk.brightness(w["x"] + 40, w["y"] + 6, 120, 22)
+
+    wait(lambda: light() < 90, 5, "a dark title bar")
+    for _ in range(2):  # leaving fullscreen makes a new one
+        desk.key(F)
+        time.sleep(1.5)
+    assert not desk.window(pid)["fullscreen"]
+    wait(lambda: light() < 90, 5, "a dark title bar after fullscreen")
 
 
 # --- the tests
@@ -172,24 +205,13 @@ def test_opening_a_video_brings_the_window_forward():
 
 
 def test_files_are_chosen_in_the_desktops_own_dialog():
-    # On a bus of its own, where nothing else answers as the desktop.
-    bus, asked = f"unix:path={RUN}/files", f"{RUN}/asked"
-    helpers = [subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={bus}"])]
     # Debian's and Ubuntu's Qt would take GTK's dialog; the AppImage has to find the way by itself.
     theme = {} if os.path.basename(CHOBI) == "AppRun" else {"QT_QPA_PLATFORMTHEME": "xdgdesktopportal"}
-    try:
-        wait(lambda: os.path.exists(f"{RUN}/files"), 5, "a bus")
-        helpers.append(subprocess.Popen(["python3", f"{HERE}/portal.py", VIDEO, asked],
-                                        env={**ENV, "DBUS_SESSION_BUS_ADDRESS": bus}))
-        time.sleep(1)
+    with another_desktop() as bus:
         pid = chobi(DBUS_SESSION_BUS_ADDRESS=bus, **theme)
         desk.key(O)
-        wait(lambda: os.path.exists(asked), 5, "Chobi to ask the desktop for a file")
+        wait(lambda: os.path.exists(f"{RUN}/asked"), 5, "Chobi to ask the desktop for a file")
         wait(lambda: desk.window(pid)["title"].startswith("video"), 5, "the chosen video")
-    finally:
-        for helper in helpers:
-            helper.kill()
-            helper.wait()
 
 
 def test_the_appimage_adds_itself_to_the_app_menu():
@@ -224,18 +246,13 @@ def test_the_appimage_adds_itself_to_the_app_menu():
 
 
 def test_the_title_bar_is_dark():
-    pid = chobi()
+    title_bar_is_dark(chobi())
 
-    def light():
-        w = desk.window(pid)
-        return desk.brightness(w["x"] + 40, w["y"] + 6, 120, 22)
 
-    wait(lambda: light() < 90, 5, "a dark title bar")
-    for _ in range(2):  # leaving fullscreen makes a new one
-        desk.key(F)
-        time.sleep(1.5)
-    assert not desk.window(pid)["fullscreen"]
-    wait(lambda: light() < 90, 5, "a dark title bar after fullscreen")
+def test_the_title_bar_is_dark_on_a_slow_desktop():
+    # Qt asks the desktop for its colours too. Its answer, light, must not be the last one.
+    with another_desktop("0.3") as bus:
+        title_bar_is_dark(chobi(DBUS_SESSION_BUS_ADDRESS=bus))
 
 
 def test_a_video_shows_without_a_graphics_card():
@@ -292,6 +309,7 @@ def main():
             print(f"FAIL {name}: {type(error).__name__}: {error}", flush=True)
             folder = os.environ.get("CHOBI_DESKTOP_SHOTS")
             if folder:
+                folder = os.path.abspath(folder)  # the shell, which saves it, runs elsewhere
                 os.makedirs(folder, exist_ok=True)
                 desk.picture(f"{folder}/{name}.png")
         finally:
