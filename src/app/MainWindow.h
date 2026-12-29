@@ -30,6 +30,7 @@ class InstanceServer;
 class MediaControls;
 class MediaSession;
 class NextEpisodeBar;
+class OpenButton;
 class PlayerEngine;
 class ResumeService;
 class SeekHint;
@@ -114,6 +115,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void keyReleaseEvent(QKeyEvent* event) override;
   void focusOutEvent(QFocusEvent* event) override;
   void dragEnterEvent(QDragEnterEvent* event) override;
+  void dragLeaveEvent(QDragLeaveEvent* event) override;
   void dropEvent(QDropEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
@@ -158,7 +160,9 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void layoutNextEpisode();
   bool canOfferUnfinished() const;
   void offerUnfinished();
-  void layoutContinueList();
+  void showStartScreen();
+  void layoutStartScreen();
+  void setDropTarget(bool on);
   void onFileLoaded();
   void onFileFailed(const QString& message);
   void openFileDialog();
@@ -212,13 +216,16 @@ class MainWindow final : public QWidget, public core::IWindowController {
   UnfinishedVideos* unfinished_;
   ContinueList* continueList_;  // the above, while there is nothing else to show
   QElapsedTimer listClicked_;
+  OpenButton* openButton_;
+  bool startReady_ = false;  // else the pictures would jump aside when the list arrives
+  bool dropTarget_ = false;  // a video is held over the window
   MediaControls* mediaControls_;
   MediaSession* mediaSession_ = nullptr;
 
   ControlsBar* controls_;
   TitleBar* titleBar_;  // fullscreen only
   GlassLabel* osd_;
-  StageView* stage_;  // drop hint, loading, errors
+  StageView* stage_;  // start screen, loading, errors
   SeekHint* seekHint_;
   GlassTracker* glass_;
   GlassMenu* audioMenu_;

@@ -92,11 +92,22 @@ void StageView::setBottomInset(int pixels) {
   update();
 }
 
-void StageView::setFrameVisible(bool visible) {
-  if (visible == frameVisible_) return;
-  frameVisible_ = visible;
+void StageView::setStart(const StartLayout& layout) {
+  if (layout == start_) return;
+  start_ = layout;
   update();
 }
+
+void StageView::setDropTarget(bool on) {
+  if (on == dropTarget_) return;
+  dropTarget_ = on;
+  pictures_ = QPixmap();
+  update();
+}
+
+QString StageView::hint() { return tr("or drop one here"); }
+
+QFont StageView::hintFont() { return theme::font(14); }
 
 void StageView::showEvent(QShowEvent* event) {
   QWidget::showEvent(event);
@@ -107,6 +118,7 @@ void StageView::showEvent(QShowEvent* event) {
 void StageView::hideEvent(QHideEvent* event) {
   QWidget::hideEvent(event);
   spin_.stop();
+  pictures_ = QPixmap();
   emit changed();
 }
 
@@ -138,12 +150,42 @@ void StageView::paintEvent(QPaintEvent*) {
 }
 
 void StageView::paintIdle(QPainter* p) {
-  if (!frameVisible_) return;
-  QPen dash(QColor(255, 255, 255, 76), 1.5, Qt::CustomDashLine);
-  dash.setDashPattern({5, 4});
-  p->setPen(dash);
-  p->setBrush(QColor(255, 255, 255, 8));
-  p->drawRoundedRect(QRectF(area()).adjusted(1, 1, -1, -1), 28, 28);
+  if (dropTarget_) {
+    // Just outside the space, where the list doesn't cover it.
+    QPen line(theme::kAccent, 2);
+    QColor fill = theme::kAccent;
+    fill.setAlpha(16);
+    p->setPen(line);
+    p->setBrush(fill);
+    p->drawRoundedRect(QRectF(start_.space).adjusted(-5, -5, 5, 5), 24, 24);
+  }
+  if (!start_.picture.isEmpty()) {
+    // Painted in few sizes and scaled down a little from those: it takes too long for every step of
+    // resizing the window or going fullscreen.
+    int height = kMaxPictureHeight;
+    while (height / 2 >= start_.picture.height()) height /= 2;
+    const QSize pixels = kPictureShape * (height * devicePixelRatioF() / kPictureShape.height());
+    if (pictures_.size() != pixels) {
+      pictures_ = QPixmap(pixels);
+      pictures_.fill(Qt::transparent);
+      QPainter painter(&pictures_);
+      paintPictures(&painter, QRectF(QPointF(0, 0), pixels), dropTarget_);
+    }
+    p->setRenderHint(QPainter::SmoothPixmapTransform);
+    p->drawPixmap(start_.picture, pictures_);
+  }
+  if (dropTarget_ && !start_.button.isEmpty()) {
+    p->setFont(theme::font(20, QFont::Medium));
+    p->setPen(theme::kText);
+    QRect line = start_.button.united(start_.hint);
+    line.setLeft(line.center().x() - 150);
+    line.setWidth(300);
+    p->drawText(line, Qt::AlignCenter | Qt::TextSingleLine, tr("Drop to play"));
+  } else if (!dropTarget_ && !start_.hint.isEmpty()) {
+    p->setFont(hintFont());
+    p->setPen(theme::kDimText);
+    p->drawText(start_.hint, Qt::AlignCenter | Qt::TextSingleLine, hint());
+  }
 }
 
 void StageView::paintBusy(QPainter* p) {

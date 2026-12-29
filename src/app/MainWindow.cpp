@@ -15,6 +15,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -55,6 +56,7 @@
 #include "app/SettingsDialog.h"
 #include "app/SingleInstance.h"
 #include "app/StageView.h"
+#include "app/StartScreen.h"
 #include "app/StayOnTop.h"
 #include "app/Theme.h"
 #include "app/TitleBar.h"
@@ -82,6 +84,7 @@ constexpr int kControlsHideMs = 2500;
 constexpr int kOsdMs = 1500;
 constexpr int kBarGap = 10;  // between the bars at the top
 constexpr int kLoadingIndicatorDelayMs = 300;
+constexpr int kStartPatienceMs = 500;  // for slow drives; more than UnfinishedVideos::kPatienceMs
 constexpr int kAutoUpdateCheckDelayMs = 15000;  // well after startup and the first video
 constexpr qint64 kAutoUpdateCheckInterval = 24 * 60 * 60;
 constexpr int kMaxChapterTextWidth = 320;
@@ -311,6 +314,7 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   stage_->showIdle();
   unfinished_ = new UnfinishedVideos(this);
   continueList_ = new ContinueList(this);
+  openButton_ = new OpenButton(this);
   controls_ = new ControlsBar(this);
   titleBar_ = new TitleBar(this);
   titleBar_->setTitle(windowTitle());
@@ -380,9 +384,11 @@ MainWindow::MainWindow(PlayerEngine* engine, QWidget* videoSurface, Services ser
   });
   connect(titleBar_, &TitleBar::closeClicked, this, &MainWindow::close);
   connect(unfinished_, &UnfinishedVideos::changed, this, [this] {
+    startReady_ = true;
     continueList_->setVideos(unfinished_->videos());
-    layoutContinueList();
+    layoutStartScreen();
   });
+  connect(openButton_, &OpenButton::clicked, this, &MainWindow::requestOpenFile);
   connect(continueList_, &ContinueList::openRequested, this, [this](const QString& path) {
     listClicked_.start();
     openLocation(path);
@@ -905,6 +911,7 @@ void MainWindow::openLocation(const QString& location) {
   lastError_.clear();
   unfinished_->clear();
   stage_->hide();
+  layoutStartScreen();
   loadingTimer_.start();
   updateSeekPreview();
   updateTitle();
@@ -1058,30 +1065,49 @@ bool MainWindow::canOfferUnfinished() const {
 void MainWindow::offerUnfinished() {
   if (canOfferUnfinished()) {
     unfinished_->load(resume_);
+    if (!startReady_) QTimer::singleShot(kStartPatienceMs, this, &MainWindow::showStartScreen);
   } else {
     unfinished_->clear();
+    showStartScreen();
   }
 }
 
-void MainWindow::layoutContinueList() {
+void MainWindow::showStartScreen() {
+  if (std::exchange(startReady_, true)) return;
+  layoutStartScreen();
+}
+
+void MainWindow::layoutStartScreen() {
   const int inset = edgeInset();
   QRect space(inset, osdTop(), controls_->width(), controls_->y() - inset - osdTop());
   const bool error = !lastError_.isEmpty();
-  // An error is more important. The list goes below it, if there is room for both.
-  if (error) space.setTop(space.top() + StageView::kErrorHeight + kBarGap);
-  QRect list(QPoint(0, 0), continueList_->preferredSize(space.size()));
+  StartLayout start;
   int taken = 0;
-  if (!list.isEmpty()) {
-    list.moveCenter(space.center());
-    if (error) {
-      list.moveBottom(space.bottom());
-      taken = list.height() + kBarGap;
+  if (error) {
+    // More important. The list goes below it, if there is room for both.
+    space.setTop(space.top() + StageView::kErrorHeight + kBarGap);
+    start.list = QRect(QPoint(0, 0), continueList_->preferredSize(space.size()));
+    if (!start.list.isEmpty()) {
+      start.list.moveCenter(space.center());
+      start.list.moveBottom(space.bottom());
+      taken = start.list.height() + kBarGap;
     }
-    continueList_->setGeometry(list);
+  } else if (load_ == Load::None && startReady_) {
+    const QSize list =
+        continueList_->preferredSize({startListWidth(space.width()), space.height()});
+    start = layoutStart(space, list, *openButton_);
+    // In a narrow window the list makes room for what happens to a held video.
+    if (dropTarget_ && start.compactButton) start = layoutStart(space, {}, *openButton_);
   }
-  continueList_->setVisible(!list.isEmpty());
-  // In a small window the list would lie right on the frame.
-  stage_->setFrameVisible(list.isEmpty() || space.adjusted(16, 16, -16, -16).contains(list));
+  if (!start.list.isEmpty()) continueList_->setGeometry(start.list);
+  continueList_->setVisible(!start.list.isEmpty());
+  if (!start.button.isEmpty()) {
+    openButton_->setCompact(start.compactButton);
+    openButton_->setGeometry(start.button);
+  }
+  // While a file is held over the window, the stage says there what happens to it.
+  openButton_->setVisible(!start.button.isEmpty() && !dropTarget_);
+  stage_->setStart(start);
   stage_->setBottomInset(controls_->height() + inset + taken);
 }
 
@@ -1592,7 +1618,7 @@ void MainWindow::layoutOverlays() {
     top += updateHeight + kBarGap;
   }
   titleBar_->setGeometry(inset, top, barWidth, TitleBar::kHeight);
-  layoutContinueList();
+  layoutStartScreen();
   layoutOsd();
   layoutNextEpisode();
   updateSubtitleFloor();
@@ -1686,10 +1712,27 @@ void MainWindow::stopSeekRepeat() {
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
-  if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+  if (!event->mimeData()->hasUrls()) return;
+  event->acceptProposedAction();
+  const QList<QUrl> urls = event->mimeData()->urls();
+  const std::optional<MediaSource> source =
+      urls.isEmpty() ? std::nullopt : mediaSourceFromUrl(urls.first());
+  // No promises for subtitles, folders and the like. Other files are still tried when dropped.
+  setDropTarget(source && (!source->isLocalFile ||
+                           core::isVideoExtension(lowerSuffix(source->location).toStdString())));
+}
+
+void MainWindow::dragLeaveEvent(QDragLeaveEvent*) { setDropTarget(false); }
+
+void MainWindow::setDropTarget(bool on) {
+  if (on == dropTarget_) return;
+  dropTarget_ = on;
+  stage_->setDropTarget(on);
+  layoutStartScreen();
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
+  setDropTarget(false);
   const QList<QUrl> urls = event->mimeData()->urls();
   if (urls.isEmpty()) return;
   const std::optional<MediaSource> source = mediaSourceFromUrl(urls.first());
@@ -1895,6 +1938,10 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 void MainWindow::changeEvent(QEvent* event) {
+  if (event->type() == QEvent::LanguageChange) {
+    // Other words, other widths. The button hears of it after its window.
+    QMetaObject::invokeMethod(this, &MainWindow::layoutStartScreen, Qt::QueuedConnection);
+  }
   if (event->type() == QEvent::WindowStateChange) {
     updateFullscreenControls();
     if (isMinimized()) stopNextEpisode();

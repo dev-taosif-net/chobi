@@ -21,6 +21,7 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_resume_store`, `test_time_format` | Resume policy, 7-day expiry boundary and refresh, v1/v2→v3 file migration, file format, time display, time left (played + left = total) |
 | `test_main_window` | Real window (offscreen) + fake engine: keys, Backspace/minimize, Esc and Ctrl+Q close (position saved), time-left label, the time shown over the seek bar is the one a click seeks to (four window sizes, stays inside, hides with the bar), a later launch plays in this window and un-minimizes it, drag-and-drop of a Bangla/space/`%` path, subtitle discovery, file switching, error display, resume on/off, position saved on switch, forget positions, 7-day expiry (fake clock), deleted / replaced / unplugged-drive videos, deleted-while-playing, volume remembered on close (and not when off), audio language remembered when picked (key and menu) and kept by untagged tracks, commentaries and other windows, the screen kept on only while playing, settings file round trip, settings dialog, next/previous video, next-episode countdown and everything that stops it, subtitle delay and size keys and menu, size remembered |
 | `test_continue_watching` | Start screen list: order, limit, missing/replaced/unplugged videos, click opens at the position, × forgets one, forget all, the setting, never shown when a video is given, stuck drives, errors, every window size from 360x220, wheel/keys/drop |
+| `test_start_screen` | The start screen: the button opens one dialog and plays what is picked, nothing overlaps or is cut off at any size, in both languages and with or without unfinished videos, it waits for the list but not for a stuck drive, never shown when a video is given, what a held file changes, wheel/double-click, no repainting while idle |
 | `test_chapter`, `test_now_playing` | Which chapter comes next or before; what the desktop is told about the video, and when |
 | `test_media_controls` | Linux: MPRIS through a client's own connection on a private bus (properties, methods, signals, name taken, slow or no bus). Windows: the controls come and go safely |
 | `test_media_session` | Media keys and controls with the real window and a fake desktop; no key press counts twice |
@@ -50,7 +51,10 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Drag a video from the file manager onto the window: it plays
 - [ ] Drag a second video while playing: switches cleanly, old position remembered
 - [ ] Drag a `.srt` onto a playing video: it loads as subtitle
-- [ ] O and Ctrl+O open the file dialog; cancelling does nothing
+- [ ] Hold a video over the start screen: an empty frame and "Drop to play"; move it away again: the
+      pictures are back. A `.srt` or a folder changes nothing
+- [ ] Resize the start screen slowly and quickly: the pictures follow smoothly, also at 150 % scaling
+- [ ] O, Ctrl+O and the button on the start screen open the file dialog; cancelling does nothing
 
 **Keys** (with no menu open)
 - [ ] →/← seek exactly 5 s; at the start/end they stop at the boundary

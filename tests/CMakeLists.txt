@@ -30,6 +30,9 @@ chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h
 chobi_add_test(test_continue_watching SOURCES ui/test_continue_watching.cpp ui/FakeEngine.h
   LIBS chobi_app LABELS ui)
 
+chobi_add_test(test_start_screen SOURCES ui/test_start_screen.cpp ui/FakeEngine.h
+  LIBS chobi_app LABELS ui)
+
 chobi_add_test(test_seek_slider SOURCES ui/test_seek_slider.cpp LIBS chobi_app LABELS ui)
 
 # Look and layout: theme, bars at every width, menus, settings, blur regions, program icon.
