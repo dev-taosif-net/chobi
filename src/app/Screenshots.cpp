@@ -12,6 +12,14 @@
 namespace chobi {
 namespace {
 
+// On Windows, mkpath() fails for a folder that another thread or program creates at the same moment.
+bool makeFolder(const QString& folder) {
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    if (QDir().mkpath(folder)) return true;
+  }
+  return false;
+}
+
 // `nameFor` gives the name to try at each attempt, from 1 on.
 template <typename NameFor>
 QString createFile(QString folder, QStandardPaths::StandardLocation standard, NameFor nameFor) {
@@ -20,7 +28,7 @@ QString createFile(QString folder, QStandardPaths::StandardLocation standard, Na
     if (folder.isEmpty()) folder = QDir::homePath();
     folder += QStringLiteral("/Chobi");
   }
-  if (!QDir().mkpath(folder)) return {};
+  if (!makeFolder(folder)) return {};
   for (int attempt = 1; attempt < 1000; ++attempt) {
     QFile file(folder + QLatin1Char('/') + QString::fromStdString(nameFor(attempt)));
     if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return file.fileName();

@@ -2,6 +2,8 @@
 // Drives the real MainWindow (offscreen) with a fake engine: keyboard shortcuts, Backspace order,
 // drag-and-drop with awkward paths, external subtitle discovery, error display, and the
 // "resume where stopped" / "remember volume" settings.
+#include <atomic>
+
 #include <QtTest>
 
 #include <QCheckBox>
@@ -1648,6 +1650,29 @@ class MainWindowTest : public QObject {
     waitForBackground();
     QVERIFY(QFile::exists(saved));
     QVERIFY(!QFile::exists(failed));  // no empty file left behind
+  }
+
+  // C pressed quickly, before the folder exists.
+  void screenshotsAtTheSameMomentAllGetAFile() {
+    for (int round = 0; round < 200; ++round) {
+      const QString folder = dir.filePath(QStringLiteral("%1/Pictures/Chobi").arg(round));
+      QThreadPool pool;
+      pool.setMaxThreadCount(4);
+      QSemaphore ready, go;
+      std::atomic<int> made{0};
+      for (int i = 0; i < 4; ++i) {
+        pool.start([&] {
+          ready.release();
+          go.acquire();
+          if (!chobi::createScreenshotFile(folder, "Film", 1).isEmpty()) ++made;
+        });
+      }
+      ready.acquire(4);
+      go.release(4);
+      pool.waitForDone();
+      QCOMPARE(made.load(), 4);
+      QCOMPARE(QDir(folder).entryList(QDir::Files).size(), 4);
+    }
   }
 
   void clipsAreSavedInTheBackground() {

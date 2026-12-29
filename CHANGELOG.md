@@ -33,6 +33,7 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **A clip always has the audio track and subtitles of the moment you press V**, also right after
   choosing others.
 - **Right after changing videos**, the audio and subtitle choices are never those of the video before.
+- **Windows: the first screenshots are all saved**, also when C is pressed several times quickly.
 - **Linux: a click outside always closes a menu.** On GNOME with Wayland it could stay open after a
   click on Chobi's title bar or, with a maximized window, on the bar at the top of the screen.
 - **Shortcuts work with a Bangla keyboard layout**, and with others that have no Latin letters. The key
