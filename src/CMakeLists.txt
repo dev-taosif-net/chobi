@@ -60,6 +60,7 @@ add_library(chobi_app STATIC
   app/SettingsDialog.cpp
   app/SingleInstance.cpp
   app/StageView.cpp
+  app/StartScreen.cpp
   app/StayOnTop.cpp
   app/Style.cpp
   app/Theme.cpp

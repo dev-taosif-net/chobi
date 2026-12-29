@@ -20,6 +20,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 - **Frame by frame** with `,` and `.`, also in the Speed menu.
 
 ### Changed
+- **A new start screen** instead of an empty frame: framed pictures, a button that opens a video, and
+  "Continue watching" next to them. Hold a video over the window and it says "Drop to play".
 - **A renamed or moved video keeps its position**, and stays in "Continue watching" when it is renamed
   within its folder.
 

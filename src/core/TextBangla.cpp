@@ -27,6 +27,8 @@ constexpr std::pair<std::string_view, std::string_view> kBangla[] = {
     {"Settings", "সেটিংস"},
     {"Minimize", "ছোট করুন"},
     {"Close", "বন্ধ করুন"},
+    {"or drop one here", "অথবা এখানে এনে ছাড়ুন"},
+    {"Drop to play", "ছাড়লেই চালু হবে"},
     {"Continue watching", "দেখা চালিয়ে যান"},
     {"%1 left", "%1 বাকি"},
     {"Remove and forget the position", "সরিয়ে দিন ও অবস্থান ভুলে যান"},

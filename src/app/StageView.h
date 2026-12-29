@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QPixmap>
 #include <QTimer>
 #include <QWidget>
 
+#include "app/StartScreen.h"
+
 namespace chobi {
 
-// What the window shows when there is no picture to show: an empty frame, loading and
+// What the window shows when there is no picture to show: the start screen, loading and
 // buffering indicators, and errors. Lies over the video and lets the mouse through.
 class StageView final : public QWidget {
   Q_OBJECT
@@ -25,7 +28,12 @@ class StageView final : public QWidget {
   bool hidesVideo() const;  // whether the picture is covered completely
   // Space at the bottom taken by the controls.
   void setBottomInset(int pixels);
-  void setFrameVisible(bool visible);  // the dashed one around the empty stage
+  void setStart(const StartLayout& layout);  // which parts of the start screen go where
+  void setDropTarget(bool on);               // while a file is held over the window
+
+  // The line below the "Open video" button.
+  static QString hint();
+  static QFont hintFont();
 
  signals:
   void changed();
@@ -48,7 +56,9 @@ class StageView final : public QWidget {
   QString title_;
   QString detail_;
   int bottomInset_ = 0;
-  bool frameVisible_ = true;
+  StartLayout start_;
+  bool dropTarget_ = false;
+  QPixmap pictures_;  // as last painted; null: paint them again
   QTimer spin_;
   int angle_ = 0;
 };
