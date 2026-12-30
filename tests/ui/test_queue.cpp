@@ -160,7 +160,8 @@ class QueueTest : public QObject {
 
   void collectsVideos() {
     const QStringList all = files({"b/Ep 10.mkv", "b/Ep 2.mkv", "b/notes.txt", "b/Ep 2.srt",
-                                   "b/deep/er/1.MP4", "b/.hidden/x.mkv", "a.mkv", "b/.y.mkv"});
+                                   "b/deep/er/1.MP4", "b/.hidden/x.mkv", "a.mkv", "b/.y.mkv",
+                                   "b/._Ep 2.mkv"});
     const auto collect = [](const QStringList& from) {
       QStringList out;
       for (const std::string& s : chobi::collectVideos(from)) out << QString::fromStdString(s);

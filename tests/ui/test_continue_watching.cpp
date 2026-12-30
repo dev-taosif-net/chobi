@@ -178,7 +178,7 @@ class ContinueWatchingTest : public QObject {
     QSignalSpy probed(window, &MainWindow::probeFinished);
     click(rows()[0], {-40, 0});
     QVERIFY(!list()->isVisible());  // at once
-    QVERIFY(probed.wait(5000));
+    QTRY_COMPARE(probed.size(), 1);  // wait() would miss one that came during the click
     QCOMPARE(QString::fromStdString(engine->opened.back().location), path("Film.mkv"));
     QCOMPARE(engine->opened.back().start, 754.0);
     engine->finishLoading(3600);

@@ -183,6 +183,8 @@ std::vector<std::string> collectVideos(const QStringList& locations) {
     QDirIterator it(path, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot);  // not hidden ones
     while (it.hasNext()) {
       it.next();
+      // Hidden, also where only an attribute counts: macOS leaves a "._Film.mkv" for each film.
+      if (it.fileName().startsWith(QLatin1Char('.'))) continue;
       if (it.fileInfo().isDir()) {
         folders << it.filePath();
       } else if (core::isVideoExtension(lowerSuffix(it.fileName()).toStdString())) {

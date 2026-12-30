@@ -48,6 +48,7 @@ enum PropertyId : std::uint64_t {
   kAudioDelay,
   kSeekable,
   kPartiallySeekable,
+  kCurrentAo,
   kSubStart,
   kSubEnd,
 };
@@ -64,6 +65,7 @@ constexpr int kLineReadMs = 500;
 constexpr int kLineTries = 3;
 constexpr std::uint64_t kReplyAudioDevices = (std::uint64_t{1} << 30) + 1;
 constexpr std::uint64_t kReplyCurrentAo = (std::uint64_t{1} << 30) + 2;
+constexpr std::uint64_t kReplySeeking = (std::uint64_t{1} << 30) + 3;
 constexpr std::uint64_t kReplyClipSource = std::uint64_t{1} << 30;  // no playlist entry gets there
 constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
 constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
@@ -357,6 +359,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   if (!options.initialAudioDevice.empty()) {
     state_.audioDevice = options.initialAudioDevice;
     set("audio-device", QByteArray::fromStdString(state_.audioDevice));
+    set("audio-fallback-to-null", "yes");  // see setAudioDevice()
   }
   // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
   // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
@@ -383,6 +386,7 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kAudioDelay, "audio-delay", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(mpv_, kCurrentAo, "current-ao", MPV_FORMAT_STRING);
   mpv_observe_property(mpv_, kSubStart, "sub-start", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubEnd, "sub-end", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kEofReached, "eof-reached", MPV_FORMAT_FLAG);
@@ -483,6 +487,14 @@ void MpvEngine::handleEvent(const mpv_event& event) {
                       : QByteArray());
         break;
       }
+      if (event.reply_userdata == kReplySeeking) {
+        const auto* property = static_cast<const mpv_event_property*>(event.data);
+        if (audioDeviceGone_ && event.error >= 0 && property->format == MPV_FORMAT_FLAG &&
+            !*static_cast<const int*>(property->data)) {
+          audioDeviceFailed();
+        }
+        break;
+      }
       if (event.reply_userdata == kReplyAudioDevices) {
         const auto* property = static_cast<const mpv_event_property*>(event.data);
         audioDevices_ = event.error >= 0 && property->format == MPV_FORMAT_NODE
@@ -518,6 +530,7 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
       if (lineSeek_ == LineSeek::Moving) startLineSeek();
+      if (audioDeviceGone_) audioDeviceFailed();
       emit playbackRestarted();
       break;
     case MPV_EVENT_END_FILE: {
@@ -540,10 +553,6 @@ void MpvEngine::handleEvent(const mpv_event& event) {
           line.startsWith(QLatin1String("Could not open codec"))) {
         emit warningRaised(QString::fromStdString(
             core::tr("A stream uses a codec this build cannot decode: %1", {line.toStdString()})));
-      }
-      if (!state_.audioDevice.empty() &&
-          line.startsWith(QLatin1String("Could not open/initialize audio device"))) {
-        audioDeviceFailed();
       }
       // The filter is there but doesn't work.
       if (state_.nightMode && (line.startsWith(QLatin1String("Audio filter initialized failed")) ||
@@ -660,6 +669,15 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
       if (const double v = withoutFloatNoise(d); hasDouble && v != state_.subtitleScale) {
         state_.subtitleScale = v;
         emit subtitleScaleChanged(v);
+      }
+      break;
+    case kCurrentAo:
+      audioDeviceGone_ = !state_.audioDevice.empty() && p.format == MPV_FORMAT_STRING &&
+                         std::strcmp(*static_cast<char* const*>(p.data), "null") == 0;
+      // Given another device while it starts playback (also after a seek), mpv opens none at all
+      // until the next seek. So that waits for MPV_EVENT_PLAYBACK_RESTART, unless it came already.
+      if (audioDeviceGone_) {
+        mpv_get_property_async(mpv_, kReplySeeking, "seeking", MPV_FORMAT_FLAG);
       }
       break;
     // Two reports for one line: only together do they say where it is. See processEvents().
@@ -1211,18 +1229,17 @@ void MpvEngine::setDeinterlace(bool on) {
 void MpvEngine::setAudioDevice(const std::string& id) {
   if (id == state_.audioDevice) return;
   state_.audioDevice = id;
+  audioDeviceGone_ = false;
+  // If it can't be opened, mpv would give up the audio track. This way it only falls silent, says
+  // so (current-ao), and goes on elsewhere as soon as it is told to.
+  setString("audio-fallback-to-null", id.empty() ? "no" : "yes");
   setString("audio-device", id.empty() ? "auto" : id.c_str());
   emit audioDeviceChanged();
 }
 
-// Unplugged since it was chosen, for example. mpv would play on without sound.
+// Unplugged since it was chosen, for example.
 void MpvEngine::audioDeviceFailed() {
   setAudioDevice({});
-  // It gave up the track along with the device.
-  for (const core::Track& t : tracks_) {
-    if (t.type != core::TrackType::Audio || !t.selected) continue;
-    setString("aid", QByteArray::number(static_cast<qlonglong>(t.id)).constData());
-  }
   emit warningRaised(QString::fromStdString(
       core::tr("The chosen audio device can't be used. The sound goes to the system's.")));
 }

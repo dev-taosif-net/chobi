@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -1290,9 +1291,12 @@ class MpvEngineTest : public QObject {
     slow.close();
     quick.write("1\n00:00:00,000 --> 00:00:12,000\nquick\n");
     quick.close();
-    const auto idOf = [this](const QFile& file) -> std::int64_t {
+    const auto nameOf = [](const Track& t) {  // on Windows mpv turns the slashes round
+      return QString::fromStdString(t.externalFile).section(QRegularExpression("[/\\\\]"), -1);
+    };
+    const auto idOf = [&](const QFile& file) -> std::int64_t {
       for (const Track* t : tracksOf(engine->tracks(), TrackType::Subtitle)) {
-        if (t->externalFile == file.fileName().toStdString()) return t->id;
+        if (nameOf(*t) == QFileInfo(file).fileName()) return t->id;
       }
       return 0;
     };
@@ -1311,8 +1315,7 @@ class MpvEngineTest : public QObject {
     // One the user adds is still shown at once.
     engine->addSubtitleFile(fixture("lines.srt").toStdString(), true, "", "");
     QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) &&
-                selectedOf(engine->tracks(), TrackType::Subtitle)->externalFile ==
-                    fixture("lines.srt").toStdString());
+                nameOf(*selectedOf(engine->tracks(), TrackType::Subtitle)) == "lines.srt");
     QTest::qWait(300);
     QVERIFY(selectedOf(engine->tracks(), TrackType::Subtitle)->id != wanted);
   }
@@ -1716,7 +1719,7 @@ class MpvEngineTest : public QObject {
       engine = std::make_unique<MpvEngine>(o);
       QCOMPARE(engine->state().audioDevice, gone);
     }
-    if (fromTheStart) mpv_set_property_string(engine->handle(), "ao", system);
+    mpv_set_property_string(engine->handle(), "ao", system);
     mpv_set_property_string(engine->handle(), "mute", "yes");  // a real one may play it
     QSignalSpy warned(engine.get(), &PlayerEngine::warningRaised);
     QSignalSpy changed(engine.get(), &PlayerEngine::audioDeviceChanged);
@@ -1724,15 +1727,20 @@ class MpvEngineTest : public QObject {
     if (!fromTheStart) {
       QTRY_VERIFY(engine->state().position > 0.2);
       QCOMPARE(warned.count(), 0);
+#ifdef Q_OS_WIN
+      if (mpvText("current-ao") != system) QSKIP("this machine has no sound");
+#endif
+      QCOMPARE(mpvText("current-ao"), QByteArray(system));
       engine->setAudioDevice(gone);
-      mpv_set_property_string(engine->handle(), "ao", system);
+      engine->seekAbsolute(0, true);  // ALSA's "null" has swallowed all the sound by now
     }
     QTRY_VERIFY_WITH_TIMEOUT(warned.count() == 1, 10000);
     QCOMPARE(engine->state().audioDevice, std::string());
     QCOMPARE(changed.count(), fromTheStart ? 1 : 2);
     QTRY_COMPARE(mpvText("audio-device"), QByteArray("auto"));
-    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
 #ifndef Q_OS_WIN  // a test machine there may have no sound at all
+    QTest::qWait(300);
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
     QTRY_COMPARE_WITH_TIMEOUT(mpvText("current-ao"), QByteArray("alsa"), 5000);
 #endif
     const double from = engine->state().position;

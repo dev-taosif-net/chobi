@@ -917,7 +917,7 @@ class MainWindowTest : public QObject {
     const auto press = [this](Qt::Key key, const QString& expected) {
       QSignalSpy probed(window, &MainWindow::probeFinished);
       QTest::keyClick(window, key);
-      QVERIFY(probed.wait(5000));
+      QTRY_COMPARE(probed.size(), 1);
       QCOMPARE(lastOpened(), expected);
       engine->finishLoading(100);
     };

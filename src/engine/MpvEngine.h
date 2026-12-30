@@ -171,6 +171,7 @@ class MpvEngine final : public PlayerEngine {
   std::int64_t currentEntry_ = -1;
   // Picked since the file opened (0: off), while subtitle files may still be loading.
   std::optional<std::int64_t> pickedSubtitle_;
+  bool audioDeviceGone_ = false;  // but mpv is still starting playback; see handleProperty()
   int subtitleFloor_ = 100;
   int subtitleCeiling_ = 0;
   double lineStart_ = -1, lineEnd_ = -1;  // what mpv last said; -1: no line on show
