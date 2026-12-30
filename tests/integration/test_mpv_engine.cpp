@@ -25,6 +25,7 @@
 
 #include "core/Awake.h"
 #include "engine/MpvEngine.h"
+#include "engine/PipeWire.h"
 
 using chobi::MpvEngine;
 using chobi::PlayerEngine;
@@ -165,7 +166,10 @@ class MpvEngineTest : public QObject {
   }
 
  private slots:
-  void initTestCase() { std::setlocale(LC_NUMERIC, "C"); }
+  void initTestCase() {
+    std::setlocale(LC_NUMERIC, "C");
+    chobi::avoidMissingPipeWire();  // as in main()
+  }
 
   void init() {
     MpvEngine::Options o;

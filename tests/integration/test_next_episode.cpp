@@ -17,6 +17,7 @@
 #include "app/NextEpisodeBar.h"
 #include "app/ResumeService.h"
 #include "engine/MpvEngine.h"
+#include "engine/PipeWire.h"
 
 using chobi::MainWindow;
 using chobi::MpvEngine;
@@ -53,6 +54,7 @@ class NextEpisodeTest : public QObject {
  private slots:
   void initTestCase() {
     std::setlocale(LC_NUMERIC, "C");
+    chobi::avoidMissingPipeWire();  // as in main()
     const QString clip = QStringLiteral(CHOBI_FIXTURE_DIR "/h264_aac.mp4");
     if (!QFile::exists(clip)) QSKIP("fixture missing");
     first = dir.filePath("Show S01E01.mp4");

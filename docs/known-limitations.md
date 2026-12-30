@@ -93,6 +93,8 @@
 
 - Chobi notices that the chosen audio device is gone when it can't be opened, not while it is being
   unplugged: what happens then is up to the system.
+- Linux: Chobi looks for PipeWire once, when it starts. If PipeWire starts later, the sound takes the way
+  through PulseAudio or ALSA until Chobi is started again.
 - Volume boost without night mode can distort loud scenes.
 - Night mode also raises background noise in quiet scenes.
 - Chobi can't measure how late wireless headphones are: set the audio delay by ear. It is forgotten

@@ -34,6 +34,7 @@
 #include "core/Text.h"
 #include "engine/MpvEngine.h"
 #include "engine/MpvVideoWidget.h"
+#include "engine/PipeWire.h"
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -114,6 +115,7 @@ int main(int argc, char* argv[]) {
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
   }
 #endif
+  chobi::avoidMissingPipeWire();
   QSurfaceFormat format = QSurfaceFormat::defaultFormat();
   format.setDepthBufferSize(0);
   format.setStencilBufferSize(0);
