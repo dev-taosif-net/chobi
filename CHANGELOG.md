@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
 - **From one subtitle line to the next.** Shift+→ and Shift+← jump to the next and previous line. R
   repeats the current line until you press it again; go to another line meanwhile, and that one repeats.
