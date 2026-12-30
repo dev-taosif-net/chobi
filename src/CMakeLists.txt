@@ -39,6 +39,7 @@ add_library(chobi_app STATIC
   engine/GlassBlur.cpp
   engine/MpvEngine.cpp
   engine/MpvVideoWidget.cpp
+  engine/PipeWire.cpp
   engine/Thumbnailer.cpp
   app/AppEntry.cpp
   app/Background.cpp

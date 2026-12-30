@@ -32,6 +32,8 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 ### Fixed
 - **A subtitle picked right after opening a video stays.** With several subtitle files, a large one that
   was still loading could take its place.
+- **Linux without PipeWire: Chobi no longer hangs now and then** when it opens a video. mpv could get stuck
+  looking for PipeWire, on systems whose sound is only PulseAudio or ALSA.
 
 ## [0.8.0] - 2026-12-29
 

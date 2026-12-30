@@ -89,6 +89,12 @@ chobi_add_test(test_media_controls SOURCES ui/test_media_controls.cpp LIBS chobi
 chobi_add_test(test_media_session SOURCES ui/test_media_session.cpp ui/FakeEngine.h
   ui/FakeMediaControls.h LIBS chobi_app LABELS ui)
 
+# Real libmpv, but no media.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  chobi_add_test(test_pipewire SOURCES integration/test_pipewire.cpp
+    LIBS chobi_app Qt6::Network LABELS integration)
+endif()
+
 # Integration tests: real libmpv (headless) on generated media.
 find_program(CHOBI_BASH bash)
 find_program(CHOBI_FFMPEG ffmpeg)
