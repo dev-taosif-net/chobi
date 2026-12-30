@@ -15,9 +15,9 @@ function(chobi_add_test name)
 endfunction()
 
 # Unit tests: core logic only (no Qt GUI, no libmpv).
-foreach(t awake audio_choice bijoy chapter episodes language subtitle_choice subtitle_finder keymap
-          mini_player now_playing picture_fit playback_controller resume_store screenshot_name text
-          time_format track_label version)
+foreach(t awake audio_choice audio_device bijoy chapter episodes language subtitle_choice
+          subtitle_finder keymap mini_player now_playing picture_fit play_queue playback_controller
+          resume_store screenshot_name shortcuts text time_format track_label version video_choices)
   chobi_add_test(test_${t} SOURCES unit/test_${t}.cpp LIBS chobi_core Qt6::Core LABELS unit)
 endforeach()
 # It looks through the code for text without a translation.
@@ -35,6 +35,9 @@ endif()
 
 # UI test: real MainWindow, fake engine, offscreen platform.
 chobi_add_test(test_main_window SOURCES ui/test_main_window.cpp ui/FakeEngine.h
+  LIBS chobi_app LABELS ui)
+
+chobi_add_test(test_queue SOURCES ui/test_queue.cpp ui/FakeEngine.h
   LIBS chobi_app LABELS ui)
 
 chobi_add_test(test_continue_watching SOURCES ui/test_continue_watching.cpp ui/FakeEngine.h
@@ -96,11 +99,11 @@ if(CHOBI_BASH AND CHOBI_FFMPEG)
 
   chobi_add_test(test_mpv_engine SOURCES integration/test_mpv_engine.cpp
     LIBS chobi_app LABELS integration)
-  set_tests_properties(test_mpv_engine PROPERTIES FIXTURES_REQUIRED media TIMEOUT 300)
+  set_tests_properties(test_mpv_engine PROPERTIES FIXTURES_REQUIRED media TIMEOUT 600)
 
   chobi_add_test(test_next_episode SOURCES integration/test_next_episode.cpp
     LIBS chobi_app LABELS integration)
-  set_tests_properties(test_next_episode PROPERTIES FIXTURES_REQUIRED media TIMEOUT 120)
+  set_tests_properties(test_next_episode PROPERTIES FIXTURES_REQUIRED media TIMEOUT 240)
 else()
   message(STATUS "bash/ffmpeg not found: integration tests disabled")
 endif()

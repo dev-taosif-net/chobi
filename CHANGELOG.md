@@ -6,6 +6,33 @@ and versions follow [Semantic Versioning](https://semver.org). `scripts/release.
 
 ## [Unreleased]
 
+### Added
+- **From one subtitle line to the next.** Shift+→ and Shift+← jump to the next and previous line. R
+  repeats the current line until you press it again; go to another line meanwhile, and that one repeats.
+- **Each video keeps its own settings.** The audio track, subtitle, subtitle delay, aspect ratio, zoom,
+  rotation, brightness, contrast and deinterlacing come back with the video, for as long as its position
+  is kept. "Resume videos from where you stopped" turns it off.
+- **A queue.** Drop several videos or a folder, choose several in the file dialog, or name them on the
+  command line, and they play one after another. U opens the queue: move, remove, add, shuffle, sort and
+  repeat. A video that can't be played is skipped.
+- **Rotate, brightness, contrast and deinterlace** in the Picture menu. Screenshots, clips and the preview
+  over the seek bar are turned too.
+- **Subtitle style.** Subtitles → Style: colour, a box behind the text, and how high it sits. Clips have
+  it too.
+- **Audio device** in the Audio menu. If the chosen one is gone, the sound goes to the system's.
+- **Sleep timer** in the right-click menu: pauses after 15 to 90 minutes, or at the end of the video.
+- **All shortcuts at a glance** with ? or F1.
+
+### Changed
+- **Scroll bars** look like the rest of Chobi.
+- **The right-click menu fits on small screens:** its rows move together where there is little room.
+- Saved positions are in a new format. 0.8.0 and older can't read it: going back to one of them starts
+  with an empty list.
+
+### Fixed
+- **A subtitle picked right after opening a video stays.** With several subtitle files, a large one that
+  was still loading could take its place.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

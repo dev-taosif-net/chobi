@@ -37,6 +37,8 @@ class FakeEngine final : public chobi::PlayerEngine {
   };
   std::vector<SavedClip> clips;  // answer with emit clipFinished()
   int cancelledClips = 0;
+  std::vector<int> lineSteps;  // answer with showLine() or emit subtitleLineMissing()
+  int deviceRequests = 0;      // answer with emit audioDevicesListed()
 
   void open(const std::string& location, double start,
             std::vector<chobi::core::SubtitleFile> subs) override {
@@ -45,6 +47,11 @@ class FakeEngine final : public chobi::PlayerEngine {
     setLoop(-1, -1);
     setAspectRatio(0);
     setZoom(1);
+    setRotation(0);
+    setBrightness(0);
+    setContrast(0);
+    setDeinterlace(false);
+    s.lineStart = s.lineEnd = -1;
   }
   void stop() override {
     s.loaded = s.tracksKnown = false;
@@ -108,6 +115,32 @@ class FakeEngine final : public chobi::PlayerEngine {
     s.subtitleScale = v;
     emit subtitleScaleChanged(v);
   }
+  void setSubtitleLook(const chobi::core::SubtitleLook& look) override {
+    s.subtitleLook = look;
+    emit subtitleLookChanged();
+  }
+  void seekSubtitleLine(int step) override { lineSteps.push_back(step); }
+  void setRotation(int v) override {
+    s.rotation = v;
+    emit rotationChanged(v);
+  }
+  void setBrightness(int v) override {
+    s.brightness = v;
+    emit brightnessChanged(v);
+  }
+  void setContrast(int v) override {
+    s.contrast = v;
+    emit contrastChanged(v);
+  }
+  void setDeinterlace(bool v) override {
+    s.deinterlace = v;
+    emit deinterlaceChanged(v);
+  }
+  void setAudioDevice(const std::string& id) override {
+    s.audioDevice = id;
+    emit audioDeviceChanged();
+  }
+  void requestAudioDevices() override { ++deviceRequests; }
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override {
     addedSubtitles.push_back({path, title, language, select});
@@ -155,11 +188,27 @@ class FakeEngine final : public chobi::PlayerEngine {
 
   // Test helper: pretend the last opened file finished loading.
   void finishLoading(double duration) {
+    s.tracksKnown = false;
+    emit fileStarted();
     s.loaded = s.tracksKnown = true;
     s.duration = duration;
     s.position = 0;
     emit durationChanged(duration);
     emit fileLoaded();
     emit tracksChanged();
+  }
+
+  void showLine(double start, double end) {
+    s.lineStart = start;
+    s.lineEnd = end;
+    emit subtitleLineChanged();
+  }
+
+  // As mpv reports the end of a video: reached first, paused a moment later.
+  void reachEnd() {
+    s.position = s.duration;
+    s.eofReached = true;
+    emit eofReachedChanged(true);
+    setPaused(true);
   }
 };

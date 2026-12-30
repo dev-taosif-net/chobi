@@ -20,6 +20,8 @@ enum class Key {
   Backslash,
   Comma,
   Period,
+  Question,
+  F1,
   A,
   C,
   D,
@@ -33,8 +35,10 @@ enum class Key {
   O,
   P,
   Q,
+  R,
   S,
   T,
+  U,
   V,
   W,
   PageUp,
@@ -73,6 +77,9 @@ enum class Action {
   SubtitlesSmaller,
   AudioEarlier,
   AudioLater,
+  NextSubtitleLine,
+  PreviousSubtitleLine,
+  RepeatSubtitleLine,
   CycleAudioTrack,
   OpenFile,
   NextFile,
@@ -91,6 +98,8 @@ enum class Action {
   SaveClip,  // the section set with LoopSection, as a video of its own
   ToggleAlwaysOnTop,
   ToggleMiniPlayer,
+  ShowQueue,
+  ShowShortcuts,
   Play,  // unlike TogglePause, leaves a video that plays alone
   Pause,
   Stop,  // back to the start, paused; the video stays open
@@ -98,8 +107,8 @@ enum class Action {
 };
 
 // The shortcut table from the product spec. Unlisted modifier combinations map to None so
-// that e.g. Shift+F or Alt+Left never trigger an action by accident. Shift is ignored for + and -:
-// whether typing them needs it depends on the keyboard layout.
+// that e.g. Shift+F or Alt+Left never trigger an action by accident. Shift is ignored for +, -
+// and ?: whether typing them needs it depends on the keyboard layout.
 Action actionForKey(Key key, KeyModifiers modifiers);
 
 bool isMediaKey(Key key);

@@ -51,8 +51,8 @@ QImage toImage(const mpv_node& node) {
 
 }  // namespace
 
-Thumbnailer::Thumbnailer(QByteArray file, QObject* parent)
-    : QThread(parent), file_(std::move(file)) {}
+Thumbnailer::Thumbnailer(QByteArray file, int rotation, QObject* parent)
+    : QThread(parent), file_(std::move(file)), rotation_(rotation) {}
 
 Thumbnailer::~Thumbnailer() {
   cancel();
@@ -138,6 +138,7 @@ bool Thumbnailer::open(const Order& first) {
   set("vd-lavc-fast", "yes");
   set("vd-lavc-skiploopfilter", "all");
   set("vf", filterFor(first.box));
+  set("video-rotate", QByteArray::number(rotation_));
   set("start", QByteArray::number(first.seconds, 'f', 3));
   box_ = first.box;
   mpv_request_log_messages(mpv, "no");

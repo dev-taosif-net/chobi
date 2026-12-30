@@ -13,7 +13,7 @@ out="${1:?usage: generate.sh OUTDIR}"
 mkdir -p "$out"
 cd "$out" || exit 1
 
-stamp=".generated-v10"
+stamp=".generated-v11"
 [[ -f "$stamp" ]] && exit 0
 
 ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -98,6 +98,12 @@ try mjpeg.avi "${SMALL_V[@]}" -t 2 -c:v mjpeg mjpeg.avi
 try ffv1.nut "${SMALL_V[@]}" -t 2 -c:v ffv1 ffv1.nut
 try dnxhd.mxf -f lavfi -i "testsrc2=size=1920x1080:rate=25" -t 1 -c:v dnxhd -b:v 36M -pix_fmt yuv422p dnxhd.mxf
 
+# --- Interlaced, as from television: a box that moves between the two halves of each frame ----
+try interlaced.mkv -f lavfi -i "color=black:size=320x180:rate=50,format=yuv420p" \
+  -f lavfi -i "color=white:size=60x120:rate=50,format=yuv420p" \
+  -filter_complex "[0][1]overlay=x='mod(n*6,260)':y=30,tinterlace=interleave_top,setfield=tff" -t 4 \
+  -c:v mpeg2video -q:v 2 -flags +ildct+ilme interlaced.mkv
+
 # --- Clips: filmed with the phone held upright; 10 bits and an odd size ---------------------------
 if [[ -f h264_aac.mp4 ]]; then
   try turned.mp4 -display_rotation 90 -i h264_aac.mp4 -t 3 -c copy turned.mp4
@@ -150,6 +156,19 @@ if [[ -f h264_aac.mp4 ]]; then
     -metadata:s:s:0 language=eng -metadata:s:s:1 language=ben two_subs.mkv
   try one_sub.mkv -i h264_aac.mp4 -i "$base.bn.srt" -map 0 -map 1 -c copy -c:s srt \
     -metadata:s:s:0 language=ben one_sub.mkv
+fi
+
+# Lines with pauses between them, one of 13 s; also inside a video, where mpv knows only what it has read.
+: > lines.srt
+line() { printf '%s\n00:00:%s --> 00:00:%s\n%s\n\n' "$1" "$2" "$3" "$4" >> lines.srt; }
+line 1 01,000 02,000 "One"
+line 2 03,000 04,000 "Two"
+line 3 05,000 05,600 "Three"
+line 4 06,000 07,000 "Four"
+line 5 20,000 21,000 "Five"
+line 6 25,000 26,000 "Six"
+if [[ -f long_gop.mp4 ]]; then
+  try lines.mkv -i long_gop.mp4 -i lines.srt -map 0 -map 1 -c copy -c:s srt -metadata:s:s:0 language=eng lines.mkv
 fi
 
 printf '1\n00:00:00,500 --> 00:00:04,000\nunrelated\n' > "Unrelated.srt"

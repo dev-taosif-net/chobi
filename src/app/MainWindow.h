@@ -8,11 +8,15 @@
 
 #include <QElapsedTimer>
 #include <QMargins>
+#include <QPointer>
+#include <QStringList>
 #include <QTimer>
 #include <QWidget>
 
 #include "app/MediaProbe.h"
 #include "app/Settings.h"
+#include "core/AudioDevice.h"
+#include "core/PlayQueue.h"
 #include "core/PlaybackController.h"
 
 class QMenu;
@@ -33,6 +37,7 @@ class MediaSession;
 class NextEpisodeBar;
 class OpenButton;
 class PlayerEngine;
+class QueueDialog;
 class ResumeService;
 class SeekHint;
 class SettingsStore;
@@ -60,6 +65,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
     QString screenshotFolder = {};  // "": Chobi in the user's Pictures folder
     QString clipFolder = {};        // "": Chobi in the user's Videos folder
     std::shared_ptr<AppEntry> appEntry = nullptr;  // null: installed otherwise
+    int sleepMinuteMs = 60 * 1000;                 // shorter for tests
   };
 
   // `videoSurface` becomes a child of the window.
@@ -71,12 +77,15 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void applySettings(const AppSettings& settings);  // takes effect now and is saved
   void openSettings();
 
-  // Path, file:// URI or network URL. Safe to call while something else is playing.
+  // Path, file:// URI or network URL. Safe to call while something else is playing. A folder lines
+  // up its videos; anything else ends the queue.
   void openLocation(const QString& location);
+  // Several, or folders: their videos become the queue, and the first one plays.
+  void openLocations(const QStringList& locations);
 
-  // A later launch (double-click in the file manager, "Open With") handed over its video:
-  // play it here (empty: nothing new to play) and bring this window to the front.
-  void openFromAnotherLaunch(const QString& location, const QByteArray& activationToken);
+  // A later launch (double-click in the file manager, "Open With") handed over its videos:
+  // play them here (none: nothing new to play) and bring this window to the front.
+  void openFromAnotherLaunch(const QStringList& locations, const QByteArray& activationToken);
 
   // core::IWindowController
   bool isFullscreen() const override;
@@ -99,6 +108,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void setAlwaysOnTop(bool onTop) override;
   bool isMiniPlayer() const override { return mini_; }
   void setMiniPlayer(bool mini) override;
+  void showQueue() override;
+  void showShortcuts() override;
 
   // Introspection for tests.
   QString currentLocation() const { return currentLocation_; }
@@ -108,6 +119,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   bool titleBarVisible() const;
   QString updateBarText() const;  // "" when hidden
   QString nextEpisodeText() const;  // "" when hidden
+  const core::PlayQueue& queue() const { return queue_; }
 
  signals:
   void probeFinished();
@@ -137,8 +149,12 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void rebuildAudioMenu();
   void rebuildSubtitleMenu();
   void rebuildSecondSubtitleMenu();
+  void rebuildSubtitleStyleMenu();
+  void rebuildAudioDeviceMenu();
+  void chooseAudioDevice(const std::string& id);
+  void rebuildSleepMenu();
   void addSubtitleSteppers(bool enabled);  // delay and size
-  void addSoundControls(bool hasAudio);    // delay, volume boost and night mode
+  void addSoundControls(bool hasAudio);    // device, delay, volume boost and night mode
   void updateSeekPreview();
   void rebuildChapterMenu();
   void onChaptersChanged();
@@ -157,8 +173,23 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void onProbeFinished(quint64 generation, const ProbeResult& result);
   void listCurrentFolder();
   void onFolderListed(quint64 generation, const FolderListing& listing);
+  void openVideo(const QString& location);  // leaves the queue alone
+  void startQueue(std::vector<std::string> videos);
+  void addToQueue(const QStringList& locations);
+  // `direction`: where to go on when it can't be played; 0: stay there and say why.
+  void playFromQueue(std::size_t index, int direction);
+  bool skipBrokenVideo();
+  void queueChanged();
+  void openQueue();
+  bool hasNeighbours() const { return currentIsFile_ || !queue_.empty(); }
+  enum class Sleep { Off, Minutes, EndOfVideo };
+  void setSleep(Sleep sleep, int minutes = 0);
+  int sleepMinutesLeft() const;
+  void fallAsleep();
+  void onMaybeEnded();
+  bool playOn();
+  bool hasEnded() const;
   bool canOfferNextEpisode() const;
-  void lookForNextEpisode();
   void stopNextEpisode();
   void layoutNextEpisode();
   bool canOfferUnfinished() const;
@@ -172,7 +203,8 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void openSubtitleDialog();
   void loadSubtitleFile(const QString& path);
   void saveResumePosition();
-  void saveSession();  // resume position, volume, subtitle size and night mode, written off the UI thread
+  void saveSession();  // resume position, volume, the look of subtitles and night mode, written off
+                       // the UI thread
   void persistSettings();
   void showControls();
   void maybeHideControls();
@@ -182,6 +214,7 @@ class MainWindow final : public QWidget, public core::IWindowController {
   void updateFullscreenControls();
   void setTitleBarVisible(bool visible);
   void setOsdText(const QString& text);
+  QString shownTitle() const;
   void updateTitle();
   QRect contentRect() const;  // the whole window, except while fullscreen animates
   void layoutOverlays();
@@ -237,6 +270,10 @@ class MainWindow final : public QWidget, public core::IWindowController {
   GlassMenu* audioMenu_;
   GlassMenu* subtitleMenu_;
   GlassMenu* secondSubtitleMenu_;  // inside that one
+  GlassMenu* subtitleStyleMenu_;   // and this one
+  GlassMenu* audioDeviceMenu_;     // inside the audio menu
+  std::vector<core::AudioDevice> audioDevices_;
+  GlassMenu* sleepMenu_;  // in the context menu only
   GlassMenu* speedMenu_;
   GlassMenu* chapterMenu_;  // in the context menu only
   GlassMenu* pictureMenu_;
@@ -263,6 +300,18 @@ class MainWindow final : public QWidget, public core::IWindowController {
   int pendingSteps_ = 0;           // next (+) and previous (-) presses waiting for it
   bool offerPending_ = false;      // the video ended: offer the next episode
   QString nextEpisodePath_;
+  core::PlayQueue queue_;  // empty: the video's folder decides what is next
+  core::Repeat repeat_ = core::Repeat::Off;
+  int skipDirection_ = 0;    // see playFromQueue()
+  std::size_t skipped_ = 0;  // in a row
+  quint64 gathering_ = 0;    // only the last list of videos asked for becomes the queue
+  QPointer<QueueDialog> queueDialog_;
+  QElapsedTimer pausedSince_;
+  Sleep sleep_ = Sleep::Off;
+  QTimer sleepTimer_;
+  int sleepMinuteMs_;
+  int sleepMinutes_ = 0;          // as chosen
+  bool pauseWhenLoaded_ = false;  // fell asleep while the video was opening
   QString displayName_;
   std::string resumeKey_;
   QString resumePath_;

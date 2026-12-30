@@ -2,6 +2,7 @@
 #include "app/MediaProbe.h"
 
 #include <algorithm>
+#include <functional>
 
 #include <QDir>
 #include <QDirIterator>
@@ -12,6 +13,7 @@
 #include "app/MediaPath.h"
 #include "app/ResumeService.h"
 #include "core/MediaFormats.h"
+#include "core/PlayQueue.h"
 #include "core/ResumeStore.h"
 #include "core/Text.h"
 
@@ -92,7 +94,12 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
     return result;
   }
   if (info.isDir()) {
-    result.error = QString::fromStdString(core::tr("This is a folder, not a video file."));
+    result.isFolder = true;
+    result.videos = collectVideos({path});
+    result.exists = !result.videos.empty();
+    if (!result.exists) {
+      result.error = QString::fromStdString(core::tr("There are no videos in this folder."));
+    }
     return result;
   }
   result.exists = true;
@@ -101,8 +108,12 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
   result.resumeKey = core::ResumeStore::makeKey(fileName.toStdString(),
                                                 static_cast<std::uint64_t>(info.size()));
   if (resume) {
-    result.resumePosition = resume->lookup(result.resumeKey);
-    if (!result.resumePosition) result.resumePosition = resume->adopt(result.resumeKey, path);
+    std::optional<core::ResumeStore::Entry> known = resume->find(result.resumeKey);
+    if (!known) known = resume->adopt(result.resumeKey, path);
+    if (known) {
+      if (known->position > 0) result.resumePosition = known->position;
+      result.choices = known->choices;
+    }
   }
 
   const QDir dir = info.absoluteDir();
@@ -153,6 +164,49 @@ ProbeResult probeMedia(const QString& path, const std::vector<std::string>& pref
                      [&](const auto& a, const auto& b) { return rank(a) < rank(b); });
   }
   return result;
+}
+
+std::vector<std::string> collectVideos(const QStringList& locations) {
+  constexpr int kMaxDepth = 6;
+  std::vector<std::string> files, addresses;
+  QSet<QString> seen;  // links may lead back up, and a folder may be dropped along with its files
+  const auto add = [&](const QString& path) {
+    if (seen.contains(path) || files.size() >= core::PlayQueue::kCapacity) return;
+    seen.insert(path);
+    files.push_back(path.toStdString());
+  };
+  const std::function<void(const QString&, int)> addFolder = [&](const QString& path, int depth) {
+    const QString real = QFileInfo(path).canonicalFilePath();
+    if (real.isEmpty() || seen.contains(real) || files.size() >= core::PlayQueue::kCapacity) return;
+    seen.insert(real);
+    QStringList folders;
+    QDirIterator it(path, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot);  // not hidden ones
+    while (it.hasNext()) {
+      it.next();
+      if (it.fileInfo().isDir()) {
+        folders << it.filePath();
+      } else if (core::isVideoExtension(lowerSuffix(it.fileName()).toStdString())) {
+        add(it.filePath());
+      }
+    }
+    if (depth >= kMaxDepth) return;
+    folders.sort();
+    for (const QString& folder : folders) addFolder(folder, depth + 1);
+  };
+  for (const QString& location : locations) {
+    const std::optional<MediaSource> source = mediaSourceFromArgument(location);
+    if (!source) continue;
+    if (!source->isLocalFile) {
+      addresses.push_back(source->location.toStdString());
+    } else if (QFileInfo(source->location).isDir()) {
+      addFolder(source->location, 0);
+    } else if (core::isVideoExtension(lowerSuffix(source->location).toStdString())) {
+      add(source->location);
+    }
+  }
+  std::sort(files.begin(), files.end(), core::naturalPathLess);
+  files.insert(files.end(), addresses.begin(), addresses.end());
+  return files;
 }
 
 FolderListing listFolder(const QString& path) {

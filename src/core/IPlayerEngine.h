@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/Chapter.h"
+#include "core/SubtitleLook.h"
 #include "core/Track.h"
 
 namespace chobi::core {
@@ -25,14 +26,23 @@ struct PlaybackState {
   double speed = 1;
   double subtitleDelay = 0;  // seconds; positive shows subtitles later
   double subtitleScale = 1;  // 1 is the normal size
+  SubtitleLook subtitleLook;
+  // The subtitle line on show, or else the last one that was, in playback time; negative: none yet.
+  double lineStart = -1;
+  double lineEnd = -1;
   double audioDelay = 0;     // seconds; positive plays the sound later
   double loopStart = -1;     // section played over and over, seconds; negative: not set
   double loopEnd = -1;       // it only repeats once both are set
   bool fillScreen = false;   // cut the picture's edges off instead of showing black bars
   double aspectRatio = 0;    // width / height forced on the picture; 0: as the file says
   double zoom = 1;           // 1 is the normal size
+  int rotation = 0;          // degrees, clockwise, on top of what the file says
+  int brightness = 0;        // -100..100
+  int contrast = 0;          // the same
+  bool deinterlace = false;  // for old television recordings
   double volumeBoost = 0;    // dB on top of the volume
   bool nightMode = false;    // quiet dialogue louder, loud scenes quieter
+  std::string audioDevice;   // an AudioDevice::id
   std::string mediaTitle;
   std::string hwdec;  // active hardware decoder, "" for software decoding
 };
@@ -54,8 +64,8 @@ class IPlayerEngine {
 
   // Subtitles are bound to this particular load, so rapid file switching can never attach
   // one video's subtitles to another. Playback starts even if the previous video was paused,
-  // and what belonged to the previous video goes back to normal: the subtitle delay, the loop, the
-  // aspect ratio and the zoom.
+  // and what belonged to the previous video goes back to normal: the subtitle delay, the loop, and
+  // everything about the picture but fill screen.
   virtual void open(const std::string& pathOrUrl, double startSeconds,
                     std::vector<SubtitleFile> subtitles) = 0;
   virtual void stop() = 0;
@@ -81,6 +91,10 @@ class IPlayerEngine {
   virtual void setSubtitleDelay(double seconds) = 0;
   virtual void setAudioDelay(double seconds) = 0;   // kept across files
   virtual void setSubtitleScale(double scale) = 0;  // kept across files
+  virtual void setSubtitleLook(const SubtitleLook& look) = 0;  // kept across files
+  // To the start of the next (1) or the previous (-1) line of the selected subtitles. Between two
+  // lines the previous one is the one just gone. Stays where it is if there is none.
+  virtual void seekSubtitleLine(int step) = 0;
   virtual void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                                const std::string& language) = 0;
 
@@ -89,6 +103,12 @@ class IPlayerEngine {
   virtual void setFillScreen(bool fill) = 0;      // kept across files
   virtual void setAspectRatio(double ratio) = 0;  // 0: as the file says
   virtual void setZoom(double zoom) = 0;
+  virtual void setRotation(int degrees) = 0;
+  virtual void setBrightness(int level) = 0;
+  virtual void setContrast(int level) = 0;
+  virtual void setDeinterlace(bool on) = 0;
+  // Kept across files. If it can't be used, the sound goes on where the system sends it.
+  virtual void setAudioDevice(const std::string& id) = 0;
   virtual void setVolumeBoost(double decibels) = 0;  // kept across files
   virtual void setNightMode(bool on) = 0;            // kept across files
   // Saves the picture on show, with its subtitles if they are visible, in the video's own size.

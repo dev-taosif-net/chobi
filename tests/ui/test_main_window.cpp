@@ -650,14 +650,14 @@ class MainWindowTest : public QObject {
     QTRY_VERIFY(window->isMinimized());
 
     QSignalSpy probed(window, &MainWindow::probeFinished);
-    window->openFromAnotherLaunch(second, {});
+    window->openFromAnotherLaunch({second}, {});
     QVERIFY(probed.wait(5000));
     QCOMPARE(window->currentLocation(), second);
     QCOMPARE(QString::fromStdString(engine->opened.back().location), second);
     QTRY_VERIFY(!window->isMinimized());
 
     const std::size_t opens = engine->opened.size();
-    window->openFromAnotherLaunch(QString(), {});  // plain relaunch: nothing new to play
+    window->openFromAnotherLaunch({}, {});  // plain relaunch: nothing new to play
     QCOMPARE(engine->opened.size(), opens);
     QCOMPARE(window->currentLocation(), second);
   }
@@ -891,7 +891,7 @@ class MainWindowTest : public QObject {
     openAndLoad(video);
     QVERIFY(engine->s.loaded);
     QSignalSpy probed(window, &MainWindow::probeFinished);
-    window->openLocation(dir.path());  // a dropped folder
+    window->openLocation(makeFolder("nothing to play", {"notes.txt"}).front().section('/', 0, -2));
     QVERIFY(probed.wait(5000));
     QVERIFY(window->centerText().contains("Cannot play"));
     QVERIFY(!engine->s.loaded);  // not still playing behind the message
@@ -1180,6 +1180,153 @@ class MainWindowTest : public QObject {
     window->close();  // would save 1800 if resume were on
     waitForBackground();
     QCOMPARE(resume->lookup(keyFor("movie.mkv")).value_or(-1), 754.0);
+  }
+
+  // Everything set for one video comes back with it, and only with it.
+  void choicesComeBackWithTheirVideo() {
+    const QStringList v = makeFolder("choices", {"a.mkv", "b.mkv"});
+    const auto tracks = [] {
+      std::vector<chobi::core::Track> t(4);
+      t[0].id = 1;
+      t[0].selected = true;
+      for (std::size_t i : {1, 2}) {
+        t[i].type = chobi::core::TrackType::Audio;
+        t[i].id = static_cast<std::int64_t>(i);
+        t[i].selected = i == 1;
+      }
+      t[3].type = chobi::core::TrackType::Subtitle;
+      t[3].id = 1;
+      return t;
+    };
+    engine->t = tracks();
+    openAndLoad(v[0], 1000);
+    QVERIFY(engine->s.rotation == 0);
+    engine->seekAbsolute(100, true);
+    engine->setRotation(90);
+    engine->setBrightness(20);
+    QTest::keyClick(window, Qt::Key_X);  // subtitles later
+    QTest::keyClick(window, Qt::Key_A);  // the second audio track
+    const double delay = engine->s.subtitleDelay;
+    QVERIFY(delay > 0);
+
+    engine->t = tracks();
+    openAndLoad(v[1], 1000);
+    QCOMPARE(engine->s.rotation, 0);
+    QCOMPARE(engine->s.subtitleDelay, 0.0);
+    QVERIFY(engine->t[1].selected);
+    waitForBackground();
+
+    // Also after a restart, and also when it was watched to the end.
+    createWindow(AppSettings{});
+    engine->t = tracks();
+    openAndLoad(v[0], 1000);
+    QCOMPARE(engine->opened.back().start, 100.0);
+    QCOMPARE(engine->s.rotation, 90);
+    QCOMPARE(engine->s.brightness, 20);
+    QCOMPARE(engine->s.subtitleDelay, delay);
+    QVERIFY(engine->t[2].selected);
+    engine->seekAbsolute(995, true);
+    engine->t = tracks();
+    openAndLoad(v[1], 1000);
+    waitForBackground();
+    engine->t = tracks();
+    openAndLoad(v[0], 1000);
+    QCOMPARE(engine->opened.back().start, 0.0);
+    QCOMPARE(engine->s.rotation, 90);
+
+    // A stream has nothing to come back to.
+    engine->t = tracks();
+    window->openLocation("https://example.com/a.mp4");
+    engine->finishLoading(1000);
+    QCOMPARE(engine->s.rotation, 0);
+
+    // Without resume, nothing is remembered at all.
+    AppSettings off;
+    off.resumePlayback = false;
+    createWindow(off);
+    engine->t = tracks();
+    openAndLoad(v[0], 1000);
+    QCOMPARE(engine->s.rotation, 0);
+  }
+
+  void choicesFollowARenamedVideo() {
+    const QString before = dir.filePath("turned.mkv"), after = dir.filePath("turned, renamed.mkv");
+    const QString other = dir.filePath("another.mkv");
+    writeVideo(before, 'c');
+    writeVideo(other, 'd');
+    engine->t.resize(1);
+    engine->t[0].selected = true;
+    openAndLoad(before, 1000);
+    engine->seekAbsolute(995, true);  // no position to keep, only this
+    engine->setRotation(180);
+    openAndLoad(other, 1000);
+    QCOMPARE(engine->s.rotation, 0);
+    waitForBackground();
+    QVERIFY(resume->unfinished().empty());
+    QVERIFY(QFile::rename(before, after));
+    openAndLoad(after, 1000);
+    QCOMPARE(engine->opened.back().start, 0.0);
+    QCOMPARE(engine->s.rotation, 180);
+  }
+
+  void subtitleLineKeys() {
+    chobi::core::Track t;
+    t.type = chobi::core::TrackType::Subtitle;
+    t.id = 1;
+    t.selected = true;
+    engine->t = {t};
+    engine->s.seekable = true;
+    const QStringList v = makeFolder("lines", {"a.mkv", "b.mkv"});
+    openAndLoad(v[0], 100);
+    QTest::keyClick(window, Qt::Key_Right, Qt::ShiftModifier);
+    QTest::keyClick(window, Qt::Key_Left, Qt::ShiftModifier);
+    QCOMPARE(engine->lineSteps, std::vector<int>({1, -1}));
+    QVERIFY(engine->seeks.empty());  // not the 5 seconds, too
+    emit engine->subtitleLineMissing(true);
+    QCOMPARE(window->osdText(), QString("No next subtitle line here"));
+
+    engine->s.position = 11;
+    engine->showLine(10, 12);
+    QTest::keyClick(window, Qt::Key_R);
+    QCOMPARE(engine->s.loopStart, 10.0);
+    QTest::keyClick(window, Qt::Key_Right, Qt::ShiftModifier);
+    engine->showLine(15, 17);
+    QCOMPARE(engine->s.loopStart, 15.0);
+    openAndLoad(v[1], 100);
+    QTest::keyClick(window, Qt::Key_R);  // the line of the video before is gone
+    QCOMPARE(engine->s.loopStart, -1.0);
+    QCOMPARE(window->osdText(), QString("No subtitle line here"));
+  }
+
+  void subtitleLookAndAudioDeviceAreRemembered() {
+    AppSettings settings = store->load();
+    QVERIFY(settings.subtitleLook == chobi::core::SubtitleLook{});
+    settings.subtitleLook = {1, 2, 15};
+    settings.audioDevice = "not among the settings that are saved together";
+    store->save(settings);
+    store->saveAudioDevice("alsa/hw:0");
+    AppSettings loaded = store->load();
+    QVERIFY(loaded.subtitleLook == settings.subtitleLook);
+    QCOMPARE(loaded.audioDevice, QString("alsa/hw:0"));
+    store->save(loaded);
+    QCOMPARE(store->load().audioDevice, QString("alsa/hw:0"));
+
+    // Changed in a menu, saved when the window closes.
+    createWindow(loaded);
+    engine->setSubtitleLook({3, 0, 0});
+    window->close();
+    waitForBackground();
+    QCOMPARE(store->load().subtitleLook.color, std::size_t{3});
+    QCOMPARE(store->load().audioDevice, QString("alsa/hw:0"));
+
+    // By hand, in the file.
+    QFile file(dir.filePath("settings.ini"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("[subtitles]\ncolor=pink\nbackground=\nlift=500\n");
+    file.close();
+    loaded = SettingsStore(dir.filePath("settings.ini")).load();
+    QCOMPARE(loaded.subtitleLook.color, std::size_t{0});
+    QCOMPARE(loaded.subtitleLook.lift, chobi::core::kMaxSubtitleLift);
   }
 
   void positionSavedWhenSwitchingAndRestoredLater() {
@@ -1864,7 +2011,7 @@ class MainWindowTest : public QObject {
     window->minimize();
     engine->aspect = 16.0 / 9;
     emit engine->videoAspectChanged();
-    window->openFromAnotherLaunch(QString(), {});
+    window->openFromAnotherLaunch({}, {});
     QTRY_VERIFY(window->width() > window->height());
     QVERIFY(window->isMiniPlayer());
 

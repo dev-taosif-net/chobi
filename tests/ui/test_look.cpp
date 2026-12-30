@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QRawFont>
+#include <QScrollBar>
 #include <QTextLayout>
 #include <QToolButton>
 
@@ -289,11 +290,12 @@ class LookTest : public QObject {
       for (QAction* a : menu->actions()) {
         if (!a->text().isEmpty()) texts << a->text();
       }
-      QCOMPARE(texts, QStringList({"Audio\tBangla", "Subtitles\tBangla",
-                                   QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture",
-                                   "Repeat from here\tL", "Screenshot\tC", "Save clip\tV", "Always on top\tT",
-                                   "Mini player\tI",
-                                   QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
+      QCOMPARE(texts,
+               QStringList({"Audio\tBangla", "Subtitles\tBangla",
+                            QStringLiteral("Speed\t1") + QChar(0x00D7), "Picture", "Sleep timer",
+                            QString::fromUtf8("Queue…\tU"), "Repeat from here\tL", "Screenshot\tC",
+                            "Save clip\tV", "Always on top\tT", "Mini player\tI",
+                            "Keyboard shortcuts\t?", QStringLiteral("Settings…"), "Quit\tCtrl+Q"}));
     });
     engine->s.subtitlesVisible = false;
     withContextMenu([&](GlassMenu* menu) {
@@ -318,7 +320,7 @@ class LookTest : public QObject {
         QVERIFY2(sub.intersected(main).width() <= GlassMenu::kPadding, qPrintable(a->text()));
         a->menu()->close();
       }
-      QCOMPARE(submenus, 4);
+      QCOMPARE(submenus, 5);
     });
   }
 
@@ -425,6 +427,127 @@ class LookTest : public QObject {
     QVERIFY(engine->s.fillScreen);
   }
 
+  // The three steppers of the picture menu besides zoom, and the switch.
+  void pictureMenuTurnsAndBrightens() {
+    play();
+    engine->t.push_back(track(1, chobi::core::TrackType::Video, "", true));
+    withContextMenu([&](GlassMenu* menu) {
+      QMenu* sub = nullptr;
+      for (QAction* a : menu->actions()) {
+        if (a->text().startsWith("Picture")) sub = a->menu();
+      }
+      QVERIFY(sub);
+      emit sub->aboutToShow();
+      const auto rows = sub->findChildren<chobi::MenuStepper*>();
+      QCOMPARE(rows.size(), 4);
+      emit rows[1]->stepped(-1);
+      QCOMPARE(rows[1]->value(), QString::fromUtf8("270°"));
+      emit rows[1]->stepped(1);
+      emit rows[1]->stepped(1);
+      emit rows[2]->stepped(1);
+      emit rows[3]->stepped(-1);
+      QCOMPARE(rows[1]->value(), QString::fromUtf8("90°"));
+      QCOMPARE(rows[2]->value(), QStringLiteral("+5"));
+      QCOMPARE(rows[3]->value(), QStringLiteral("-5"));
+      emit rows[3]->resetRequested();
+      QCOMPARE(rows[3]->value(), QStringLiteral("0"));
+      sub->resize(sub->sizeHint());
+      for (chobi::MenuStepper* row : rows) QCOMPARE(layoutProblem(row), QString());
+      QCOMPARE(sub->actions().last()->text(), QStringLiteral("Deinterlace"));
+      sub->actions().last()->trigger();
+    });
+    QCOMPARE(engine->s.rotation, 90);
+    QCOMPARE(engine->s.brightness, 5);
+    QCOMPARE(engine->s.contrast, 0);
+    QVERIFY(engine->s.deinterlace);
+    withContextMenu([&](GlassMenu* menu) {
+      QStringList texts;
+      for (QAction* a : menu->actions()) texts << a->text();
+      QVERIFY(texts.contains(QString::fromUtf8("Picture\t90°")));
+      QVERIFY(texts.contains("Sleep timer"));
+      QVERIFY(texts.contains(QString::fromUtf8("Queue…\tU")));
+      QVERIFY(texts.contains("Keyboard shortcuts\t?"));
+    });
+  }
+
+  void subtitleStyleMenu() {
+    play();
+    openSubtitleMenu();
+    QMenu* style = nullptr;
+    for (QAction* a : QApplication::activePopupWidget()->actions()) {
+      if (a->text() == QStringLiteral("Style")) style = a->menu();
+    }
+    QVERIFY(style);
+    emit style->aboutToShow();
+    const auto objects = style->findChildren<QObject*>().size();
+    emit style->aboutToShow();
+    QCOMPARE(style->findChildren<QObject*>().size(), objects);  // nothing piles up
+    const auto choose = [&](const QString& text) {
+      for (QAction* a : style->actions()) {
+        if (a->text() == text) a->trigger();
+      }
+    };
+    choose("Yellow");
+    choose("Black box");
+    QCOMPARE(engine->s.subtitleLook.color, std::size_t{1});
+    QCOMPARE(engine->s.subtitleLook.background, std::size_t{2});
+    auto* height = style->findChild<chobi::MenuStepper*>();
+    QCOMPARE(height->value(), QStringLiteral("Normal"));
+    emit height->stepped(1);
+    QCOMPARE(height->value(), QStringLiteral("+5%"));
+    emit height->resetRequested();
+    QCOMPARE(engine->s.subtitleLook.lift, 0);
+    style->resize(style->sizeHint());
+    QCOMPARE(layoutProblem(height), QString());
+    emit style->aboutToShow();
+    QStringList checked;
+    for (QAction* a : style->actions()) {
+      if (a->isChecked()) checked << a->text();
+    }
+    QCOMPARE(checked, QStringList({"Yellow", "Black box"}));
+    QApplication::activePopupWidget()->close();
+  }
+
+  void audioDeviceMenu() {
+    play();
+    const int requests = engine->deviceRequests;
+    QTest::mousePress(button(QStringLiteral("Audio track (A)")), Qt::LeftButton);
+    QVERIFY(engine->deviceRequests > requests);  // every time: they come and go
+    QMenu* devices = nullptr;
+    for (QAction* a : QApplication::activePopupWidget()->actions()) {
+      if (a->text() == QStringLiteral("Audio device")) devices = a->menu();
+    }
+    QVERIFY(devices);
+    const auto texts = [&] {
+      QStringList out;
+      for (QAction* a : devices->actions()) out << (a->isChecked() ? "*" : "") + a->text();
+      return out;
+    };
+    // The answer comes while the list is open already.
+    devices->popup(window->mapToGlobal(QPoint(20, 20)));
+    QCOMPARE(texts(), QStringList("*As in the system"));
+    const std::vector<chobi::core::AudioDevice> all = {{"", "Autoselect device"},
+                                                       {"pulse/a", "Speakers & more"},
+                                                       {"pulse/b", "Headset"},
+                                                       {"alsa/x", "Card"}};
+    emit engine->audioDevicesListed(all, "pulse");
+    QCOMPARE(texts(), QStringList({"*As in the system", "Speakers && more", "Headset"}));
+    devices->actions().at(2)->trigger();
+    QCOMPARE(engine->s.audioDevice, std::string("pulse/b"));
+    QCOMPARE(window->settings().audioDevice, QString("pulse/b"));
+    emit devices->aboutToShow();
+    QCOMPARE(texts().last(), QString("*Headset"));
+
+    // Unplugged: the engine goes back by itself, and the choice stays for the next time.
+    engine->setAudioDevice({});
+    emit devices->aboutToShow();
+    QCOMPARE(texts().first(), QString("*As in the system"));
+    QCOMPARE(window->settings().audioDevice, QString("pulse/b"));
+    devices->actions().first()->trigger();
+    QVERIFY(window->settings().audioDevice.isEmpty());
+    while (QWidget* popup = QApplication::activePopupWidget()) popup->close();
+  }
+
   void contextMenuOffersTheNeighboursOfAFile() {
     QSignalSpy probed(window, &MainWindow::probeFinished);
     window->openLocation(QCoreApplication::applicationFilePath());
@@ -460,6 +583,47 @@ class LookTest : public QObject {
     QTRY_VERIFY(!window->isFullscreen());
   }
 
+  void scrollBarIsAHandleOnly() {
+    QScrollBar bar(Qt::Vertical);
+    bar.resize(bar.sizeHint().width(), 200);
+    bar.setRange(0, 300);
+    bar.setPageStep(100);
+    bar.show();
+    QVERIFY(bar.sizeHint().width() <= 12);
+    QTest::mouseClick(&bar, Qt::LeftButton, {}, QPoint(5, 195));  // below the handle: a page
+    QCOMPARE(bar.value(), 100);
+    QTest::mouseClick(&bar, Qt::LeftButton, {}, QPoint(5, 2));
+    QCOMPARE(bar.value(), 0);
+    QTest::mousePress(&bar, Qt::LeftButton, {}, QPoint(5, 20));
+    QTest::mouseMove(&bar, QPoint(5, 1000));
+    QCOMPARE(bar.value(), 300);
+    QTest::mouseRelease(&bar, Qt::LeftButton, {}, QPoint(5, 1000));
+    bar.setRange(0, 1000000000);  // the handle stays large enough to catch
+    bar.setValue(1000000000);
+    QTest::mousePress(&bar, Qt::LeftButton, {}, QPoint(5, 175));
+    QTest::mouseMove(&bar, QPoint(5, -1000));
+    QCOMPARE(bar.value(), 0);
+    bar.setRange(0, 0);  // nothing to scroll
+    bar.repaint();
+  }
+
+  void contextMenuFitsOnASmallScreen() {
+    play();
+    withContextMenu([&](GlassMenu* menu) {
+      menu->fitInto(2000);
+      const QSize roomy = menu->sizeHint();
+      menu->fitInto(roomy.height());
+      QCOMPARE(menu->sizeHint(), roomy);
+      menu->fitInto(roomy.height() - 1);
+      const QSize compact = menu->sizeHint();
+      QCOMPARE(compact.width(), roomy.width());
+      // A laptop with 1080 lines at 150 %, less the taskbar.
+      QVERIFY2(compact.height() <= 1080 / 1.5 - 48, qPrintable(QString::number(compact.height())));
+      menu->fitInto(2000);
+      QCOMPARE(menu->sizeHint(), roomy);
+    });
+  }
+
   void trackMenuOpensAboveTheBarAndSwitches() {
     play();
     QToolButton* audio = button(QStringLiteral("Audio track (A)"));
@@ -467,7 +631,7 @@ class LookTest : public QObject {
     QTest::mousePress(audio, Qt::LeftButton);
     auto* menu = qobject_cast<GlassMenu*>(QApplication::activePopupWidget());
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 6);  // two tracks, a line, delay, volume boost, night mode
+    QCOMPARE(menu->actions().size(), 7);  // two tracks, a line, device, delay, boost, night mode
     const int barTop = audio->parentWidget()->mapToGlobal(QPoint(0, 0)).y();
     QVERIFY(menu->geometry().bottom() < barTop);
     menu->actions().at(1)->trigger();
@@ -591,7 +755,7 @@ class LookTest : public QObject {
     engine->t.clear();  // nothing to choose from, but the rest is for every video
     menu = open();
     QVERIFY(menu);
-    QCOMPARE(menu->actions().size(), 5);
+    QCOMPARE(menu->actions().size(), 6);
     QVERIFY(!menu->findChildren<chobi::MenuStepper*>()[0]->isEnabled());  // no sound to delay
     QVERIFY(menu->findChildren<chobi::MenuStepper*>()[1]->isEnabled());
     menu->close();

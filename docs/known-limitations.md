@@ -21,8 +21,7 @@
   so there an idle daemon (e.g. swayidle) can still turn the screen off during a video.
 - **Keeping the screen on, Windows:** the display and the computer stay on, but Windows doesn't
   promise that this also stops a screen saver, if you have set one.
-- One file at a time; there is no playlist, only the next and previous video of the same folder.
-  A video opened while Chobi is running replaces the current one in the same window
+- One video at a time, in one window. A video opened while Chobi is running replaces the current one in the same window
   (`--new-window` opens another window).
 - **Dragging from a maximized file manager:** clicking in the file manager brings it in front of
   Chobi, so there may be nothing of Chobi left to drop onto, and on GNOME Wayland an app can't
@@ -31,6 +30,15 @@
 - **X11 startup feedback:** handing a video to the running Chobi doesn't end the launcher's
   "starting" feedback, so on X11 the busy cursor may show for a few seconds. Wayland is
   unaffected.
+
+## Queue
+
+- It is gone when Chobi closes or restarts into an update. There are no playlist files to save, and those
+  of others (`.m3u8`) can't be put in it.
+- **Windows:** several videos opened together from the Explorer reach Chobi one by one, so only the last
+  one plays. Drop them on the window instead, or choose them with O.
+- A folder is searched six levels deep, without hidden files, and a queue holds up to 5000 videos.
+- Opening one video by itself ends the queue. Videos opened together replace it; "Add videos…" adds.
 
 ## Rendering and formats
 
@@ -70,6 +78,12 @@
   unrelated file is never picked.
 - Subtitle size in styled (ASS/SSA) files applies to dialogue only. mpv guesses which lines are signs
   placed over the picture (they have a position or move), so an unusual script can be guessed wrong.
+- Colour and background apply to subtitles without a style of their own (SRT, WebVTT). Styled ones
+  (ASS/SSA) and picture subtitles keep theirs.
+- **Going from line to line** needs text subtitles, and a file or stream that can seek. Of subtitles inside
+  the video mpv knows only what it has read: right after a jump, the line before may still be unknown, and
+  a line more than about 30 seconds ahead isn't found.
+- A subtitle loaded by hand from another folder doesn't come back with its video.
 - Picture subtitles (Blu-ray PGS, DVD) grow from their middle, so at large sizes they can reach the
   edge of the picture or the control bar, and look soft.
 - Inside Flatpak (when available), the sandbox may hide sibling subtitle files unless the
@@ -77,6 +91,8 @@
 
 ## Sound
 
+- Chobi notices that the chosen audio device is gone when it can't be opened, not while it is being
+  unplugged: what happens then is up to the system.
 - Volume boost without night mode can distort loud scenes.
 - Night mode also raises background noise in quiet scenes.
 - Chobi can't measure how late wireless headphones are: set the audio delay by ear. It is forgotten
@@ -99,7 +115,9 @@
   earlier in videos with few keyframes. HDR videos look pale in it. Streams and files with an unusual
   extension have none, nor does a window too small for it.
 - Going back a frame takes a moment: mpv decodes from the keyframe before.
-- Screenshots have the video's own size, without fill screen or zoom.
+- Screenshots have the video's own size, turned as you see it, without fill screen or zoom.
+- Deinterlacing is off until you turn it on for a video. With hardware decoding it depends on what the
+  driver offers.
 - Zoom always goes to the middle of the picture.
 
 ## Clips
@@ -107,7 +125,8 @@
 - A clip is encoded again (H.264, stereo AAC), so saving takes a while: longer for 4K. Closing Chobi
   before it is done cancels it, and one clip is saved at a time.
 - It has the video's own size and shape, normal speed and volume: fill screen, zoom, another aspect
-  ratio, night mode and volume boost don't change it.
+  ratio, brightness, contrast, night mode and volume boost don't change it. Rotation, deinterlacing and
+  the style of the subtitles do.
 - HDR videos stay HDR in the clip, but with 8 bits, and look pale where HDR isn't supported.
 - Subtitles that are visible become part of the picture. Hide them (S) before pressing V for a clip
   without them.
@@ -142,6 +161,11 @@
   only). The installer is not code-signed yet, so SmartScreen shows a warning.
 - The portable Windows zip and distribution packages don't update themselves; they show a
   download link.
+
+## Sleep timer
+
+- It pauses the video; it doesn't turn the computer off. Once paused, the computer may go to sleep as
+  usual. The timer is gone when Chobi closes.
 
 ## Resume positions
 

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #include "core/AudioChoice.h"
@@ -32,6 +34,8 @@ std::vector<const Track*> tracksOfType(const std::vector<Track>& tracks, TrackTy
 double roundToTenth(double v) { return std::round(v * 10) / 10; }
 
 std::string number(double v) { return std::to_string(std::lround(v)); }
+
+std::string levelText(int level) { return (level > 0 ? "+" : "") + std::to_string(level); }
 
 // 0.05 with 2 decimals: "0.05".
 std::string withDecimals(double v, int decimals) {
@@ -81,6 +85,11 @@ double clampZoom(double zoom) {
   return std::clamp(zoom, 1.0, kMaxZoom);
 }
 
+int clampPictureLevel(double level) {
+  if (!std::isfinite(level)) return 0;
+  return static_cast<int>(std::lround(std::clamp(level, -100.0, 100.0)));
+}
+
 PlaybackController::PlaybackController(IPlayerEngine& engine, IWindowController& window)
     : engine_(engine), window_(window) {}
 
@@ -101,6 +110,15 @@ void PlaybackController::trigger(Action action) {
     case Action::SubtitlesSmaller: changeSubtitleScale(-kSubtitleScaleStep); break;
     case Action::AudioEarlier: changeAudioDelay(-kAudioDelayStep); break;
     case Action::AudioLater: changeAudioDelay(kAudioDelayStep); break;
+    case Action::NextSubtitleLine:
+      seekSubtitleLine(true);
+      break;
+    case Action::PreviousSubtitleLine:
+      seekSubtitleLine(false);
+      break;
+    case Action::RepeatSubtitleLine:
+      toggleLineRepeat();
+      break;
     case Action::CycleAudioTrack: cycleAudioTrack(); break;
     case Action::OpenFile: window_.requestOpenFile(); break;
     case Action::NextFile: window_.requestAdjacentFile(true); break;
@@ -123,6 +141,12 @@ void PlaybackController::trigger(Action action) {
     case Action::SaveClip: saveClip(); break;
     case Action::ToggleAlwaysOnTop: toggleAlwaysOnTop(); break;
     case Action::ToggleMiniPlayer: toggleMiniPlayer(); break;
+    case Action::ShowQueue:
+      window_.showQueue();
+      break;
+    case Action::ShowShortcuts:
+      window_.showShortcuts();
+      break;
     // media keys and the desktop's media controls
     case Action::Play: play(); break;
     case Action::Pause: pause(); break;
@@ -245,6 +269,7 @@ void PlaybackController::cycleLoop() {
     return;
   }
   const bool ended = s.eofReached && s.paused;
+  lineLoop_ = false;
   engine_.setLoop(start, end);
   // Not only to show what was set: mpv repeats nothing while playback is already past the end,
   // and by now it is.
@@ -273,6 +298,12 @@ void PlaybackController::togglePause() {
 
 void PlaybackController::play() {
   if (engine_.state().paused) togglePause();
+}
+
+void PlaybackController::replay() {
+  if (!engine_.state().loaded) return;
+  jumpTo(0);
+  engine_.setPaused(false);
 }
 
 void PlaybackController::pause() {
@@ -309,9 +340,141 @@ void PlaybackController::toggleSubtitles() {
     if (t->id == lastSubtitleId_) pick = t;
   }
   const std::string label = trackLabel(*pick);
+  subtitlesOff_ = false;
   engine_.selectSubtitleTrack(pick->id);
   engine_.setSubtitlesVisible(true);
   window_.showMessage(tr("Subtitles: %1", {label}));
+}
+
+void PlaybackController::chooseSubtitle(std::int64_t id) {
+  wantedSubtitle_.clear();
+  subtitlesOff_ = id <= 0;
+  if (id <= 0) {
+    choices_.subtitle.clear();
+    engine_.selectSubtitleTrack(0);
+    return;
+  }
+  for (const Track* t : tracksOfType(engine_.tracks(), TrackType::Subtitle)) {
+    if (t->id == id) choices_.subtitle = subtitleName(*t);
+  }
+  engine_.selectSubtitleTrack(id);
+  engine_.setSubtitlesVisible(true);
+}
+
+bool PlaybackController::hasSelectedSubtitle() {
+  if (!hasSubtitles()) return false;
+  for (const Track& t : engine_.tracks()) {
+    if (t.type == TrackType::Subtitle && t.selected) return true;
+  }
+  window_.showMessage(tr("Subtitles off"));
+  return false;
+}
+
+void PlaybackController::seekSubtitleLine(bool forward) {
+  if (!hasSelectedSubtitle()) return;
+  if (!engine_.state().seekable) {
+    window_.showMessage(tr("This stream can't jump to another line"));
+    return;
+  }
+  follow_ = !lineRepeats() ? 0 : forward ? 1 : -1;
+  engine_.seekSubtitleLine(forward ? 1 : -1);
+  pendingSeek_.reset();  // only the engine knows where that is
+  window_.showPosition();
+}
+
+bool PlaybackController::lineRepeats() const {
+  const PlaybackState& s = engine_.state();
+  return lineLoop_ && s.loopStart >= 0 && s.loopEnd >= 0;
+}
+
+void PlaybackController::toggleLineRepeat() {
+  const PlaybackState& s = engine_.state();
+  if (!s.loaded) return;
+  if (lineRepeats()) {
+    lineLoop_ = false;
+    follow_ = 0;
+    engine_.setLoop(-1, -1);
+    window_.showMessage(tr("Repeat off"));
+    return;
+  }
+  if (!hasSelectedSubtitle()) return;
+  if (!s.seekable || s.duration <= 0) {
+    window_.showMessage(tr("This stream can't repeat a section"));
+    return;
+  }
+  const double here = playhead();
+  const bool ended = s.eofReached && s.paused;
+  // One that is long gone, or comes after a jump back, isn't what was just heard.
+  if (here < s.lineStart - kNearEndSeconds || here > s.lineEnd + kLineMemorySeconds ||
+      !repeatCurrentLine()) {
+    window_.showMessage(tr("No subtitle line here"));
+    return;
+  }
+  jumpTo(engine_.state().loopStart);
+  if (ended) engine_.setPaused(false);
+  window_.showMessage(tr("Repeating this line. R again to go on"));
+}
+
+bool PlaybackController::repeatCurrentLine() {
+  const PlaybackState& s = engine_.state();
+  if (s.lineStart < 0 || s.lineEnd <= s.lineStart) return false;
+  double start = s.lineStart;
+  double end = std::max(s.lineEnd, start + kMinLoopSeconds);
+  if (s.duration > 0 && end > s.duration - kNearEndSeconds) {  // see cycleLoop()
+    end = s.duration;
+    start = std::max(0.0, std::min(start, end - kMinLoopSeconds));
+  }
+  lineLoop_ = true;
+  follow_ = 0;
+  engine_.setLoop(start, end);
+  return true;
+}
+
+// The user went to another line while one repeats: from now on it is that one.
+void PlaybackController::followLine() {
+  if (follow_ == 0) return;
+  constexpr double kSameLine = 0.05;
+  const PlaybackState& s = engine_.state();
+  if (!lineRepeats()) {
+    follow_ = 0;
+  } else if (follow_ > 0 ? s.lineStart > s.loopStart + kSameLine
+                         : s.lineStart >= 0 && s.lineStart < s.loopStart - kSameLine) {
+    repeatCurrentLine();
+  }
+}
+
+void PlaybackController::onSubtitleLineChanged() { followLine(); }
+
+void PlaybackController::onSubtitleLineMissing(bool forward) {
+  follow_ = 0;
+  window_.showMessage(forward ? tr("No next subtitle line here")
+                              : tr("No previous subtitle line here"));
+}
+
+void PlaybackController::setSubtitleColor(std::size_t index) {
+  if (index >= std::size(kSubtitleColors)) return;
+  SubtitleLook look = engine_.state().subtitleLook;
+  look.color = index;
+  engine_.setSubtitleLook(look);
+}
+
+void PlaybackController::setSubtitleBackground(std::size_t index) {
+  if (index >= std::size(kSubtitleBackgrounds)) return;
+  SubtitleLook look = engine_.state().subtitleLook;
+  look.background = index;
+  engine_.setSubtitleLook(look);
+}
+
+void PlaybackController::changeSubtitleLift(int delta) {
+  setSubtitleLift(engine_.state().subtitleLook.lift + delta);
+}
+
+void PlaybackController::resetSubtitleLift() { setSubtitleLift(0); }
+
+void PlaybackController::setSubtitleLift(int percent) {
+  SubtitleLook look = engine_.state().subtitleLook;
+  look.lift = std::clamp(percent, 0, kMaxSubtitleLift);
+  engine_.setSubtitleLook(look);
 }
 
 void PlaybackController::chooseSecondSubtitle(std::int64_t id) {
@@ -465,6 +628,7 @@ void PlaybackController::chooseAudioTrack(std::int64_t id) {
       engine_.setAudioLanguage(language);
       window_.rememberAudioLanguage(language);
     }
+    choices_.audioTrack = id;
     engine_.selectAudioTrack(id);
     return;
   }
@@ -518,6 +682,51 @@ void PlaybackController::setZoom(double value) {
   window_.showMessage(tr("Zoom %1%", {number(zoom * 100)}));
 }
 
+void PlaybackController::rotate(bool clockwise) {
+  setRotation((engine_.state().rotation + (clockwise ? 90 : 270)) % 360);
+}
+
+void PlaybackController::resetRotation() { setRotation(0); }
+
+void PlaybackController::setRotation(int degrees) {
+  if (!hasVideo()) return;
+  engine_.setRotation(degrees);
+  window_.showMessage(tr("Rotated by %1°", {std::to_string(degrees)}));
+}
+
+void PlaybackController::changeBrightness(int delta) {
+  setBrightness(engine_.state().brightness + delta);
+}
+
+void PlaybackController::resetBrightness() { setBrightness(0); }
+
+void PlaybackController::setBrightness(int level) {
+  if (!hasVideo()) return;
+  const int brightness = clampPictureLevel(level);
+  engine_.setBrightness(brightness);
+  window_.showMessage(tr("Brightness %1", {levelText(brightness)}));
+}
+
+void PlaybackController::changeContrast(int delta) {
+  setContrast(engine_.state().contrast + delta);
+}
+
+void PlaybackController::resetContrast() { setContrast(0); }
+
+void PlaybackController::setContrast(int level) {
+  if (!hasVideo()) return;
+  const int contrast = clampPictureLevel(level);
+  engine_.setContrast(contrast);
+  window_.showMessage(tr("Contrast %1", {levelText(contrast)}));
+}
+
+void PlaybackController::toggleDeinterlace() {
+  if (!hasVideo()) return;
+  const bool on = !engine_.state().deinterlace;
+  engine_.setDeinterlace(on);
+  window_.showMessage(on ? tr("Deinterlacing on") : tr("Deinterlacing off"));
+}
+
 void PlaybackController::takeScreenshot() {
   if (hasVideo()) window_.takeScreenshot();
 }
@@ -554,13 +763,60 @@ void PlaybackController::toggleMiniPlayer() { window_.setMiniPlayer(!window_.isM
 
 void PlaybackController::onSeekFinished() { pendingSeek_.reset(); }
 
+void PlaybackController::setNextChoices(VideoChoices choices) { nextChoices_ = std::move(choices); }
+
+VideoChoices PlaybackController::choices() const {
+  VideoChoices out = choices_;
+  if (!restored_) return out;  // the engine doesn't have them yet
+  const PlaybackState& s = engine_.state();
+  out.subtitleDelay = s.subtitleDelay;
+  out.aspectRatio = s.aspectRatio;
+  out.zoom = s.zoom;
+  out.rotation = s.rotation;
+  out.brightness = s.brightness;
+  out.contrast = s.contrast;
+  out.deinterlace = s.deinterlace;
+  return out;
+}
+
+void PlaybackController::restoreChoices() {
+  if (!engine_.state().tracksKnown) return;
+  if (!restored_) {
+    restored_ = true;  // first: the engine reports each change right away
+    const VideoChoices c = choices_;
+    if (!subtitlesOff_) wantedSubtitle_ = c.subtitle;
+    if (c.subtitleDelay != 0) engine_.setSubtitleDelay(c.subtitleDelay);
+    if (c.aspectRatio > 0) engine_.setAspectRatio(c.aspectRatio);
+    if (c.zoom != 1) engine_.setZoom(c.zoom);
+    if (c.rotation != 0) engine_.setRotation(c.rotation);
+    if (c.brightness != 0) engine_.setBrightness(c.brightness);
+    if (c.contrast != 0) engine_.setContrast(c.contrast);
+    if (c.deinterlace) engine_.setDeinterlace(true);
+    for (const Track& t : engine_.tracks()) {
+      if (t.type != TrackType::Audio || t.id != c.audioTrack) continue;
+      if (!t.selected) engine_.selectAudioTrack(c.audioTrack);
+      break;
+    }
+  }
+  if (const std::int64_t id = subtitleNamed(engine_.tracks(), wantedSubtitle_)) {
+    wantedSubtitle_.clear();
+    engine_.selectSubtitleTrack(id);
+  }
+}
+
 void PlaybackController::onFileChanged() {
   pendingSeek_.reset();
   lastSubtitleId_ = 0;
   secondDecided_ = false;
+  lineLoop_ = false;
+  follow_ = 0;
+  choices_ = nextChoices_;
+  restored_ = false;
+  wantedSubtitle_.clear();
 }
 
 void PlaybackController::onTracksChanged() {
+  restoreChoices();
   bool selected = false;
   for (const Track& t : engine_.tracks()) {
     if (t.type != TrackType::Subtitle || !t.selected) continue;

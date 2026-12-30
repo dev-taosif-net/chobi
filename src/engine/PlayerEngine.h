@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <vector>
+
 #include <QImage>
 #include <QObject>
 #include <QSize>
 #include <QString>
 
+#include "core/AudioDevice.h"
 #include "core/IPlayerEngine.h"
 
 namespace chobi {
@@ -26,6 +29,9 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
 
   // Width / height of the whole picture as shown, without black bars; 0: nothing shown yet.
   virtual double videoAspect() const { return 0; }
+
+  // Asks the system where sound can go. Answered with audioDevicesListed().
+  virtual void requestAudioDevices() {}
 
   // A small picture of the open video at about this time, at most `box` pixels large. Answered with
   // thumbnailReady(), but only the last request counts. Costs nothing until the first one.
@@ -49,6 +55,9 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void subtitlesVisibleChanged(bool visible);
   void subtitleDelayChanged(double seconds);
   void subtitleScaleChanged(double scale);
+  void subtitleLookChanged();
+  void subtitleLineChanged();              // another line is on show
+  void subtitleLineMissing(bool forward);  // answers seekSubtitleLine(): there is none that way
   void audioDelayChanged(double seconds);
   void eofReachedChanged(bool eof);
   void bufferingChanged(bool buffering);
@@ -58,6 +67,13 @@ class PlayerEngine : public QObject, public core::IPlayerEngine {
   void fillScreenChanged(bool fill);
   void aspectRatioChanged(double ratio);
   void zoomChanged(double zoom);
+  void rotationChanged(int degrees);
+  void brightnessChanged(int level);
+  void contrastChanged(int level);
+  void deinterlaceChanged(bool on);
+  void audioDeviceChanged();
+  // `system` is the one in use, see core::devicesToOffer().
+  void audioDevicesListed(const std::vector<core::AudioDevice>& all, const std::string& system);
   void volumeBoostChanged(double decibels);
   void nightModeChanged(bool on);
   void videoAspectChanged();

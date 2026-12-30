@@ -9,6 +9,7 @@
 #include <QByteArray>
 #include <QPointer>
 #include <QStringList>
+#include <QTimer>
 
 #include "engine/PlayerEngine.h"
 
@@ -37,6 +38,8 @@ class MpvEngine final : public PlayerEngine {
     bool verboseLog = false;         // forward mpv log lines to stderr
     double initialVolume = 100;      // 0..100, e.g. the remembered volume
     double initialSubtitleScale = 1;  // the remembered subtitle size
+    core::SubtitleLook initialSubtitleLook;
+    std::string initialAudioDevice;   // the remembered one; "": the system's
     QByteArray nightModeFilter;       // tests: instead of the real one, e.g. one that is missing
   };
 
@@ -66,12 +69,20 @@ class MpvEngine final : public PlayerEngine {
   void setSubtitleDelay(double seconds) override;
   void setAudioDelay(double seconds) override;
   void setSubtitleScale(double scale) override;
+  void setSubtitleLook(const core::SubtitleLook& look) override;
+  void seekSubtitleLine(int step) override;
   void addSubtitleFile(const std::string& path, bool select, const std::string& title,
                        const std::string& language) override;
   void setLoop(double start, double end) override;
   void setFillScreen(bool fill) override;
   void setAspectRatio(double ratio) override;
   void setZoom(double zoom) override;
+  void setRotation(int degrees) override;
+  void setBrightness(int level) override;
+  void setContrast(int level) override;
+  void setDeinterlace(bool on) override;
+  void setAudioDevice(const std::string& id) override;
+  void requestAudioDevices() override;
   void setVolumeBoost(double decibels) override;
   void setNightMode(bool on) override;
   void takeScreenshot(const std::string& path) override;
@@ -111,6 +122,14 @@ class MpvEngine final : public PlayerEngine {
   void stopThumbnails();
   void applyNightMode();
   void nightModeFailed();
+  void applySubtitle(std::int64_t id);
+  void showSubtitleLine();
+  void startLineSeek();
+  void askForLine();
+  void onLineSeekTimeout();
+  void endLineSeek();
+  void forgetSubtitleLine();
+  void audioDeviceFailed();
   void startClip(const QByteArray& source);
   void setChapters(std::vector<core::Chapter> chapters);
 
@@ -150,8 +169,19 @@ class MpvEngine final : public PlayerEngine {
   std::map<std::uint64_t, std::vector<core::SubtitleFile>> pendingBySerial_;
   std::map<std::int64_t, std::vector<core::SubtitleFile>> pendingByEntry_;
   std::int64_t currentEntry_ = -1;
+  // Picked since the file opened (0: off), while subtitle files may still be loading.
+  std::optional<std::int64_t> pickedSubtitle_;
   int subtitleFloor_ = 100;
   int subtitleCeiling_ = 0;
+  double lineStart_ = -1, lineEnd_ = -1;  // what mpv last said; -1: no line on show
+  // Going to another line. mpv doesn't tell when it knows none, it just stays where it is.
+  enum class LineSeek { Idle, Asked, Moving, Reading } lineSeek_ = LineSeek::Idle;
+  int lineSteps_ = 0;         // of the one under way
+  int lineStepsWaiting_ = 0;  // pressed meanwhile; mpv would lose some of them
+  int lineTries_ = 0;
+  bool readsAhead_ = false;
+  QTimer lineTimer_;
+  std::vector<core::AudioDevice> audioDevices_;  // until mpv says which system is in use
   QByteArray nightModeFilter_;
   QByteArray subtitlePosition_ = "100.00";  // what mpv has for sub-pos
   std::string audioLanguage_;   // remembered language, see core/AudioChoice.h

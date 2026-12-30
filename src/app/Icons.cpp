@@ -216,6 +216,27 @@ void drawGlyph(QPainter* p, Glyph glyph, const QColor& color) {
       p->setBrush(color);
       p->drawRoundedRect(QRectF(12.5, 12, 5.5, 4), 0.8, 0.8);
       break;
+    case Glyph::Queue:  // a list, and what plays next
+      drawLines(p, {{4, 6, 20, 6}, {4, 11.5, 12, 11.5}, {4, 17, 12, 17}});
+      p->drawPolygon(QPolygonF{{15.5, 11}, {20.5, 14.25}, {15.5, 17.5}});
+      break;
+    case Glyph::Sleep: {  // a moon
+      QPainterPath moon;
+      moon.moveTo(19.5, 14.5);
+      moon.arcTo(QRectF(4, 4, 16, 16), -22, -226);
+      moon.quadTo(8, 14.5, 19.5, 14.5);
+      moon.closeSubpath();
+      p->drawPath(moon);
+      break;
+    }
+    case Glyph::Keyboard:
+      p->drawRoundedRect(QRectF(2.5, 6, 19, 12), 3, 3);
+      drawLines(p, {{6.5, 10, 6.6, 10},
+                    {10.2, 10, 10.3, 10},
+                    {13.8, 10, 13.9, 10},
+                    {17.4, 10, 17.5, 10},
+                    {8, 14, 16, 14}});
+      break;
     case Glyph::Chevron: p->drawPolyline(QPolygonF{{9.5, 6}, {15.5, 12}, {9.5, 18}}); break;
   }
 }

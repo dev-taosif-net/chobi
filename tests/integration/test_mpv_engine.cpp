@@ -15,9 +15,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTransform>
 #include <QtEndian>
 
 #include "core/Awake.h"
@@ -1261,6 +1263,481 @@ class MpvEngineTest : public QObject {
     engine->setSubtitleFloor(85);
     QTRY_VERIFY(textRect(false).bottom() <= bottom - 20);  // 15 % of the 170 above the margin, in steps of 2
     QVERIFY(textRect(false).width() > dialogue.width() * 1.5);
+  }
+
+  // mpv loads the files side by side. The one meant to be on at the start may come last.
+  void aPickedSubtitleStaysWhenASlowerFileArrives_data() {
+    QTest::addColumn<bool>("off");
+    QTest::newRow("another one") << false;
+    QTest::newRow("off") << true;
+  }
+
+  void aPickedSubtitleStaysWhenASlowerFileArrives() {
+    QFETCH(bool, off);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile slow(dir.filePath("slow.srt")), quick(dir.filePath("quick.srt"));
+    QVERIFY(slow.open(QIODevice::WriteOnly) && quick.open(QIODevice::WriteOnly));
+    QByteArray lines;
+    for (int i = 0; i < 300000; ++i) {
+      const QByteArray s = QByteArray::number(i % 60).rightJustified(2, '0');
+      const QByteArray m = QByteArray::number(i / 60 % 60).rightJustified(2, '0');
+      const QByteArray h = QByteArray::number(i / 3600).rightJustified(2, '0');
+      const QByteArray at = h + ':' + m + ':' + s;
+      lines += QByteArray::number(i + 1) + '\n' + at + ",000 --> " + at + ",900\nslow\n\n";
+    }
+    slow.write(lines);
+    slow.close();
+    quick.write("1\n00:00:00,000 --> 00:00:12,000\nquick\n");
+    quick.close();
+    const auto idOf = [this](const QFile& file) -> std::int64_t {
+      for (const Track* t : tracksOf(engine->tracks(), TrackType::Subtitle)) {
+        if (t->externalFile == file.fileName().toStdString()) return t->id;
+      }
+      return 0;
+    };
+    QVERIFY(load(fixture("h264_aac.mp4"), 0,
+                 {{slow.fileName().toStdString(), "", "en", true},
+                  {quick.fileName().toStdString(), "", "fr", false}}));
+    QTRY_VERIFY_WITH_TIMEOUT(idOf(quick) > 0, 10000);
+    if (idOf(slow) > 0) QSKIP("the large file was not slower");
+    const std::int64_t wanted = off ? 0 : idOf(quick);
+    engine->selectSubtitleTrack(wanted);
+    QTRY_VERIFY_WITH_TIMEOUT(idOf(slow) > 0, 30000);
+    QTest::qWait(500);
+    const Track* now = selectedOf(engine->tracks(), TrackType::Subtitle);
+    QCOMPARE(now ? now->id : 0, wanted);
+    QCOMPARE(mpvText("sid"), off ? QByteArray("no") : QByteArray::number(qlonglong{wanted}));
+    // One the user adds is still shown at once.
+    engine->addSubtitleFile(fixture("lines.srt").toStdString(), true, "", "");
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Subtitle) &&
+                selectedOf(engine->tracks(), TrackType::Subtitle)->externalFile ==
+                    fixture("lines.srt").toStdString());
+    QTest::qWait(300);
+    QVERIFY(selectedOf(engine->tracks(), TrackType::Subtitle)->id != wanted);
+  }
+
+  // --- Going from one subtitle line to another ---------------------------------------------------
+
+  // The lines in lines.srt and lines.mkv start at 1, 3, 5, 6, 20 and 25 s.
+  bool atLine(double start, double end) {
+    return QTest::qWaitFor(
+        [&] {
+          const auto& s = engine->state();
+          return std::fabs(s.lineStart - start) < 0.02 && std::fabs(s.lineEnd - end) < 0.02 &&
+                 s.position > start - 0.05 && s.position < end + 0.3;
+        },
+        8000);
+  }
+  QString lineNow() const {
+    const auto& s = engine->state();
+    return QStringLiteral("line %1..%2 at %3").arg(s.lineStart).arg(s.lineEnd).arg(s.position);
+  }
+#define AT_LINE(start, end) QVERIFY2(atLine(start, end), qPrintable(lineNow()))
+
+  bool loadLines(bool inside) {
+    std::vector<SubtitleFile> subs;
+    if (!inside) subs.push_back({fixture("lines.srt").toStdString(), "", "", true});
+    return load(fixture(inside ? "lines.mkv" : "long_gop.mp4"), 0, subs) &&
+           QTest::qWaitFor(
+               [&] {
+                 return selectedOf(engine->tracks(), TrackType::Subtitle) &&
+                        engine->state().position > 0;
+               },
+               8000);
+  }
+
+  void subtitleLines_data() {
+    QTest::addColumn<bool>("inside");
+    QTest::addColumn<bool>("paused");
+    QTest::newRow("a file, playing") << false << false;
+    QTest::newRow("a file, paused") << false << true;
+    QTest::newRow("in the video, playing") << true << false;
+    QTest::newRow("in the video, paused") << true << true;
+  }
+
+  void subtitleLines() {
+    QFETCH(bool, inside);
+    QFETCH(bool, paused);
+    REQUIRE_FIXTURE("lines.mkv");
+    QVERIFY(loadLines(inside));
+    engine->setPaused(paused);
+    QSignalSpy missing(engine.get(), &PlayerEngine::subtitleLineMissing);
+    engine->seekSubtitleLine(1);
+    AT_LINE(1, 2);
+    engine->seekSubtitleLine(1);
+    AT_LINE(3, 4);
+    engine->seekSubtitleLine(1);  // pressed twice, quickly: none is lost
+    engine->seekSubtitleLine(1);
+    AT_LINE(6, 7);
+    engine->seekSubtitleLine(-1);
+    AT_LINE(5, 5.6);
+    engine->seekSubtitleLine(1);
+    AT_LINE(6, 7);
+    engine->seekSubtitleLine(1);  // 13 s without any
+    AT_LINE(20, 21);
+    engine->seekSubtitleLine(1);
+    AT_LINE(25, 26);
+    QCOMPARE(missing.count(), 0);
+    engine->seekSubtitleLine(1);
+    QTRY_COMPARE_WITH_TIMEOUT(missing.count(), 1, 8000);
+    QCOMPARE(missing.last().at(0).toBool(), true);
+    QVERIFY(engine->state().position < 29);  // it stayed there
+    engine->seekSubtitleLine(-1);            // and still works
+    // While it played on, the last line may have ended: then that is the previous one.
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        engine->state().position < 21.3 || (!paused && engine->state().position < 26),
+        qPrintable(lineNow()), 8000);
+    QCOMPARE(engine->state().paused, paused);
+  }
+
+  void subtitleLinesAtTheStart() {
+    REQUIRE_FIXTURE("lines.mkv");
+    QVERIFY(loadLines(true));
+    engine->setPaused(true);
+    engine->seekSubtitleLine(1);
+    AT_LINE(1, 2);
+    QSignalSpy missing(engine.get(), &PlayerEngine::subtitleLineMissing);
+    engine->seekSubtitleLine(-1);
+    QTRY_COMPARE_WITH_TIMEOUT(missing.count(), 1, 8000);
+    QCOMPARE(missing.last().at(0).toBool(), false);
+    AT_LINE(1, 2);
+    // Forth and back before mpv got anywhere.
+    engine->seekSubtitleLine(1);
+    engine->seekSubtitleLine(1);
+    engine->seekSubtitleLine(-1);
+    AT_LINE(3, 4);
+  }
+
+  void subtitleLinesFollowTheDelay() {
+    REQUIRE_FIXTURE("lines.mkv");
+    QVERIFY(loadLines(false));
+    engine->setPaused(true);
+    engine->setSubtitleDelay(0.7);
+    engine->seekSubtitleLine(1);
+    AT_LINE(1.7, 2.7);
+    engine->seekSubtitleLine(1);
+    AT_LINE(3.7, 4.7);
+    engine->setSubtitleDelay(-0.5);  // the line is somewhere else now
+    engine->seekSubtitleLine(1);
+    AT_LINE(4.5, 5.1);
+  }
+
+  void subtitleLinesBelongToOneVideo() {
+    REQUIRE_FIXTURE("lines.mkv");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(loadLines(false));
+    engine->seekSubtitleLine(1);
+    AT_LINE(1, 2);
+    QSignalSpy missing(engine.get(), &PlayerEngine::subtitleLineMissing);
+    engine->seekSubtitleLine(1);  // on its way when the next video comes
+    engine->seekSubtitleLine(1);
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTRY_VERIFY(engine->state().position > 0);
+    QTest::qWait(500);
+    QVERIFY(engine->state().lineStart < 0 && engine->state().lineEnd < 0);
+    QCOMPARE(missing.count(), 0);
+    QVERIFY(engine->state().position < 3);
+    engine->seekSubtitleLine(1);  // there are no subtitles at all
+    QTRY_COMPARE_WITH_TIMEOUT(missing.count(), 1, 8000);
+  }
+
+  // --- How subtitles look
+  // -------------------------------------------------------------------------
+
+  void subtitleLook() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO\n");
+    srt.close();
+    const std::vector<SubtitleFile> subs = {{srt.fileName().toStdString(), "", "", true}};
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, subs));
+    engine->setPaused(true);
+    engine->setSubtitleScale(2.5);  // enough of it to see its colour
+
+    struct Seen {
+      QRect text;
+      int yellow = 0, black = 0;
+    };
+    const auto look = [this] {
+      Seen seen;
+      const QImage plain = picture(false), shot = picture(true);
+      if (plain.size() != shot.size()) return seen;
+      for (int y = 0; y < shot.height(); ++y) {
+        for (int x = 0; x < shot.width(); ++x) {
+          const QRgb p = shot.pixel(x, y);
+          if (p == plain.pixel(x, y)) continue;
+          seen.text |= QRect(x, y, 1, 1);
+          seen.yellow += qRed(p) > 150 && qGreen(p) > 130 && qBlue(p) < qGreen(p) - 50;
+          seen.black += qRed(p) < 12 && qGreen(p) < 12 && qBlue(p) < 12;
+        }
+      }
+      return seen;
+    };
+    QTRY_VERIFY(look().text.height() > 12);
+    const Seen normal = look();
+    QVERIFY(normal.text.top() > 90);
+
+    chobi::core::SubtitleLook wanted;
+    wanted.color = chobi::core::indexOfKey(chobi::core::kSubtitleColors, "yellow");
+    engine->setSubtitleLook(wanted);
+    QTRY_VERIFY(look().yellow > normal.yellow + 20);
+    wanted.background = chobi::core::indexOfKey(chobi::core::kSubtitleBackgrounds, "black");
+    engine->setSubtitleLook(wanted);
+    QTRY_VERIFY(look().black > normal.black + 100);
+    wanted.lift = 40;
+    engine->setSubtitleLook(wanted);
+    QTRY_VERIFY(look().text.bottom() < normal.text.bottom() - 50);
+    const Seen all = look();
+
+    // The control bar pushes them up only if they aren't higher already.
+    engine->setSubtitleFloor(85);
+    QTest::qWait(100);
+    QCOMPARE(look().text, all.text);
+    engine->setSubtitleFloor(100);
+
+    // A clip has them the same way, and so does the next video.
+    QVERIFY(saveClip(dir.filePath("look.mp4"), 1, 2));
+    const QImage plain = pictureAt(fixture("h264_aac.mp4"), 1.5);
+    const QImage saved = pictureAt(dir.filePath("look.mp4"), 0.5);
+    QVERIFY(load(fixture("h264_aac.mp4"), 1.5, subs));
+    engine->setPaused(true);
+    QTRY_COMPARE(look().text, all.text);
+    QVERIFY(look().yellow > normal.yellow + 20);
+    const QRect area = all.text;
+    // Where the picture itself doesn't move, whenever it was paused.
+    const double same = difference(saved.copy(area), picture(true).copy(area));
+    const double without = difference(saved.copy(area), plain.copy(area));
+    QVERIFY2(same >= 0 && same < without / 3,
+             qPrintable(QStringLiteral("%1 %2").arg(same).arg(without)));
+
+    engine->setSubtitleLook({});
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, subs));
+    engine->setPaused(true);
+    QTRY_COMPARE(look().text, normal.text);
+  }
+
+  void subtitleLookFromTheStart() {
+    engine.reset();
+    MpvEngine::Options o;
+    o.headless = true;
+    o.initialSubtitleLook.color = 1;
+    o.initialSubtitleLook.background = 1;
+    o.initialSubtitleLook.lift = 20;
+    engine = std::make_unique<MpvEngine>(o);
+    QVERIFY(engine->isValid());
+    QVERIFY(engine->state().subtitleLook == o.initialSubtitleLook);
+    QCOMPARE(mpvText("sub-border-style"), QByteArray("background-box"));
+    QCOMPARE(mpvText("sub-color").toUpper(), QByteArray("#FFFFE14D"));
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    QTRY_COMPARE(mpvValue("sub-pos"), 80.0);
+  }
+
+  // --- The picture
+  // --------------------------------------------------------------------------------
+
+  void rotation_data() {
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<int>("degrees");
+    QTest::addColumn<QSize>("size");
+    QTest::newRow("90") << "h264_aac.mp4" << 90 << QSize(180, 320);
+    QTest::newRow("180") << "h264_aac.mp4" << 180 << QSize(320, 180);
+    QTest::newRow("270") << "h264_aac.mp4" << 270 << QSize(180, 320);
+    QTest::newRow("turned by the phone too") << "turned.mp4" << 90 << QSize(320, 180);
+  }
+
+  // Pictures and clips are as the user turned the video, and so are the previews.
+  void rotation() {
+    QFETCH(QString, name);
+    QFETCH(int, degrees);
+    QFETCH(QSize, size);
+    REQUIRE_FIXTURE(name);
+    const QImage plain = pictureAt(fixture(name), 1);
+    QVERIFY(!plain.isNull());
+    engine->setRotation(degrees);
+    QCOMPARE(engine->state().rotation, degrees);
+    QTRY_COMPARE(picture(true).size(), size);
+    const QImage expected =
+        plain.transformed(QTransform().rotate(degrees)).convertToFormat(QImage::Format_RGB32);
+    QTRY_VERIFY2(difference(picture(true), expected) < 6,
+                 qPrintable(QString::number(difference(picture(true), expected))));
+
+    QTemporaryDir dir;
+    QSignalSpy shot(engine.get(), &PlayerEngine::screenshotFinished);
+    engine->takeScreenshot(dir.filePath("shot.png").toStdString());
+    QVERIFY(shot.count() == 1 || shot.wait(10000));
+    QCOMPARE(QImage(dir.filePath("shot.png")).size(), size);
+
+    QSignalSpy ready(engine.get(), &PlayerEngine::thumbnailReady);
+    engine->requestThumbnail(1, {160, 160});
+    QVERIFY(ready.count() == 1 || ready.wait(15000));
+    const QImage thumbnail = ready.last().at(1).value<QImage>();
+    QVERIFY(!thumbnail.isNull());
+    QCOMPARE(thumbnail.width() > thumbnail.height(), size.width() > size.height());
+
+    QVERIFY(saveClip(dir.filePath("turned.mp4"), 0.5, 1.5));
+    const QImage saved = pictureAt(dir.filePath("turned.mp4"), 0.5);
+    QCOMPARE(engine->state().rotation, 0);  // a video of its own
+    QCOMPARE(saved.size(), size);
+    QVERIFY2(difference(saved, expected) < 8,
+             qPrintable(QString::number(difference(saved, expected))));
+  }
+
+  void subtitlesStayUprightInATurnedVideo() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QTemporaryDir dir;
+    QFile srt(dir.filePath("s.srt"));
+    QVERIFY(srt.open(QIODevice::WriteOnly));
+    srt.write("1\n00:00:00,000 --> 00:00:12,000\nHELLO\n");
+    srt.close();
+    QVERIFY(load(fixture("h264_aac.mp4"), 0, {{srt.fileName().toStdString(), "", "", true}}));
+    engine->setPaused(true);
+    engine->setRotation(90);
+    const auto text = [this] {
+      const QImage plain = picture(false), with = picture(true);
+      QRect r;
+      if (plain.size() != with.size() || with.size() != QSize(180, 320)) return r;
+      for (int y = 0; y < with.height(); ++y) {
+        for (int x = 0; x < with.width(); ++x) {
+          if (with.pixel(x, y) != plain.pixel(x, y)) r |= QRect(x, y, 1, 1);
+        }
+      }
+      return r;
+    };
+    QTRY_VERIFY(!text().isEmpty());
+    QVERIFY(text().width() > text().height());
+    QVERIFY(text().top() > 200);
+  }
+
+  void pictureSettingsBelongToOneVideo() {
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    REQUIRE_FIXTURE("multi_audio.mkv");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->setRotation(270);
+    engine->setBrightness(20);
+    engine->setContrast(-15);
+    engine->setDeinterlace(true);
+    QTRY_COMPARE(mpvValue("video-rotate"), 270.0);
+    QTRY_COMPARE(mpvValue("brightness"), 20.0);
+    QTRY_COMPARE(mpvValue("contrast"), -15.0);
+    QTRY_COMPARE(mpvText("deinterlace"), QByteArray("yes"));
+    QVERIFY(load(fixture("multi_audio.mkv")));
+    QTRY_COMPARE(mpvValue("video-rotate"), 0.0);
+    QTRY_COMPARE(mpvValue("brightness"), 0.0);
+    QTRY_COMPARE(mpvValue("contrast"), 0.0);
+    QTRY_COMPARE(mpvText("deinterlace"), QByteArray("no"));
+    const auto& s = engine->state();
+    QVERIFY(s.rotation == 0 && s.brightness == 0 && s.contrast == 0 && !s.deinterlace);
+  }
+
+  // How different neighbouring rows are: high where two moments are mixed in one picture.
+  static double combing(const QImage& image) {
+    if (image.isNull()) return -1;
+    double sum = 0;
+    for (int y = 1; y + 1 < image.height(); ++y) {
+      for (int x = 0; x < image.width(); ++x) {
+        const int above = qGreen(image.pixel(x, y - 1)), here = qGreen(image.pixel(x, y)),
+                  below = qGreen(image.pixel(x, y + 1));
+        if ((here > above + 60 && here > below + 60) || (here < above - 60 && here < below - 60))
+          ++sum;
+      }
+    }
+    return sum;
+  }
+
+  void deinterlacing() {
+    REQUIRE_FIXTURE("interlaced.mkv");
+    QTemporaryDir dir;
+    const double before = combing(pictureAt(fixture("interlaced.mkv"), 1));
+    QVERIFY2(before > 100, qPrintable(QString::number(before)));
+    QVERIFY(saveClip(dir.filePath("combed.mp4"), 1, 2));
+    engine->setDeinterlace(true);
+    QVERIFY(engine->state().deinterlace);
+    QVERIFY(seekAndWait(1.5));
+    QTRY_VERIFY2(combing(picture(false)) < before / 5,
+                 qPrintable(QString::number(combing(picture(false)))));
+    QVERIFY(saveClip(dir.filePath("smooth.mp4"), 1, 2));
+    const double combed = combing(pictureAt(dir.filePath("combed.mp4"), 0.5));
+    const double smooth = combing(pictureAt(dir.filePath("smooth.mp4"), 0.5));
+    QVERIFY2(smooth < combed / 5, qPrintable(QStringLiteral("%1 %2").arg(smooth).arg(combed)));
+  }
+
+  // --- Where the sound goes
+  // -----------------------------------------------------------------------
+
+  void listsAudioDevices() {
+    using Devices = std::vector<chobi::core::AudioDevice>;
+    int answers = 0;
+    connect(engine.get(), &PlayerEngine::audioDevicesListed, engine.get(),
+            [&](const Devices& all, const std::string&) {
+              ++answers;
+              for (const auto& d : all) QVERIFY(!d.id.empty() && !d.name.empty() && d.id != "auto");
+            });
+    engine->requestAudioDevices();  // with nothing open
+    QTRY_COMPARE_WITH_TIMEOUT(answers, 1, 10000);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    engine->requestAudioDevices();
+    QTRY_COMPARE_WITH_TIMEOUT(answers, 2, 10000);
+  }
+
+  void audioDeviceThatIsGone_data() {
+    QTest::addColumn<bool>("fromTheStart");
+    QTest::newRow("remembered") << true;
+    QTest::newRow("chosen while playing") << false;
+  }
+
+  // The sound goes on elsewhere, and Chobi says so once.
+  void audioDeviceThatIsGone() {
+    QFETCH(bool, fromTheStart);
+    REQUIRE_FIXTURE("h264_aac.mp4");
+#ifdef Q_OS_WIN
+    const std::string gone = "wasapi/{00000000-0000-0000-0000-000000000000}";
+    const char* const system = "wasapi";
+#else
+    const std::string gone = "alsa/no-such-device";
+    const char* const system = "alsa";
+    QTemporaryDir dir;  // a sound system with one device, which swallows everything
+    QFile config(dir.filePath("asound.conf"));
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    config.write("pcm.default { type null }\n");
+    config.close();
+    qputenv("ALSA_CONFIG_PATH", config.fileName().toUtf8());
+    const auto restore = qScopeGuard([] { qunsetenv("ALSA_CONFIG_PATH"); });
+#endif
+    if (fromTheStart) {
+      engine.reset();
+      MpvEngine::Options o;
+      o.headless = true;
+      o.initialAudioDevice = gone;
+      engine = std::make_unique<MpvEngine>(o);
+      QCOMPARE(engine->state().audioDevice, gone);
+    }
+    if (fromTheStart) mpv_set_property_string(engine->handle(), "ao", system);
+    mpv_set_property_string(engine->handle(), "mute", "yes");  // a real one may play it
+    QSignalSpy warned(engine.get(), &PlayerEngine::warningRaised);
+    QSignalSpy changed(engine.get(), &PlayerEngine::audioDeviceChanged);
+    QVERIFY(load(fixture("h264_aac.mp4")));
+    if (!fromTheStart) {
+      QTRY_VERIFY(engine->state().position > 0.2);
+      QCOMPARE(warned.count(), 0);
+      engine->setAudioDevice(gone);
+      mpv_set_property_string(engine->handle(), "ao", system);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(warned.count() == 1, 10000);
+    QCOMPARE(engine->state().audioDevice, std::string());
+    QCOMPARE(changed.count(), fromTheStart ? 1 : 2);
+    QTRY_COMPARE(mpvText("audio-device"), QByteArray("auto"));
+    QTRY_VERIFY(selectedOf(engine->tracks(), TrackType::Audio) != nullptr);
+#ifndef Q_OS_WIN  // a test machine there may have no sound at all
+    QTRY_COMPARE_WITH_TIMEOUT(mpvText("current-ao"), QByteArray("alsa"), 5000);
+#endif
+    const double from = engine->state().position;
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().position > from + 0.5, 5000);
+    QCOMPARE(warned.count(), 1);
   }
 
   void manualSubtitleWithLegacyEncoding() {

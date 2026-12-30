@@ -19,9 +19,13 @@ constexpr QSize kSwitch(42, 24);
 constexpr int kSwitchGap = 20;
 constexpr int kMenuRow = 36;
 constexpr int kMenuSubmenuRow = 46;
+constexpr int kCompactMenuRow = 30;  // see GlassMenu::fitInto()
+constexpr int kCompactSubmenuRow = 38;
 constexpr int kMenuSeparator = 13;
 constexpr int kMenuIcon = 18;
 constexpr int kMenuScroller = 24;
+constexpr int kScrollBar = 10;
+constexpr int kScrollHandleMin = 32;
 
 bool flag(const QWidget* widget, const char* name) {
   return widget && widget->property(name).toBool();
@@ -212,6 +216,8 @@ int Style::pixelMetric(PixelMetric metric, const QStyleOption* option,
     case PM_SliderThickness:
     case PM_SliderControlThickness: return knobSize(widget);
     case PM_MenuPanelWidth: return 0;
+    case PM_ScrollBarExtent: return kScrollBar;
+    case PM_ScrollBarSliderMin: return kScrollHandleMin;
     case PM_MenuHMargin:
     case PM_MenuVMargin: return GlassMenu::kPadding;
     case PM_MenuScrollerHeight: return kMenuScroller;
@@ -244,12 +250,14 @@ QSize Style::sizeFromContents(ContentsType type, const QStyleOption* option, con
   switch (type) {
     case CT_MenuItem:
       if (const auto* o = qstyleoption_cast<const QStyleOptionMenuItem*>(option)) {
+        const bool compact = flag(widget, "compact");
         if (o->menuItemType == QStyleOptionMenuItem::Separator) return {20, kMenuSeparator};
         if (o->menuItemType == QStyleOptionMenuItem::SubMenu) {
-          return {contents.width() + 118, kMenuSubmenuRow};
+          return {contents.width() + 118, compact ? kCompactSubmenuRow : kMenuSubmenuRow};
         }
         const int shortcutGap = o->text.contains(QLatin1Char('\t')) ? 16 : 0;
-        return {contents.width() + 10 + kMenuIcon + 10 + 14 + shortcutGap, kMenuRow};
+        return {contents.width() + 10 + kMenuIcon + 10 + 14 + shortcutGap,
+                compact ? kCompactMenuRow : kMenuRow};
       }
       break;
     case CT_CheckBox:
@@ -290,6 +298,30 @@ QRect Style::subElementRect(SubElement element, const QStyleOption* option,
 QRect Style::subControlRect(ComplexControl control, const QStyleOptionComplex* option,
                             SubControl subControl, const QWidget* widget) const {
   const auto* o = qstyleoption_cast<const QStyleOptionSlider*>(option);
+  if (control == CC_ScrollBar && o) {  // only a handle, no buttons at the ends
+    const bool upright = o->orientation == Qt::Vertical;
+    const QRect r = o->rect;
+    const int length = upright ? r.height() : r.width();
+    const qint64 range = qint64{o->maximum} - o->minimum;
+    int handle = length;
+    if (range > 0) {
+      handle = static_cast<int>(qint64{length} * o->pageStep / (range + o->pageStep));
+      handle = qBound(qMin(kScrollHandleMin, length), handle, length);
+    }
+    const int at = sliderPositionFromValue(o->minimum, o->maximum, o->sliderPosition,
+                                           length - handle, o->upsideDown);
+    const auto part = [&](int from, int size) {
+      return upright ? QRect(r.x(), r.y() + from, r.width(), size)
+                     : QRect(r.x() + from, r.y(), size, r.height());
+    };
+    switch (subControl) {
+      case SC_ScrollBarGroove: return r;
+      case SC_ScrollBarSlider: return part(at, handle);
+      case SC_ScrollBarSubPage: return part(0, at);
+      case SC_ScrollBarAddPage: return part(at + handle, length - at - handle);
+      default: return {};
+    }
+  }
   if (control == CC_Slider && o && o->orientation == Qt::Horizontal) {
     const int knob = knobSize(widget);
     const QRect r = o->rect;
@@ -386,6 +418,21 @@ void Style::drawComplexControl(ComplexControl control, const QStyleOptionComplex
     }
   }
   // Only the player's own flat buttons: a Qt file dialog keeps Fusion's.
+  if (control == CC_ScrollBar) {
+    if (const auto* o = qstyleoption_cast<const QStyleOptionSlider*>(option)) {
+      if (o->maximum <= o->minimum) return;
+      const QRectF handle =
+          QRectF(subControlRect(CC_ScrollBar, o, SC_ScrollBarSlider, widget)).adjusted(2, 2, -2, -2);
+      const bool held = o->state & State_Sunken;
+      const bool over = (o->state & State_MouseOver) && (o->activeSubControls & SC_ScrollBarSlider);
+      painter->save();
+      painter->setRenderHint(QPainter::Antialiasing);
+      fillRound(painter, handle, qMin(handle.width(), handle.height()) / 2,
+                held || over ? theme::kTrack : theme::kPressed);
+      painter->restore();
+      return;
+    }
+  }
   if (control == CC_ToolButton && flag(widget, "round")) {
     if (const auto* o = qstyleoption_cast<const QStyleOptionToolButton*>(option)) {
       painter->save();

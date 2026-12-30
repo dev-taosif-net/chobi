@@ -12,6 +12,8 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 |---|---|
 | `test_keymap` | The exact shortcut table (Esc quits); Backspace never maps to quit; unlisted modifiers do nothing |
 | `test_playback_controller` | ±5 s seeks clamped to [0, duration], repeated keys accumulate, ±5 volume clamped to 0–100, Backspace = pause → leave fullscreen → minimize, audio cycling, subtitle toggle, subtitle delay and size steps and limits |
+| `test_play_queue`, `test_queue` | The order of a queue, moving, removing, shuffling and repeating; in the window: dropping files and folders, the dialog by mouse and keyboard, broken videos, the end of the queue, the sleep timer, and what ends a queue |
+| `test_video_choices`, `test_shortcuts`, `test_audio_device` | What is kept for one video, and garbage in it; every shortcut is in the list, with keys that really do it; which audio devices are offered |
 | `test_subtitle_finder` | Spec examples, deterministic order, unrelated files rejected, Unicode/spaces, flags (`forced`, `sdh`), case handling |
 | `test_bijoy` | Bijoy to Unicode: conjuncts, reph, vowel signs, SRT/VTT/ASS markup kept, other languages never taken for Bijoy |
 | `test_subtitle_choice` | Which track becomes the second subtitle |
@@ -30,10 +32,10 @@ ctest --test-dir build -L integration             # real libmpv on generated med
 | `test_awake` | When the screen or the computer must stay on: only while playing; sound (also with an album cover) needs only the computer |
 | `test_wake_lock` | Linux: requests and releases against fake desktop services on a private D-Bus session bus (skipped without `dbus-run-session`): service order and fallback, paused before the reply, no bus, no service. Windows: the real execution state of the thread |
 | `test_single_instance` | Hand-off to the running Chobi over a real local socket: Unicode path and activation token round trip, no server fails fast (< 1 s), a second server never takes over, a crash's leftover socket is replaced, silent connections are dropped |
-| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, two subtitles at once, frame steps, audio delay, preview pictures, legacy encoding, broken files, partial download, 100-switch memory growth |
+| `test_mpv_engine` | Real libmpv headless: 16-clip format matrix, 3 audio tracks with metadata, switching without reload, start in the remembered language, no stale track or silence after a file switch, exact seeks, end-of-file, resume start, external subtitles on a Unicode path, subtitle delay reset with the next file and size kept, no subtitle leak across rapid switches, two subtitles at once, going from subtitle line to line (inside the video and from a file, playing and paused, with a delay, pressed quickly), subtitle style, rotation in screenshots, clips and previews, deinterlacing, an audio device that is gone, frame steps, audio delay, preview pictures, legacy encoding, broken files, partial download, 100-switch memory growth |
 | `test_episodes` | Natural file order (Bangla digits too), episode numbers read from names, films/years/resolutions/codecs not mistaken for episodes, what plays next (copies, seasons, gaps) |
 | `test_app_entry` | Linux: the AppImage's own entry in the app menu: awkward paths, a moved file, entries of others left alone, asked once and never over a video, the switch in the settings |
-| `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back |
+| `test_next_episode` | Real window + real libmpv headless: the end of an episode offers and plays the next one, Space replays, ← goes back; a queue plays on by itself, R and Shift+→ on real subtitles, what was set for a video comes back |
 | `test_release` | Linux: `scripts/release.sh` against a local stand-in for GitHub: the pull request, the tag only after the merge, and everything it must refuse |
 | `test_setup_release_key` | Linux: the signing key goes to the protected environment, is never printed, and is never replaced by accident |
 
@@ -48,7 +50,9 @@ it on Ubuntu 26.04 and Debian 13 (Qt 6.10 and 6.8), and keeps a picture of every
 
 It proves that a menu closes on a click anywhere (quick, slow, on a busy Chobi, by touch), submenus open
 and stay, shortcuts work with Bangla and Russian layouts, a video opened from the desktop brings the
-window forward, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu
+window forward, several videos make a queue whose rows can be dragged, a folder opens in the running window, the
+list of shortcuts opens on US, German and Bangla layouts, a turned video stands upright and so does its
+screenshot, files are chosen in the desktop's own dialog, the AppImage's entry in the app menu
 works, the title bar is dark, also on a slow desktop, the picture shows without a graphics card, and
 always on top works through XWayland.
 
@@ -97,6 +101,24 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
 - [ ] Right-click, then rest the mouse on Audio, Subtitles, Speed and Picture: each submenu opens and
       stays open, in a window and in fullscreen, also near the right edge (GNOME Wayland above all)
 
+**Queue**
+- [ ] Drop five videos, then a folder with subfolders: they play in order; U shows them
+- [ ] In the queue: drag rows up and down, also beyond the visible ones; shuffle, sort, remove, repeat;
+      add videos and a folder
+- [ ] Linux: mark several videos in the file manager and "Open With → Chobi": they make a queue
+
+**Subtitle lines and style**
+- [ ] A film with embedded and one with separate subtitles: Shift+→, Shift+← several times quickly; R, then
+      Shift+→: the next line repeats
+- [ ] Subtitles → Style: each colour and background, with Bangla text; as high as it goes, with the control
+      bar shown
+
+**Sound device and sleep timer**
+- [ ] Audio → Audio device: headphones, speakers, HDMI; restart Chobi: still the same. Unplug it and open a
+      video: there is sound, and a message
+- [ ] Sleep timer: 15 minutes, and at the end of an episode: it pauses, nothing follows, and the computer
+      goes to sleep when it is set to
+
 **Next episode** (a folder with `Show S01E01.mkv`, `Show S01E02.mkv` and an unrelated video)
 - [ ] N/Page Down and P/Page Up walk through the folder; at either end a message shows and the
       video keeps playing
@@ -140,7 +162,9 @@ Record OS, desktop/compositor, GPU and driver. Use your own clips or `tests/fixt
       monitor with different scaling
 - [ ] W with a 21:9 film on a 16:9 screen and the other way round, with SRT, ASS and PGS subtitles,
       in and out of fullscreen
-- [ ] Aspect ratio and zoom go back to normal with the next video; fill screen stays
+- [ ] Aspect ratio, zoom, rotation, brightness, contrast and deinterlacing go back to normal with the next
+      video and come back with this one; fill screen stays
+- [ ] A turned video with hardware decoding: upright on the screen, in C, in V and over the seek bar
 - [ ] C several times quickly, on a film with a Bangla name, on a 10-bit film and on a stream; quit
       right after C
 - [ ] With `Pictures/Chobi` read-only, C says that it could not save

@@ -6,17 +6,18 @@
 #include <QByteArray>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 class QLocalServer;
 class QLocalSocket;
 
 namespace chobi {
 
-// What a second launch hands to the running Chobi: the video to play (absolute path or URL,
-// empty to just bring the window forward) and the launcher's activation token, without which
+// What a second launch hands to the running Chobi: the videos to play (absolute paths or
+// URLs, none to just bring the window forward) and the launcher's activation token, without which
 // Wayland compositors won't let the running window come to the front.
 struct OpenRequest {
-  QString location;
+  QStringList locations;
   QByteArray activationToken;
 };
 

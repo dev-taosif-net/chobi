@@ -4,6 +4,7 @@
 #include <QDirIterator>
 #include <QRegularExpression>
 
+#include "core/SubtitleLook.h"
 #include "core/Text.h"
 #include "core/TextTables.h"
 
@@ -79,6 +80,11 @@ class TextTest : public QObject {
     }
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
     QVERIFY(count > 150);
+    // These come from tables.
+    for (const SubtitleColor& c : kSubtitleColors) QVERIFY2(!banglaText(c.name).empty(), c.name);
+    for (const SubtitleBackground& b : kSubtitleBackgrounds) {
+      QVERIFY2(!banglaText(b.name).empty(), b.name);
+    }
   }
 };
 
