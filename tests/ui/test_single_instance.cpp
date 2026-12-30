@@ -50,15 +50,40 @@ class SingleInstanceTest : public QObject {
 
  private slots:
   void requestRoundTrip() {
-    const OpenRequest in{QString::fromUtf8(u8"/home/me/ছবি ✓ 100% \"Movie\".mkv"),
-                         QByteArrayLiteral("gnome-shell/Files/1234-5-host_TIME42")};
+    const OpenRequest in{
+        {QString::fromUtf8(u8"/home/me/ছবি ✓ 100% \"Movie\".mkv"), "/home/me/b.mkv"},
+        QByteArrayLiteral("gnome-shell/Files/1234-5-host_TIME42")};
     const QByteArray line = chobi::encodeOpenRequest(in);
     QVERIFY(line.endsWith('\n'));
     QCOMPARE(line.count('\n'), 1);  // one line, whatever the path contains
     const std::optional<OpenRequest> out = chobi::decodeOpenRequest(line);
     QVERIFY(out);
-    QCOMPARE(out->location, in.location);
+    QCOMPARE(out->locations, in.locations);
     QCOMPARE(out->activationToken, in.activationToken);
+  }
+
+  // After an update the first launch may still be the old program.
+  void requestOfAnOlderChobi() {
+    const auto request = chobi::decodeOpenRequest("{\"open\":\"/v/a.mkv\",\"token\":\"t\"}\n");
+    QVERIFY(request);
+    QCOMPARE(request->locations, QStringList("/v/a.mkv"));
+    QCOMPARE(request->activationToken, QByteArray("t"));
+    QVERIFY(chobi::decodeOpenRequest("{\"open\":\"\",\"token\":\"\"}\n")->locations.isEmpty());
+    QVERIFY(chobi::decodeOpenRequest("{\"open\":[1,\"\",null]}\n")->locations.isEmpty());
+  }
+
+  void thousandsOfVideosArrive() {
+    const QString name = uniqueName();
+    InstanceServer server(name);
+    QVERIFY(server.listen());
+    QSignalSpy received(&server, &InstanceServer::openRequested);
+    QStringList many;
+    for (int i = 0; i < 5000; ++i) {
+      many << QStringLiteral("/videos/a folder with a long name/episode %1.mkv").arg(i);
+    }
+    QVERIFY(forwardOnThread(name, {many, {}}));
+    QTRY_COMPARE(received.size(), 1);
+    QCOMPARE(received.at(0).at(0).value<OpenRequest>().locations, many);
   }
 
   void garbageIsRejected() {
@@ -79,15 +104,15 @@ class SingleInstanceTest : public QObject {
     QVERIFY(server.listen());
     QSignalSpy received(&server, &InstanceServer::openRequested);
 
-    QVERIFY(forwardOnThread(name, {QStringLiteral("/videos/b.mkv"), QByteArrayLiteral("tok")}));
+    QVERIFY(forwardOnThread(name, {{QStringLiteral("/videos/b.mkv")}, QByteArrayLiteral("tok")}));
     QTRY_COMPARE(received.size(), 1);
     const auto request = received.at(0).at(0).value<OpenRequest>();
-    QCOMPARE(request.location, QStringLiteral("/videos/b.mkv"));
+    QCOMPARE(request.locations, QStringList("/videos/b.mkv"));
     QCOMPARE(request.activationToken, QByteArrayLiteral("tok"));
 
     QVERIFY(forwardOnThread(name, {}));  // plain relaunch: just come to the front
     QTRY_COMPARE(received.size(), 2);
-    QVERIFY(received.at(1).at(0).value<OpenRequest>().location.isEmpty());
+    QVERIFY(received.at(1).at(0).value<OpenRequest>().locations.isEmpty());
   }
 
   void secondServerDoesNotTakeOver() {
@@ -97,7 +122,7 @@ class SingleInstanceTest : public QObject {
     InstanceServer second(name);
     QVERIFY(!second.listen());
     QSignalSpy received(&first, &InstanceServer::openRequested);
-    QVERIFY(forwardOnThread(name, {QStringLiteral("/v.mp4"), {}}));
+    QVERIFY(forwardOnThread(name, {{QStringLiteral("/v.mp4")}, {}}));
     QTRY_COMPARE(received.size(), 1);
   }
 
@@ -120,7 +145,7 @@ class SingleInstanceTest : public QObject {
     InstanceServer server(name);
     QVERIFY(server.listen());
     QSignalSpy received(&server, &InstanceServer::openRequested);
-    QVERIFY(forwardOnThread(name, {QStringLiteral("/v.mp4"), {}}));
+    QVERIFY(forwardOnThread(name, {{QStringLiteral("/v.mp4")}, {}}));
     QTRY_COMPARE(received.size(), 1);
   }
 #endif
@@ -137,7 +162,7 @@ class SingleInstanceTest : public QObject {
       QVERIFY(probe.waitForConnected(1000));
     }
     QSignalSpy received(&server, &InstanceServer::openRequested);
-    QVERIFY(forwardOnThread(name, {QStringLiteral("/v.mp4"), {}}));
+    QVERIFY(forwardOnThread(name, {{QStringLiteral("/v.mp4")}, {}}));
     QTRY_COMPARE(received.size(), 1);
   }
 };

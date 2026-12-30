@@ -117,6 +117,10 @@ ClipWriter::Outcome ClipWriter::encode(mpv_handle* mpv, bool sound) {
   setOption(mpv, "sub-delay", QByteArray::number(request_.subtitleDelay, 'f', 3));
   setOption(mpv, "secondary-sub-delay", QByteArray::number(request_.subtitleDelay, 'f', 3));
   setOption(mpv, "sub-scale", QByteArray::number(request_.subtitleScale, 'f', 3));
+  setOption(mpv, "sub-pos", QByteArray::number(request_.subtitlePosition));
+  for (const auto& [name, value] : request_.subtitleLook) setOption(mpv, name, value);
+  setOption(mpv, "video-rotate", QByteArray::number(request_.rotation));
+  setOption(mpv, "deinterlace", request_.deinterlace ? "yes" : "no");
   if (!request_.fontsDir.isEmpty()) setOption(mpv, "sub-fonts-dir", request_.fontsDir);
   if (!request_.subtitleFont.isEmpty()) setOption(mpv, "sub-font", request_.subtitleFont);
   if (request_.selfContained) setOption(mpv, "access-references", "no");

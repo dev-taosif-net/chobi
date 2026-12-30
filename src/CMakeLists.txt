@@ -2,22 +2,26 @@
 
 # Toolkit-free logic: no Qt, no libmpv. Unit-tested on its own.
 add_library(chobi_core STATIC
+  core/AudioDevice.cpp
   core/Awake.cpp
   core/Bijoy.cpp
   core/Chapter.cpp
   core/Episodes.cpp
   core/KeyMap.cpp
   core/Version.cpp
+  core/VideoChoices.cpp
   core/AudioChoice.cpp
   core/Language.cpp
   core/MediaFormats.cpp
   core/MiniPlayer.cpp
   core/NowPlaying.cpp
   core/PictureFit.cpp
+  core/PlayQueue.cpp
   core/PlaybackController.cpp
   core/PlaybackSpeed.cpp
   core/ResumeStore.cpp
   core/ScreenshotName.cpp
+  core/Shortcuts.cpp
   core/SubtitleChoice.cpp
   core/SubtitleFinder.cpp
   core/Text.cpp
@@ -43,6 +47,7 @@ add_library(chobi_app STATIC
   app/ContinueList.cpp
   app/ControlsBar.cpp
   app/FullscreenTransition.cpp
+  app/GlassDialog.cpp
   app/GlassMenu.cpp
   app/GlassPanel.cpp
   app/Icons.cpp
@@ -53,12 +58,14 @@ add_library(chobi_app STATIC
   app/MediaSession.cpp
   app/NextEpisodeBar.cpp
   app/PlaybackAwake.cpp
+  app/QueueDialog.cpp
   app/ResumeService.cpp
   app/Screenshots.cpp
   app/SeekHint.cpp
   app/SeekSlider.cpp
   app/Settings.cpp
   app/SettingsDialog.cpp
+  app/ShortcutsDialog.cpp
   app/SingleInstance.cpp
   app/StageView.cpp
   app/StartScreen.cpp

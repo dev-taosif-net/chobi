@@ -55,6 +55,13 @@ struct RecordingEngine : IPlayerEngine {
   void setSubtitlesVisible(bool v) override { s.subtitlesVisible = v; }
   void setSubtitleDelay(double v) override { s.subtitleDelay = v; }
   void setSubtitleScale(double v) override { s.subtitleScale = v; }
+  void setSubtitleLook(const SubtitleLook& look) override { s.subtitleLook = look; }
+  void seekSubtitleLine(int step) override { log.push_back("line " + std::to_string(step)); }
+  void setRotation(int v) override { s.rotation = v; }
+  void setBrightness(int v) override { s.brightness = v; }
+  void setContrast(int v) override { s.contrast = v; }
+  void setDeinterlace(bool v) override { s.deinterlace = v; }
+  void setAudioDevice(const std::string& id) override { s.audioDevice = id; }
   void addSubtitleFile(const std::string&, bool, const std::string&, const std::string&) override {}
   void setLoop(double start, double end) override {
     s.loopStart = start;
@@ -106,6 +113,8 @@ struct RecordingWindow : IWindowController {
     mini = v;
     log.push_back(v ? "mini" : "not mini");
   }
+  void showQueue() override { log.push_back("queue"); }
+  void showShortcuts() override { log.push_back("shortcuts"); }
 };
 
 Track audio(std::int64_t id, bool selected, std::string lang = {}) {
@@ -813,6 +822,301 @@ class PlaybackControllerTest : public QObject {
     engine.s.loaded = false;  // it goes on whatever happens to the video
     c.trigger(Action::SaveClip);
     QCOMPARE(window.log.back(), std::string("clip progress"));
+  }
+
+  void goesToAnotherSubtitleLine() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = true;
+    c.trigger(Action::NextSubtitleLine);
+    QCOMPARE(window.log.back(), std::string("msg No subtitles"));
+    engine.t = {subtitle(1, false)};
+    c.trigger(Action::NextSubtitleLine);
+    QCOMPARE(window.log.back(), std::string("msg Subtitles off"));
+    QVERIFY(engine.log.empty());
+
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::NextSubtitleLine);
+    QCOMPARE(engine.log.back(), std::string("line 1"));
+    QCOMPARE(window.log.back(), std::string("position"));
+    c.trigger(Action::PreviousSubtitleLine);
+    QCOMPARE(engine.log.back(), std::string("line -1"));
+    c.onSubtitleLineMissing(false);
+    QCOMPARE(window.log.back(), std::string("msg No previous subtitle line here"));
+    c.onSubtitleLineMissing(true);
+    QCOMPARE(window.log.back(), std::string("msg No next subtitle line here"));
+
+    engine.log.clear();
+    engine.s.seekable = false;
+    c.trigger(Action::NextSubtitleLine);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't jump to another line"));
+    QVERIFY(engine.log.empty());
+    engine.s.loaded = false;
+    c.trigger(Action::NextSubtitleLine);
+    QVERIFY(engine.log.empty());
+  }
+
+  void repeatsASubtitleLine() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = true;
+    engine.t = {subtitle(1, true)};
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(window.log.back(), std::string("msg No subtitle line here"));
+    QCOMPARE(engine.s.loopStart, -1.0);
+
+    // Also a moment after it is over, but not much later.
+    engine.s.lineStart = 44;
+    engine.s.lineEnd = 47;
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(engine.s.loopStart, 44.0);
+    QCOMPARE(engine.s.loopEnd, 47.0);
+    QCOMPARE(engine.log.back(), std::string("seek 44.000000 exact"));
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(engine.s.loopStart, -1.0);
+    QCOMPARE(window.log.back(), std::string("msg Repeat off"));
+    c.onSeekFinished();
+    engine.s.position = 47 + kLineMemorySeconds + 1;
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(engine.s.loopStart, -1.0);
+    engine.s.position = 20;  // jumped back: that line is still to come
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(engine.s.loopStart, -1.0);
+    QCOMPARE(window.log.back(), std::string("msg No subtitle line here"));
+  }
+
+  void theRepeatFollowsToAnotherLine() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = true;
+    engine.t = {subtitle(1, true)};
+    const auto line = [&](double start, double end) {
+      engine.s.lineStart = start;
+      engine.s.lineEnd = end;
+      c.onSubtitleLineChanged();
+    };
+    line(48, 52);
+    c.trigger(Action::RepeatSubtitleLine);
+    c.onSeekFinished();
+    line(49, 51);  // two at once, or the next one a moment before mpv jumps back
+    QCOMPARE(engine.s.loopStart, 48.0);
+    c.trigger(Action::NextSubtitleLine);
+    c.onSeekFinished();  // still the old one
+    line(60, 62);
+    QCOMPARE(engine.s.loopStart, 60.0);
+    QCOMPARE(engine.s.loopEnd, 62.0);
+    line(63, 64);  // only once
+    QCOMPARE(engine.s.loopStart, 60.0);
+    c.trigger(Action::PreviousSubtitleLine);
+    line(48, 52);
+    QCOMPARE(engine.s.loopStart, 48.0);
+
+    c.trigger(Action::NextSubtitleLine);  // there is none
+    c.onSubtitleLineMissing(true);
+    line(70, 71);
+    QCOMPARE(engine.s.loopStart, 48.0);
+
+    // L takes over, and then the arrows leave the section alone.
+    engine.s.position = 48;
+    c.trigger(Action::RepeatSubtitleLine);
+    c.trigger(Action::LoopSection);
+    engine.s.position = 58;
+    c.trigger(Action::LoopSection);
+    const double start = engine.s.loopStart;
+    QVERIFY(start >= 0);
+    c.trigger(Action::NextSubtitleLine);
+    line(80, 82);
+    QCOMPARE(engine.s.loopStart, start);
+  }
+
+  void aShortLineRepeatsForLongEnough() {
+    PlaybackController c(engine, window);
+    engine.s.seekable = true;
+    engine.t = {subtitle(1, true)};
+    engine.s.lineStart = 49.9;
+    engine.s.lineEnd = 50.1;
+    c.trigger(Action::RepeatSubtitleLine);
+    QVERIFY(engine.s.loopEnd - engine.s.loopStart >= 0.99);
+    c.trigger(Action::RepeatSubtitleLine);
+    engine.s.position = 99.9;
+    c.onSeekFinished();
+    engine.s.lineStart = 99.8;
+    engine.s.lineEnd = 105;  // longer than the video
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(engine.s.loopEnd, 100.0);
+    QVERIFY(engine.s.loopStart <= 99.0);
+    engine.s.seekable = false;
+    c.trigger(Action::RepeatSubtitleLine);  // off works always
+    QCOMPARE(engine.s.loopStart, -1.0);
+    c.trigger(Action::RepeatSubtitleLine);
+    QCOMPARE(window.log.back(), std::string("msg This stream can't repeat a section"));
+  }
+
+  void pictureSettings() {
+    PlaybackController c(engine, window);
+    c.rotate(true);
+    c.changeBrightness(5);
+    c.toggleDeinterlace();
+    QCOMPARE(window.log.back(), std::string("msg No video"));
+    QCOMPARE(engine.s.rotation, 0);
+    engine.t = {video()};
+    c.rotate(false);
+    QCOMPARE(engine.s.rotation, 270);
+    QCOMPARE(window.log.back(), std::string(u8"msg Rotated by 270°"));
+    c.rotate(true);
+    c.rotate(true);
+    QCOMPARE(engine.s.rotation, 90);
+    c.resetRotation();
+    QCOMPARE(engine.s.rotation, 0);
+    c.changeBrightness(kPictureLevelStep);
+    QCOMPARE(engine.s.brightness, 5);
+    c.changeBrightness(1000);
+    QCOMPARE(engine.s.brightness, 100);
+    c.resetBrightness();
+    QCOMPARE(engine.s.brightness, 0);
+    c.changeContrast(-1000);
+    QCOMPARE(engine.s.contrast, -100);
+    c.resetContrast();
+    QCOMPARE(engine.s.contrast, 0);
+    c.toggleDeinterlace();
+    QVERIFY(engine.s.deinterlace);
+    QCOMPARE(window.log.back(), std::string("msg Deinterlacing on"));
+    c.toggleDeinterlace();
+    QVERIFY(!engine.s.deinterlace);
+    QCOMPARE(clampPictureLevel(std::nan("")), 0);
+  }
+
+  void subtitleLook() {
+    PlaybackController c(engine, window);
+    c.setSubtitleColor(1);
+    c.setSubtitleBackground(2);
+    c.setSubtitleColor(99);
+    c.setSubtitleBackground(99);
+    c.changeSubtitleLift(kSubtitleLiftStep);
+    QCOMPARE(engine.s.subtitleLook.color, std::size_t{1});
+    QCOMPARE(engine.s.subtitleLook.background, std::size_t{2});
+    QCOMPARE(engine.s.subtitleLook.lift, 5);
+    c.changeSubtitleLift(1000);
+    QCOMPARE(engine.s.subtitleLook.lift, kMaxSubtitleLift);
+    c.changeSubtitleLift(-1000);
+    QCOMPARE(engine.s.subtitleLook.lift, 0);
+    c.changeSubtitleLift(20);
+    c.resetSubtitleLift();
+    QCOMPARE(engine.s.subtitleLook.lift, 0);
+    QCOMPARE(engine.s.subtitleLook.color, std::size_t{1});
+  }
+
+  void choicesComeBackWithTheVideo() {
+    PlaybackController c(engine, window);
+    VideoChoices v;
+    v.subtitleDelay = 1.5;
+    v.audioTrack = 2;
+    v.subtitle = "#2";
+    v.zoom = 1.2;
+    v.rotation = 90;
+    v.brightness = 10;
+    v.contrast = -5;
+    v.deinterlace = true;
+    c.setNextChoices(v);
+    engine.s.tracksKnown = false;
+    c.onFileChanged();
+    c.onTracksChanged();
+    QCOMPARE(engine.s.rotation, 0);  // not before the tracks are known
+    QVERIFY(c.choices() == v);       // and until then nothing of it is lost
+
+    engine.t = {video(), audio(1, true), audio(2, false), subtitle(1, true), subtitle(2, false)};
+    engine.s.tracksKnown = true;
+    c.onTracksChanged();
+    QCOMPARE(engine.s.subtitleDelay, 1.5);
+    QCOMPARE(engine.s.zoom, 1.2);
+    QCOMPARE(engine.s.rotation, 90);
+    QCOMPARE(engine.s.brightness, 10);
+    QCOMPARE(engine.s.contrast, -5);
+    QVERIFY(engine.s.deinterlace);
+    QVERIFY(engine.t[2].selected);
+    QVERIFY(engine.t[4].selected);
+    QVERIFY(c.choices() == v);
+    for (const std::string& m : window.log) QVERIFY2(m.rfind("remember", 0) != 0, m.c_str());
+
+    // What the user changes now counts, also when more tracks arrive.
+    c.resetRotation();
+    c.chooseSubtitle(1);
+    c.onTracksChanged();
+    QCOMPARE(engine.s.rotation, 0);
+    QVERIFY(engine.t[3].selected);
+    QCOMPARE(c.choices().subtitle, std::string("#1"));
+    QCOMPARE(c.choices().rotation, 0);
+
+    // The next video has its own.
+    c.setNextChoices({});
+    c.onFileChanged();
+    QVERIFY(c.choices().empty());
+  }
+
+  void aSubtitleFileMayArriveLater() {
+    PlaybackController c(engine, window);
+    VideoChoices v;
+    v.subtitle = "0:film.ar.srt";
+    c.setNextChoices(v);
+    c.onFileChanged();
+    engine.t = {subtitle(1, true)};
+    c.onTracksChanged();
+    QVERIFY(engine.t[0].selected);
+    Track file = subtitle(2, false);
+    file.external = true;
+    file.externalFile = "/v/film.ar.srt";
+    engine.t.push_back(file);
+    c.onTracksChanged();
+    QVERIFY(engine.t[1].selected);
+    engine.selectSubtitleTrack(1);  // by the engine, say
+    c.onTracksChanged();
+    QVERIFY(engine.t[0].selected);  // it is put back only once
+  }
+
+  void tracksThatAreGoneAreNoProblem() {
+    PlaybackController c(engine, window);
+    VideoChoices v;
+    v.audioTrack = 7;
+    v.subtitle = "#9";
+    c.setNextChoices(v);
+    c.onFileChanged();
+    engine.t = {audio(1, true), subtitle(1, true)};
+    c.onTracksChanged();
+    QVERIFY(engine.t[0].selected);
+    QVERIFY(engine.t[1].selected);
+  }
+
+  void picksOfTheUserAreChoices() {
+    PlaybackController c(engine, window);
+    c.onFileChanged();
+    engine.t = {audio(1, true), audio(2, false), subtitle(1, true), subtitle(2, false)};
+    c.onTracksChanged();
+    QVERIFY(c.choices().empty());  // what plays by itself isn't one
+    c.chooseAudioTrack(2);
+    c.chooseSubtitle(2);
+    QCOMPARE(c.choices().audioTrack, std::int64_t{2});
+    QCOMPARE(c.choices().subtitle, std::string("#2"));
+    QVERIFY(engine.s.subtitlesVisible);
+    c.chooseSubtitle(0);
+    QVERIFY(c.choices().subtitle.empty());
+    QVERIFY(!engine.t[3].selected);
+  }
+
+  void opensTheListsOfTheWindow() {
+    PlaybackController c(engine, window);
+    c.trigger(Action::ShowQueue);
+    QCOMPARE(window.log.back(), std::string("queue"));
+    c.trigger(Action::ShowShortcuts);
+    QCOMPARE(window.log.back(), std::string("shortcuts"));
+  }
+
+  void replayStartsAgain() {
+    PlaybackController c(engine, window);
+    engine.s.paused = engine.s.eofReached = true;
+    c.replay();
+    QCOMPARE(engine.log, std::vector<std::string>({"seek 0.000000 exact", "play"}));
+    QVERIFY(window.log.empty());
+    engine.log.clear();
+    engine.s.loaded = false;
+    c.replay();
+    QVERIFY(engine.log.empty());
   }
 };
 

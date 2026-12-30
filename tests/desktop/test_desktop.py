@@ -6,6 +6,7 @@ Usage: test_desktop.py CHOBI [NAME...]     CHOBI: the program, or an AppImage's 
 See docs/testing.md for what it needs. Pictures of failures go to $CHOBI_DESKTOP_SHOTS.
 """
 import contextlib
+import glob
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ ENTRY = "io.github.dev_taosif_net.Chobi.desktop"
 SHIPPED = os.path.join(HERE, "../../packaging/linux", ENTRY)
 VIDEO = f"{RUN}/video.mkv"
 F, I, O, T = 33, 23, 24, 20  # places on the keyboard
+C, N, R, U = 46, 49, 19, 22
+ESC, LSHIFT, SLASH, F1, ARROW_RIGHT = 1, 42, 53, 59, 106
 started = []
 
 
@@ -253,6 +256,89 @@ def test_the_title_bar_is_dark_on_a_slow_desktop():
     # Qt asks the desktop for its colours too. Its answer, light, must not be the last one.
     with another_desktop("0.3") as bus:
         title_bar_is_dark(chobi(DBUS_SESSION_BUS_ADDRESS=bus))
+
+
+def three_videos():
+    paths = [f"{RUN}/queue/{name}.mkv" for name in ("eins", "drei", "zwei")]
+    os.makedirs(f"{RUN}/queue", exist_ok=True)
+    for path in paths:
+        shutil.copy(VIDEO, path)
+    return paths
+
+
+def the_dialog(pid):
+    wait(lambda: desk.dialogs(pid), 4, "the dialog")
+    time.sleep(.5)
+    return desk.dialogs(pid)[0]
+
+
+def test_several_videos_make_a_queue():
+    pid = chobi(*three_videos())
+    plays = lambda name: wait(lambda: desk.window(pid)["title"].startswith(name), 6, f"{name} to play")
+    plays("drei")  # as a folder shows them: drei, eins, zwei
+    desk.key(U)
+    dialog = the_dialog(pid)
+    assert dialog["focus"], "the queue doesn't get the keys"
+    x, first, row = dialog["x"] + 200, dialog["y"] + 109, 42
+    desk.drag(x, first + 2 * row, x, first + row - 12)  # the last one between the other two
+    time.sleep(.5)
+    for place, name in ((2, "eins"), (0, "drei")):  # none is lost on the way
+        for _ in range(2):
+            desk.click(x, first + place * row, hold=60)
+        plays(name)
+    desk.key(ESC)
+    wait(lambda: not desk.dialogs(pid), 3, "the queue to close")
+    desk.key(N)
+    plays("zwei")
+    desk.key(N)
+    plays("eins")
+
+
+def test_a_folder_plays_in_the_window_that_is_open():
+    folder = os.path.dirname(three_videos()[0])
+    pid = chobi(VIDEO)
+    subprocess.run([CHOBI, folder], env=ENV, timeout=30, check=True)  # hands it over and ends
+    wait(lambda: desk.window(pid)["title"].startswith("drei"), 8, "the folder's first video")
+    desk.focus(pid)
+    desk.key(N)
+    wait(lambda: desk.window(pid)["title"].startswith("eins"), 6, "the second one")
+
+
+def test_the_list_of_shortcuts():
+    pid = chobi()
+    try:
+        for layout, keys in (("us", ((SLASH, LSHIFT), (F1,))), ("de", ((12, LSHIFT),)), ("bd", ((F1,),))):
+            desk.keyboard_layout(layout)
+            for key in keys:
+                desk.key(*key)
+                assert the_dialog(pid)["focus"]
+                desk.key(ESC)
+                wait(lambda: not desk.dialogs(pid), 3, f"the list to close with the layout {layout}")
+                time.sleep(.3)
+    finally:
+        desk.keyboard_layout("us")
+
+
+def test_a_turned_video_and_its_screenshot():
+    data = f"{ENV['HOME']}/.local/share/Chobi"
+    os.makedirs(data, exist_ok=True)
+    with open(f"{data}/resume.tsv", "w", encoding="utf8") as f:
+        f.write("chobi-resume 5\n0.0\t%d\t%d:video.mkv\t%s\t60.0\t\trotate=90 brightness=-40\n"
+                % (time.time(), os.path.getsize(VIDEO), VIDEO))
+    try:
+        pid = chobi(VIDEO)
+        w = desk.window(pid)
+        middle = lambda: desk.brightness(w["x"] + w["w"] // 2 - 40, w["y"] + 200, 80, 80)
+        wait(lambda: 60 < middle() < 200, 6, "the picture, darker than white")
+        assert desk.brightness(w["x"] + 20, w["y"] + 200, 80, 80) < 20, "the video isn't upright"
+        desk.key(C)
+        shots = lambda: glob.glob(f"{ENV['HOME']}/**/video*.png", recursive=True)
+        wait(shots, 5, "the screenshot")
+        size = lambda: subprocess.run(["identify", "-format", "%wx%h", shots()[0]], capture_output=True, text=True).stdout
+        wait(lambda: size() != "", 5, "the screenshot to be written")
+        assert size() == "360x640", f"the screenshot is {size()}"
+    finally:
+        os.remove(f"{data}/resume.tsv")
 
 
 def test_a_video_shows_without_a_graphics_card():

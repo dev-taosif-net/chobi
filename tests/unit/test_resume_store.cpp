@@ -81,7 +81,7 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(s.lookup("10:old.mkv", kT0).value_or(-1), 120.5);
     QCOMPARE(s.entries().front().updatedAt, kT0);  // full 7 days from the upgrade
     QVERIFY(s.entries().front().path.empty());     // unknown path: only expiry applies
-    QVERIFY(s.serialize().rfind("chobi-resume 4\n", 0) == 0);
+    QVERIFY(s.serialize().rfind("chobi-resume 5\n", 0) == 0);
   }
 
   void migratesVersion2Files() {
@@ -93,8 +93,8 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(e.updatedAt, kT0 - kDay);
     QCOMPARE(e.path, std::string("/v/a.mkv"));
     QCOMPARE(e.duration, 0.0);
-    QCOMPARE(s.serialize(), "chobi-resume 4\n120.5\t" + std::to_string(kT0 - kDay) +
-                                "\t10:a.mkv\t/v/a.mkv\t0.0\t\n");
+    QCOMPARE(s.serialize(), "chobi-resume 5\n120.5\t" + std::to_string(kT0 - kDay) +
+                                "\t10:a.mkv\t/v/a.mkv\t0.0\t\t\n");
   }
 
   void migratesVersion3Files() {
@@ -103,6 +103,53 @@ class ResumeStoreTest : public QObject {
     QCOMPARE(s.size(), std::size_t{1});
     QCOMPARE(s.entries().front().duration, 900.0);
     QVERIFY(s.entries().front().fingerprint.empty());
+  }
+
+  void migratesVersion4Files() {
+    ResumeStore s;
+    s.parse(
+        "chobi-resume 4\n120.5\t" + std::to_string(kT0) + "\t10:a.mkv\t/v/a.mkv\t900.0\t10-abc\n",
+        kT0);
+    QCOMPARE(s.size(), std::size_t{1});
+    QCOMPARE(s.entries().front().fingerprint, std::string("10-abc"));
+    QVERIFY(s.entries().front().choices.empty());
+  }
+
+  void choicesAreKeptWithThePosition() {
+    VideoChoices rotated;
+    rotated.rotation = 90;
+    rotated.subtitle = "0:a\tb.srt";
+    ResumeStore s;
+    s.record("k", "/k", 600, 3600, kT0, "f", rotated);
+    ResumeStore t;
+    t.parse(s.serialize(), kT0);
+    QVERIFY(t.find("k")->choices == rotated);
+    QCOMPARE(t.lookup("k", kT0).value_or(-1), 600.0);
+    s.rename("k", "new", "/new");
+    QVERIFY(s.find("new")->choices == rotated);
+    s.record("new", "/new", 700, 3600, kT0);  // back to normal
+    QVERIFY(s.find("new")->choices.empty());
+  }
+
+  // Watched to the end, or hardly begun: it starts at the beginning, but as it was set up.
+  void choicesStayWithoutAPosition() {
+    VideoChoices c;
+    c.audioTrack = 2;
+    ResumeStore s;
+    s.record("k", "/k", 3590, 3600, kT0, "f", c);
+    s.record("new", "/new", 3, 3600, kT0, "g", c);
+    s.record("nothing set", "/n", 3, 3600, kT0, "h");
+    QCOMPARE(s.size(), std::size_t{2});
+    QVERIFY(!s.lookup("k", kT0));
+    QCOMPARE(s.find("k")->choices.audioTrack, std::int64_t{2});
+    QVERIFY(s.unfinished(kT0).empty());  // not on the start screen
+    ResumeStore t;
+    t.parse(s.serialize(), kT0);
+    QCOMPARE(t.serialize(), s.serialize());
+    QVERIFY(t.pruneExpired(kT0 + 8 * kDay));
+    QCOMPARE(t.size(), std::size_t{0});
+    s.record("k", "/k", 3590, 3600, kT0, "f");
+    QVERIFY(!s.find("k"));
   }
 
   void findsAFileByItsFingerprint() {

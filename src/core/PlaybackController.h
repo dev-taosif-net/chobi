@@ -8,6 +8,7 @@
 
 #include "core/IPlayerEngine.h"
 #include "core/KeyMap.h"
+#include "core/VideoChoices.h"
 
 namespace chobi::core {
 
@@ -42,6 +43,8 @@ class IWindowController {
   virtual void setAlwaysOnTop(bool onTop) = 0;
   virtual bool isMiniPlayer() const = 0;
   virtual void setMiniPlayer(bool mini) = 0;  // false: back to how the window was before
+  virtual void showQueue() = 0;
+  virtual void showShortcuts() = 0;
 };
 
 inline constexpr double kSeekStepSeconds = 5.0;
@@ -60,6 +63,9 @@ inline constexpr double kVolumeBoostStep = 3;  // dB
 inline constexpr double kMaxVolumeBoost = 12;  // dB; also mpv's own limit
 inline constexpr double kZoomStep = 0.1;
 inline constexpr double kMaxZoom = 3.0;  // from 1
+inline constexpr int kPictureLevelStep = 5;  // brightness and contrast
+// How long after its end a subtitle line still is the one that R repeats.
+inline constexpr double kLineMemorySeconds = 10;
 
 // Clamps current + delta into [0, duration]. A duration <= 0 means "unknown" and only the
 // lower bound applies.
@@ -70,6 +76,7 @@ double clampAudioDelay(double seconds);
 double clampSubtitleScale(double scale);
 double clampVolumeBoost(double decibels);
 double clampZoom(double zoom);
+int clampPictureLevel(double level);
 
 // Turns user actions into engine commands. Holds no UI types.
 class PlaybackController {
@@ -88,6 +95,7 @@ class PlaybackController {
   void changeVolume(double delta);
   void togglePause();
   void play();  // at the end: from the start again
+  void replay();  // from the start, without a message
   void pause();
   void stop();  // back to the start, paused
   void toggleMute();
@@ -99,6 +107,15 @@ class PlaybackController {
   void resetSubtitleDelay();
   void changeSubtitleScale(double delta);
   void resetSubtitleScale();
+  void chooseSubtitle(std::int64_t id);      // the user's explicit choice; 0: none
+  void setSubtitleColor(std::size_t index);  // into kSubtitleColors
+  void setSubtitleBackground(std::size_t index);
+  void changeSubtitleLift(int delta);
+  void resetSubtitleLift();
+  void seekSubtitleLine(bool forward);
+  // The line just heard, over and over until this is called again. Going to another line meanwhile
+  // repeats that one.
+  void toggleLineRepeat();
   void setSpeed(double speed);
   // The first press only pauses: the picture meant is the one on show then.
   void stepFrame(bool forward);
@@ -115,16 +132,30 @@ class PlaybackController {
   void setAspectRatio(double ratio);  // one of kAspectRatios
   void changeZoom(double delta);
   void resetZoom();
+  void rotate(bool clockwise);  // by a quarter
+  void resetRotation();
+  void changeBrightness(int delta);
+  void resetBrightness();
+  void changeContrast(int delta);
+  void resetContrast();
+  void toggleDeinterlace();
   void takeScreenshot();
   // The section set with cycleLoop(), as a video of its own. While one is being saved: how far it is.
   void saveClip();
   void toggleAlwaysOnTop();
   void toggleMiniPlayer();
 
+  // What was set for the video that opens next, the last time it was open. Comes back once its
+  // tracks are known.
+  void setNextChoices(VideoChoices choices);
+  VideoChoices choices() const;  // for the open video, to be kept
+
   // Engine notifications.
   void onSeekFinished();
   void onFileChanged();
   void onTracksChanged();
+  void onSubtitleLineChanged();
+  void onSubtitleLineMissing(bool forward);
 
  private:
   double playhead() const;  // where playback is, or is about to be
@@ -137,6 +168,15 @@ class PlaybackController {
   void setSubtitleScale(double scale);
   void setVolumeBoost(double decibels);
   void setZoom(double zoom);
+  void setRotation(int degrees);
+  void setBrightness(int level);
+  void setContrast(int level);
+  void setSubtitleLift(int percent);
+  bool hasSelectedSubtitle();  // tells the user when there is none
+  bool lineRepeats() const;
+  bool repeatCurrentLine();  // false: there is none
+  void followLine();
+  void restoreChoices();
 
   IPlayerEngine& engine_;
   IWindowController& window_;
@@ -144,6 +184,13 @@ class PlaybackController {
   std::int64_t lastSubtitleId_ = 0;
   std::string secondLanguage_;
   bool secondDecided_ = false;  // for this file: by the user, or from secondLanguage_
+  bool lineLoop_ = false;       // the loop is a subtitle line, not a section
+  int follow_ = 0;              // the direction in which the user left the line that repeats
+  VideoChoices nextChoices_;
+  VideoChoices choices_;  // of these only the tracks are kept up to date
+  bool restored_ = false;
+  std::string wantedSubtitle_;  // from choices_; its file may still be on its way
+  bool subtitlesOff_ = false;   // by the user, for all videos
 };
 
 }  // namespace chobi::core

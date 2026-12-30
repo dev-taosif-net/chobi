@@ -70,11 +70,13 @@ QString bundledFontsDir() {
 }
 
 void printUsage() {
-  std::printf("Usage: chobi [--version] [--new-window] [FILE | URL]\n\n"
-              "Chobi " CHOBI_VERSION " - a lightweight video player.\n"
-              "A video opened while Chobi is running plays in that window; --new-window opens\n"
-              "a separate one.\n"
-              "Environment: CHOBI_SUBTITLE_LANGS=bn,en  CHOBI_MPV_LOG=1  CHOBI_BENCH=1\n");
+  std::printf(
+      "Usage: chobi [--version] [--new-window] [FILE | FOLDER | URL]...\n\n"
+      "Chobi " CHOBI_VERSION
+      " - a lightweight video player.\n"
+      "A video opened while Chobi is running plays in that window; --new-window opens\n"
+      "a separate one.\n"
+      "Environment: CHOBI_SUBTITLE_LANGS=bn,en  CHOBI_MPV_LOG=1  CHOBI_BENCH=1\n");
 }
 
 }  // namespace
@@ -147,7 +149,7 @@ int main(int argc, char* argv[]) {
   // libmpv refuses to start unless numbers are formatted the C way.
   std::setlocale(LC_NUMERIC, "C");
 
-  QString location;
+  QStringList locations;
   bool newWindow = false;
   const QStringList args = QApplication::arguments();
   bool endOfOptions = false;
@@ -159,8 +161,9 @@ int main(int argc, char* argv[]) {
       newWindow = true;
     } else if (!endOfOptions && a.startsWith(QLatin1Char('-'))) {
       std::fprintf(stderr, "chobi: ignoring unknown option %s\n", qPrintable(a));
-    } else if (location.isEmpty()) {
-      location = a;  // one file per window; extra arguments are ignored
+    } else if (!a.isEmpty()) {
+      const std::optional<chobi::MediaSource> source = chobi::mediaSourceFromArgument(a);
+      locations << (source ? source->location : a);
     }
   }
 
@@ -170,16 +173,15 @@ int main(int argc, char* argv[]) {
   const bool singleInstance = !newWindow && !chobi::bench::enabled();
   chobi::InstanceServer instance(chobi::defaultInstanceName());
   if (singleInstance) {
-    const std::optional<chobi::MediaSource> source = chobi::mediaSourceFromArgument(location);
     if (chobi::forwardToRunningInstance(chobi::defaultInstanceName(),
-                                        {source ? source->location : location, activationToken})) {
+                                        {locations, activationToken})) {
       return 0;
     }
     instance.listen();  // requests that arrive before the window exists wait for exec()
   }
 
   chobi::AudioWarmUp audio;
-  if (!location.isEmpty()) audio.start();
+  if (!locations.isEmpty()) audio.start();
 
   const std::vector<std::string> languages = preferredLanguages();
   // One small INI read at startup; every later write happens on the thread pool.
@@ -189,6 +191,8 @@ int main(int argc, char* argv[]) {
   chobi::MpvEngine::Options options;
   options.initialVolume = settings.startupVolume();
   options.initialSubtitleScale = settings.subtitleScale;
+  options.initialSubtitleLook = settings.subtitleLook;
+  options.initialAudioDevice = settings.audioDevice.toStdString();
   options.fontsDir = bundledFontsDir();
   // Bengali and Latin in one face; other scripts fall back to the system's fonts.
   if (QFile::exists(options.fontsDir + QStringLiteral("/AnekBangla-SemiBold.ttf"))) {
@@ -260,7 +264,7 @@ int main(int argc, char* argv[]) {
 
     window.show();
     chobi::bench::mark("window-shown");
-    if (!location.isEmpty()) window.openLocation(location);
+    if (!locations.isEmpty()) window.openLocations(locations);
     rc = QApplication::exec();
     resume->stopPruning();
   }  // the window (and mpv's render context) must go before the engine

@@ -26,12 +26,14 @@ class ResumeService {
   explicit ResumeService(QString filePath, Clock clock = {});
 
   std::optional<double> lookup(const std::string& key);
-  // For a video without a saved position: the one it had under another name, which is its own from
-  // now on (or a copy of it, if that file is still there). Reads a little of the video if there is
-  // one of the same size to compare it with.
-  std::optional<double> adopt(const std::string& key, const QString& path);
-  void record(const std::string& key, const QString& videoPath, double position,
-              double duration);
+  // Everything kept about a video, whether or not there is a position (then it is 0).
+  std::optional<core::ResumeStore::Entry> find(const std::string& key);
+  // For a video nothing is known about: what was kept when it had another name, which is its own
+  // from now on (or a copy of it, if that file is still there). Reads a little of the video if
+  // there is one of the same size to compare it with.
+  std::optional<core::ResumeStore::Entry> adopt(const std::string& key, const QString& path);
+  void record(const std::string& key, const QString& videoPath, double position, double duration,
+              const core::VideoChoices& choices = {});
   void forget(const std::string& key);
   void clear();  // forget every saved position
   // See core::ResumeStore::unfinished(). Doesn't look whether the files are there.

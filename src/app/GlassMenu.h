@@ -26,6 +26,8 @@ class GlassMenu final : public QMenu {
 
   // Opens centred above `anchor` (global coordinates), without blocking.
   void popupAbove(const QRect& anchor, int gap);
+  // Moves the rows together if the menu would be taller than this. If it still is, it scrolls.
+  void fitInto(int height);
   // Whether the menu closed just now: the click that closes it must not open it again.
   bool justClosed() const;
 

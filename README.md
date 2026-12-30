@@ -24,17 +24,27 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
   `Avgvi †mvbvi evsjv`, are recognized and shown as আমার সোনার বাংলা.
 - **Subtitle delay and size**: correct subtitles that are out of sync, and make them as large as
   you like. The delay is for the current video only; the size is remembered.
+- **From one subtitle line to the next:** Shift+→ and Shift+← jump to the next and previous line, and R
+  repeats the current one until you press it again. Made for learning a language with films.
+- **Your subtitle style:** colour, a box behind the text, and how high it sits. Remembered.
+- **Each video keeps its own settings:** audio track, subtitle and its delay, aspect ratio, zoom,
+  rotation, brightness, contrast and deinterlacing come back with the position.
+- **Queue:** drop several videos or a whole folder, or open them together. Arrange, shuffle and repeat
+  them in the queue (U).
 - **Preview over the seek bar:** point at it and see the picture there before you jump.
 - **Chapters:** marks and names on the seek bar, a list in the menu, keys to jump. Any section can be
   repeated.
 - **Clips:** cut a minute out of an hour-long film and share it. Mark the section with L and L, press
   V, and it is saved as an MP4 file that plays everywhere, while the film plays on.
-- **Fill screen**, other aspect ratios and zoom; **screenshots** with subtitles; a **mini player** in
+- **Fill screen**, other aspect ratios, zoom, **rotation**, brightness, contrast and deinterlacing;
+  **screenshots** with subtitles; a **mini player** in
   the corner of the screen, and always on top.
 - **Night mode** makes quiet dialogue louder and loud scenes quieter; **volume boost** adds up to
   12 dB for quiet films.
 - **Audio delay** for wireless headphones and speakers whose sound comes late; **frame by frame** with
   `,` and `.`.
+- **Choose where the sound goes:** speakers, headphones or a screen, in the Audio menu.
+- **Sleep timer:** pauses after 15 to 90 minutes, or at the end of the video.
 - **Media keys** on keyboards and headphones, and the desktop's media controls (Windows media panel,
   MPRIS on Linux).
 - Multiple audio tracks with language, codec and channel layout; switching keeps the position.
@@ -81,26 +91,44 @@ mpv does the decoding, A/V sync and subtitle rendering, and a small native UI st
 | D | Night mode on / off |
 | [ / ] | Slower / faster (0.5× to 2×) |
 | \ | Normal speed |
+| Shift+→ / Shift+← | Next / previous subtitle line |
+| R | Repeat this subtitle line, and go on |
 | Ctrl+→ / Ctrl+← | Next chapter / start of this chapter, then the previous one |
 | L | Repeat a section: set its start, set its end, turn it off |
 | S | Subtitles on / off |
 | A | Next audio track; its language is remembered for later videos |
-| N, Page Down | Next video in the folder |
-| P, Page Up | Previous video in the folder |
+| N, Page Down | Next video in the queue or, without one, in the folder |
+| P, Page Up | Previous video, the same way |
+| U | Queue |
 | Z / X | Subtitles 0.1 s earlier / later |
 | J / K | Sound 0.05 s earlier / later |
 | , / . | Previous / next frame (pauses) |
 | + / − | Subtitles bigger / smaller (= works like +) |
 | O, Ctrl+O | Open a file |
 | Media keys | Play / pause, stop (back to the start), next and previous video; also from other windows |
+| ?, F1 | This list, inside Chobi |
 | Ctrl+Q | Quit |
 
 The mouse wheel changes the volume; right-click opens the full menu (open, fullscreen, audio,
-subtitles, speed, chapters, picture, repeat, screenshot, clip, mini player, next and previous video, settings).
+subtitles, speed, chapters, picture, sleep timer, queue, repeat, screenshot, clip, mini player, next and
+previous video, shortcuts, settings).
 Press and drag anywhere on the picture to move the window.
 
 The control bar shows the time played on the left and the time left and total length on the
 right (`−1:19:38 / 1:32:12`). Point at the seek bar to see the time a click there jumps to.
+
+## Several videos in a row
+
+Drop several videos or a folder on the window, mark several in the file dialog, or name them on the
+command line: `chobi one.mkv two.mkv` or `chobi "My series"`. They play one after another, sorted by name
+and with the videos of subfolders. **U** opens the queue:
+
+- Drag a row, or press Ctrl+↑ and Ctrl+↓, to move it; Delete removes it; a double-click or Enter plays it.
+- "Shuffle", "Sort by name", and "Repeat": off, this video, or all.
+- "Add videos…" and "Add folder…" put more at the end.
+
+One that can't be played is skipped. A queue ends when you open a single video, and isn't kept after
+Chobi closes.
 
 ## Settings
 
@@ -108,7 +136,7 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 
 | Option | Default | Effect |
 |---|---|---|
-| Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, or **7 days after you last watched it**. A renamed or moved video keeps its position. "Forget saved positions" clears them all. |
+| Resume videos from where you stopped | on | A position is saved after 30 s of watching. It is forgotten when the video is watched to the end, or **7 days after you last watched it**. A renamed or moved video keeps its position. What you set for one video, such as its audio track, subtitle delay or rotation, is kept with it for as long. "Forget saved positions" clears them all. |
 | Show unfinished videos on the start screen | on | Lists up to 5 of them, newest first. Needs the option above. |
 | Play the next episode automatically | on | At the end of an episode, the next one in the same folder starts after 5 seconds. Only when both names show the same series and consecutive episodes, such as `S01E03`, `1x03`, `Episode 3`, `পর্ব ৩` or `Show - 03`; after the last episode of a season, the next season's first. |
 | Remember volume level for the next video | on | The last volume is restored for the next video and the next session. |
@@ -117,7 +145,8 @@ Open them with the ⚙ button on the control bar or right-click → **Settings�
 | Check for updates automatically | on | At most once a day; "Check now" checks immediately. Shown only in builds that can update. |
 
 The languages of the audio track and the second subtitle you picked last are kept here too
-(`audio/language`, `subtitles/secondLanguage`), without an option of their own.
+(`audio/language`, `subtitles/secondLanguage`), without an option of their own. So are the audio device
+(`audio/device`) and the subtitle style (`subtitles/color`, `subtitles/background`, `subtitles/lift`).
 
 Settings live in `~/.config/Chobi/settings.ini` (Windows: `%LOCALAPPDATA%\Chobi\settings.ini`);
 the last subtitle size and night mode are kept there too. Saved positions are in `~/.local/share/Chobi/resume.tsv`
@@ -175,8 +204,11 @@ CI also uploads a portable Windows development build as an artifact on every pus
 Chobi একটি হালকা, দ্রুত ভিডিও প্লেয়ার, যা Linux ও Windows-এ চলে। ভিডিওর ফোল্ডারে একই নামের
 সাবটাইটেল (যেমন `Movie.bn.srt`) থাকলে নিজে থেকেই লোড করে, বাংলা লেখা সঠিকভাবে দেখায়, আর একাধিক
 অডিও ট্র্যাকের মধ্যে ভিডিও না থামিয়েই বদলানো যায়। বিজয়ে (SutonnyMJ) লেখা পুরোনো সাবটাইটেলও ঠিকভাবে
-দেখায়, আর একসঙ্গে দুই ভাষার সাবটাইটেল দেখা যায়। মেনু ও সেটিংস বাংলায় দেখতে **সেটিংস → ভাষা** থেকে
-বাংলা বেছে নিন। কীবোর্ড শর্টকাট উপরের টেবিলে দেওয়া আছে।
+দেখায়, আর একসঙ্গে দুই ভাষার সাবটাইটেল দেখা যায়। Shift+→ ও Shift+← দিয়ে সাবটাইটেলের এক লাইন থেকে
+আরেক লাইনে যাওয়া যায়, আর R চাপলে একই লাইন বারবার চলে। একসঙ্গে কয়েকটি ভিডিও বা একটি ফোল্ডার ছাড়লে
+সেগুলো পরপর চলে (U)। মেনু ও সেটিংস বাংলায় দেখতে **সেটিংস → ভাষা** থেকে
+বাংলা বেছে নিন। কীবোর্ড শর্টকাট উপরের টেবিলে আছে, আর
+Chobi-র ভেতরে ? চাপলেও দেখা যায়।
 
 ## License
 

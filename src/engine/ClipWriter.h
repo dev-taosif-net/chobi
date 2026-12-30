@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include <QByteArray>
 #include <QMutex>
@@ -35,6 +37,10 @@ class ClipWriter final : public QThread {
     Subtitle subtitle, secondSubtitle;  // the second one at the top
     double subtitleDelay = 0;
     double subtitleScale = 1;
+    std::vector<std::pair<const char*, QByteArray>> subtitleLook;  // mpv's options
+    int subtitlePosition = 100;
+    int rotation = 0;
+    bool deinterlace = false;
     QByteArray fontsDir, subtitleFont;  // as in MpvEngine::Options
     bool verboseLog = false;
   };

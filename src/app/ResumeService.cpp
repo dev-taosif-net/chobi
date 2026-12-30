@@ -94,11 +94,19 @@ std::optional<double> ResumeService::lookup(const std::string& key) {
   return store_.lookup(key, now());
 }
 
+std::optional<core::ResumeStore::Entry> ResumeService::find(const std::string& key) {
+  QMutexLocker lock(&mutex_);
+  ensureLoadedLocked();
+  pruneExpiredLocked();
+  const core::ResumeStore::Entry* entry = store_.find(key);
+  return entry ? std::optional(*entry) : std::nullopt;
+}
+
 void ResumeService::record(const std::string& key, const QString& videoPath, double position,
-                           double duration) {
+                           double duration, const core::VideoChoices& choices) {
   // Deleted, moved or renamed while it was playing: there is no file to save a position for.
   const bool gone = !videoPath.isEmpty() && isDeletedOrReplaced(key, videoPath);
-  const bool remember = core::ResumeStore::shouldRemember(position, duration);
+  const bool remember = core::ResumeStore::shouldRemember(position, duration) || !choices.empty();
 
   QMutexLocker lock(&mutex_);
   ensureLoadedLocked();
@@ -118,11 +126,12 @@ void ResumeService::record(const std::string& key, const QString& videoPath, dou
     fingerprint = fingerprintOf(videoPath);
     lock.relock();
   }
-  store_.record(key, videoPath.toStdString(), position, duration, now(), fingerprint);
+  store_.record(key, videoPath.toStdString(), position, duration, now(), fingerprint, choices);
   writeLocked();
 }
 
-std::optional<double> ResumeService::adopt(const std::string& key, const QString& path) {
+std::optional<core::ResumeStore::Entry> ResumeService::adopt(const std::string& key,
+                                                             const QString& path) {
   std::vector<core::ResumeStore::Entry> candidates;
   {
     QMutexLocker lock(&mutex_);
@@ -135,12 +144,12 @@ std::optional<double> ResumeService::adopt(const std::string& key, const QString
   for (const core::ResumeStore::Entry& e : candidates) {
     if (e.fingerprint != fingerprint || e.key == key) continue;
     if (!e.path.empty() && !isDeletedOrReplaced(e.key, QString::fromStdString(e.path))) {
-      return e.position;  // a copy, and both may be watched
+      return e;  // a copy, and both may be watched
     }
     QMutexLocker lock(&mutex_);
     store_.rename(e.key, key, path.toStdString());
     writeLocked();
-    return e.position;
+    return e;
   }
   return std::nullopt;
 }

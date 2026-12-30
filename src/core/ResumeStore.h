@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/VideoChoices.h"
+
 namespace chobi::core {
 
 // Remembers playback positions. Entries are keyed by file identity (name + size), so a file
@@ -30,6 +32,7 @@ class ResumeStore {
     std::int64_t updatedAt = 0;  // Unix seconds of the last save
     double duration = 0;         // seconds, 0 if unknown
     std::string fingerprint;     // starts with the file's size and "-"; "" if unknown
+    VideoChoices choices = {};   // without a position worth keeping: only these, and position 0
   };
 
   explicit ResumeStore(std::size_t capacity = kDefaultCapacity);
@@ -38,19 +41,21 @@ class ResumeStore {
   static bool shouldRemember(double position, double duration);
 
   // Text format, one entry per line, oldest first:
-  //   "chobi-resume 4" header, then
-  //   "<seconds>\t<updatedAt>\t<key>\t<path>\t<duration>\t<fingerprint>".
-  // Older files are migrated: version 3 has no fingerprint, version 2 also no duration, version 1
-  // also no time (updatedAt = now) and no path.
+  //   "chobi-resume 5" header, then
+  //   "<seconds>\t<updatedAt>\t<key>\t<path>\t<duration>\t<fingerprint>\t<choices>".
+  // Older files are migrated: version 4 has no choices, version 3 also no fingerprint, version 2
+  // also no duration, version 1 also no time (updatedAt = now) and no path.
   void parse(std::string_view text, std::int64_t now);
   std::string serialize() const;
 
   // Expired entries are never returned, even before pruneExpired() runs.
   std::optional<double> lookup(std::string_view key, std::int64_t now) const;
-  // Stores the position (refreshing its 7-day clock) when worth remembering, otherwise
-  // forgets the entry. Without a fingerprint it keeps the one it had.
+  // Stores the position (refreshing its 7-day clock) when worth remembering, otherwise forgets it.
+  // The entry goes too, unless there are choices to keep. Without a fingerprint it keeps the one it
+  // had.
   void record(std::string_view key, std::string_view path, double position, double duration,
-              std::int64_t now, std::string_view fingerprint = {});
+              std::int64_t now, std::string_view fingerprint = {},
+              const VideoChoices& choices = {});
   // The entry of a file wherever it was, newest first; expired ones too.
   const Entry* find(std::string_view key) const;
   std::vector<Entry> withSize(std::uint64_t sizeBytes) const;  // only those with a fingerprint

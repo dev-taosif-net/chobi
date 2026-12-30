@@ -4,9 +4,10 @@
 namespace chobi::core {
 
 Action actionForKey(Key key, KeyModifiers m) {
-  if (key == Key::Plus || key == Key::Minus) m.shift = false;
+  if (key == Key::Plus || key == Key::Minus || key == Key::Question) m.shift = false;
   const bool none = !m.ctrl && !m.shift && !m.alt && !m.meta;
   const bool ctrlOnly = m.ctrl && !m.shift && !m.alt && !m.meta;
+  const bool shiftOnly = m.shift && !m.ctrl && !m.alt && !m.meta;
 
   if (ctrlOnly) {
     switch (key) {
@@ -15,6 +16,16 @@ Action actionForKey(Key key, KeyModifiers m) {
       case Key::Right: return Action::NextChapter;
       case Key::Left: return Action::PreviousChapter;
       default: return Action::None;
+    }
+  }
+  if (shiftOnly) {
+    switch (key) {
+      case Key::Right:
+        return Action::NextSubtitleLine;
+      case Key::Left:
+        return Action::PreviousSubtitleLine;
+      default:
+        return Action::None;
     }
   }
   if (!none) return Action::None;
@@ -37,6 +48,8 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::Minus: return Action::SubtitlesSmaller;
     case Key::J: return Action::AudioEarlier;
     case Key::K: return Action::AudioLater;
+    case Key::R:
+      return Action::RepeatSubtitleLine;
     case Key::A: return Action::CycleAudioTrack;
     case Key::O: return Action::OpenFile;
     case Key::N:
@@ -55,6 +68,11 @@ Action actionForKey(Key key, KeyModifiers m) {
     case Key::V: return Action::SaveClip;
     case Key::T: return Action::ToggleAlwaysOnTop;
     case Key::I: return Action::ToggleMiniPlayer;
+    case Key::U:
+      return Action::ShowQueue;
+    case Key::Question:
+    case Key::F1:
+      return Action::ShowShortcuts;
     case Key::MediaPlayPause: return Action::TogglePause;
     case Key::MediaPause: return Action::Pause;
     case Key::MediaStop: return Action::Stop;
@@ -72,7 +90,11 @@ Key keyAtPlace(unsigned code) {
     case 13: return Key::Plus;
     case 16: return Key::Q;
     case 17: return Key::W;
+    case 19:
+      return Key::R;
     case 20: return Key::T;
+    case 22:
+      return Key::U;
     case 23: return Key::I;
     case 24: return Key::O;
     case 25: return Key::P;
@@ -127,6 +149,12 @@ const char* actionName(Action action) {
     case Action::SubtitlesSmaller: return "SubtitlesSmaller";
     case Action::AudioEarlier: return "AudioEarlier";
     case Action::AudioLater: return "AudioLater";
+    case Action::NextSubtitleLine:
+      return "NextSubtitleLine";
+    case Action::PreviousSubtitleLine:
+      return "PreviousSubtitleLine";
+    case Action::RepeatSubtitleLine:
+      return "RepeatSubtitleLine";
     case Action::CycleAudioTrack: return "CycleAudioTrack";
     case Action::OpenFile: return "OpenFile";
     case Action::NextFile: return "NextFile";
@@ -145,6 +173,10 @@ const char* actionName(Action action) {
     case Action::SaveClip: return "SaveClip";
     case Action::ToggleAlwaysOnTop: return "ToggleAlwaysOnTop";
     case Action::ToggleMiniPlayer: return "ToggleMiniPlayer";
+    case Action::ShowQueue:
+      return "ShowQueue";
+    case Action::ShowShortcuts:
+      return "ShowShortcuts";
     case Action::Play: return "Play";
     case Action::Pause: return "Pause";
     case Action::Stop: return "Stop";

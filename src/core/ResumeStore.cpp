@@ -12,6 +12,7 @@ constexpr std::string_view kHeaderV1 = "chobi-resume 1";
 constexpr std::string_view kHeaderV2 = "chobi-resume 2";
 constexpr std::string_view kHeaderV3 = "chobi-resume 3";
 constexpr std::string_view kHeaderV4 = "chobi-resume 4";
+constexpr std::string_view kHeaderV5 = "chobi-resume 5";
 
 // Keys and paths come from file names, which may contain almost any character. Escape the
 // three that would break the line format.
@@ -99,7 +100,8 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 
     if (first) {
       first = false;
-      version = line == kHeaderV4   ? 4
+      version = line == kHeaderV5   ? 5
+                : line == kHeaderV4 ? 4
                 : line == kHeaderV3 ? 3
                 : line == kHeaderV2 ? 2
                 : line == kHeaderV1 ? 1
@@ -118,7 +120,7 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
       e.updatedAt = now;  // unknown age: give it a full retention period
     } else {
       // "<seconds>\t<updatedAt>\t<key>\t<path>", since version 3 also "\t<duration>", since
-      // version 4 also "\t<fingerprint>".
+      // version 4 also "\t<fingerprint>", since version 5 also "\t<choices>".
       const std::size_t fields = static_cast<std::size_t>(version) + 2;
       if (f.size() != fields || f[2].empty() || !parseNumber(f[1], &e.updatedAt)) continue;
       // The position is still good without it.
@@ -129,6 +131,7 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
       e.key = unescapeField(f[2]);
       e.path = unescapeField(f[3]);
       if (version >= 4) e.fingerprint = unescapeField(f[5]);
+      if (version >= 5) e.choices = parseVideoChoices(unescapeField(f[6]));
     }
     // Saved while the clock was wrong. Such an entry would otherwise outlive the 7 days.
     e.updatedAt = std::clamp<std::int64_t>(e.updatedAt, 0, now);
@@ -137,7 +140,7 @@ void ResumeStore::parse(std::string_view text, std::int64_t now) {
 }
 
 std::string ResumeStore::serialize() const {
-  std::string out(kHeaderV4);
+  std::string out(kHeaderV5);
   out += '\n';
   for (const Entry& e : entries_) {
     const std::string position = formatSeconds(e.position);
@@ -153,6 +156,8 @@ std::string ResumeStore::serialize() const {
     out += formatSeconds(e.duration);
     out += '\t';
     out += escapeField(e.fingerprint);
+    out += '\t';
+    out += escapeField(core::serialize(e.choices));
     out += '\n';
   }
   return out;
@@ -160,19 +165,23 @@ std::string ResumeStore::serialize() const {
 
 std::optional<double> ResumeStore::lookup(std::string_view key, std::int64_t now) const {
   for (const Entry& e : entries_) {
-    if (e.key == key) return expired(e, now) ? std::nullopt : std::optional<double>(e.position);
+    if (e.key != key) continue;
+    if (expired(e, now) || e.position <= 0) return std::nullopt;
+    return e.position;
   }
   return std::nullopt;
 }
 
 void ResumeStore::record(std::string_view key, std::string_view path, double position,
-                         double duration, std::int64_t now, std::string_view fingerprint) {
+                         double duration, std::int64_t now, std::string_view fingerprint,
+                         const VideoChoices& choices) {
   if (key.empty()) return;
-  if (shouldRemember(position, duration)) {
+  const bool remember = shouldRemember(position, duration);
+  if (remember || !choices.empty()) {
     const bool known = std::isfinite(duration) && duration > 0;
     const Entry* before = fingerprint.empty() ? find(key) : nullptr;
-    put({std::string(key), std::string(path), position, now, known ? duration : 0,
-         before ? before->fingerprint : std::string(fingerprint)});
+    put({std::string(key), std::string(path), remember ? position : 0, now, known ? duration : 0,
+         before ? before->fingerprint : std::string(fingerprint), choices});
   } else {
     remove(key);
   }

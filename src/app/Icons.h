@@ -37,6 +37,9 @@ enum class Glyph {
   Clip,
   OnTop,
   MiniPlayer,
+  Queue,
+  Sleep,
+  Keyboard,
 };
 
 // Every icon in the window, drawn with QPainter at whatever size and pixel ratio it is shown at.

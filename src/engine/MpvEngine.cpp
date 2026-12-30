@@ -48,9 +48,24 @@ enum PropertyId : std::uint64_t {
   kAudioDelay,
   kSeekable,
   kPartiallySeekable,
+  kCurrentAo,
+  kSubStart,
+  kSubEnd,
 };
 
-enum ReplyId : std::uint64_t { kReplyNone = 0, kReplySubAdd = 100, kReplyNightMode = 101 };
+enum ReplyId : std::uint64_t {
+  kReplyNone = 0,
+  kReplySubAdd = 100,
+  kReplyNightMode = 101,
+  kReplySubSeek = 102
+};
+constexpr double kLineReadAhead = 30;  // seconds
+constexpr int kLineSeekMs = 300;       // more than mpv needs to begin a seek
+constexpr int kLineReadMs = 500;
+constexpr int kLineTries = 3;
+constexpr std::uint64_t kReplyAudioDevices = (std::uint64_t{1} << 30) + 1;
+constexpr std::uint64_t kReplyCurrentAo = (std::uint64_t{1} << 30) + 2;
+constexpr std::uint64_t kReplySeeking = (std::uint64_t{1} << 30) + 3;
 constexpr std::uint64_t kReplyClipSource = std::uint64_t{1} << 30;  // no playlist entry gets there
 constexpr std::uint64_t kReplyScreenshotBase = std::uint64_t{1} << 31;  // + takeScreenshot() serial
 constexpr std::uint64_t kReplyLoadBase = std::uint64_t{1} << 32;        // + open() serial
@@ -193,6 +208,25 @@ std::vector<core::Chapter> parseChapterList(const mpv_node& node) {
   return out;
 }
 
+std::vector<core::AudioDevice> parseAudioDevices(const mpv_node& node) {
+  std::vector<core::AudioDevice> out;
+  if (node.format != MPV_FORMAT_NODE_ARRAY) return out;
+  for (int i = 0; i < node.u.list->num; ++i) {
+    const mpv_node& item = node.u.list->values[i];
+    if (item.format != MPV_FORMAT_NODE_MAP) continue;
+    core::AudioDevice d;
+    for (int j = 0; j < item.u.list->num; ++j) {
+      const QByteArray key(item.u.list->keys[j]);
+      if (key == "name") d.id = nodeString(item.u.list->values[j]).toStdString();
+      if (key == "description") d.name = nodeString(item.u.list->values[j]).toStdString();
+    }
+    if (d.name.empty()) d.name = d.id;
+    if (d.id == "auto") continue;  // the system's: always offered
+    if (!d.id.empty()) out.push_back(std::move(d));
+  }
+  return out;
+}
+
 // Whether to treat this as one video and nothing else. mpv goes by what is inside a file, so a
 // "Film.mkv" that is really a playlist would make it contact whatever server the file names. Files
 // that say they are something else (.m3u8, .zip) and streams still work as before.
@@ -217,6 +251,15 @@ QByteArray nightModeFilters(double volumeBoost) {
   return "acompressor=threshold=-35dB:ratio=4:knee=6dB:attack=20:release=400:makeup=15dB:"
          "link=maximum:detection=rms,"
          "alimiter=limit=" + limit + "dB:attack=5:release=100:level=false";
+}
+
+// Colour and background. How high they are is up to placeSubtitles().
+std::vector<std::pair<const char*, QByteArray>> subtitleLookOptions(
+    const core::SubtitleLook& look) {
+  const QByteArray box = core::kSubtitleBackgrounds[look.background].color;
+  return {{"sub-color", core::kSubtitleColors[look.color].value},
+          {"sub-border-style", box.isEmpty() ? "outline-and-shadow" : "background-box"},
+          {"sub-back-color", box.isEmpty() ? QByteArray("#00000000") : box}};
 }
 
 // mpv keeps some options as float: 1.1 comes back as 1.10000002384.
@@ -311,6 +354,13 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   }
   state_.subtitleScale = options.initialSubtitleScale;
   set("sub-scale", QByteArray::number(state_.subtitleScale, 'f', 3));
+  state_.subtitleLook = options.initialSubtitleLook;
+  for (const auto& [name, value] : subtitleLookOptions(state_.subtitleLook)) set(name, value);
+  if (!options.initialAudioDevice.empty()) {
+    state_.audioDevice = options.initialAudioDevice;
+    set("audio-device", QByteArray::fromStdString(state_.audioDevice));
+    set("audio-fallback-to-null", "yes");  // see setAudioDevice()
+  }
   // Styled (ASS) subtitles: the size applies to dialogue, not to signs placed over the picture.
   // mpv's default since 0.39; 0.38 scaled the signs too, away from what they label.
   set("sub-ass-override", "scale");
@@ -336,6 +386,9 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
   mpv_observe_property(mpv_, kSubDelay, "sub-delay", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kSubScale, "sub-scale", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kAudioDelay, "audio-delay", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(mpv_, kCurrentAo, "current-ao", MPV_FORMAT_STRING);
+  mpv_observe_property(mpv_, kSubStart, "sub-start", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(mpv_, kSubEnd, "sub-end", MPV_FORMAT_DOUBLE);
   mpv_observe_property(mpv_, kEofReached, "eof-reached", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kPausedForCache, "paused-for-cache", MPV_FORMAT_FLAG);
   mpv_observe_property(mpv_, kMediaTitle, "media-title", MPV_FORMAT_STRING);
@@ -354,6 +407,8 @@ MpvEngine::MpvEngine(const Options& options, QObject* parent)
       },
       this);
 
+  lineTimer_.setSingleShot(true);
+  connect(&lineTimer_, &QTimer::timeout, this, &MpvEngine::onLineSeekTimeout);
   if (const int rc = mpv_initialize(mpv_); rc < 0) {
     initError_ = QStringLiteral("mpv_initialize() failed: ") + QString::fromUtf8(mpv_error_string(rc));
     mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
@@ -391,6 +446,7 @@ void MpvEngine::processEvents() {
     if (event->event_id == MPV_EVENT_NONE) break;
     handleEvent(*event);
   }
+  showSubtitleLine();
 }
 
 void MpvEngine::handleEvent(const mpv_event& event) {
@@ -404,6 +460,8 @@ void MpvEngine::handleEvent(const mpv_event& event) {
       pendingByEntry_.erase(pendingByEntry_.begin(), pendingByEntry_.lower_bound(currentEntry_));
       state_.loaded = false;
       forgetTracks();
+      forgetSubtitleLine();
+      pickedSubtitle_.reset();
       // After several quick open()s, files that are replaced already may still start.
       switchingFile_ = currentEntry_ != openedEntry_;
       lastLogError_.clear();
@@ -429,6 +487,29 @@ void MpvEngine::handleEvent(const mpv_event& event) {
                       : QByteArray());
         break;
       }
+      if (event.reply_userdata == kReplySeeking) {
+        const auto* property = static_cast<const mpv_event_property*>(event.data);
+        if (audioDeviceGone_ && event.error >= 0 && property->format == MPV_FORMAT_FLAG &&
+            !*static_cast<const int*>(property->data)) {
+          audioDeviceFailed();
+        }
+        break;
+      }
+      if (event.reply_userdata == kReplyAudioDevices) {
+        const auto* property = static_cast<const mpv_event_property*>(event.data);
+        audioDevices_ = event.error >= 0 && property->format == MPV_FORMAT_NODE
+                            ? parseAudioDevices(*static_cast<const mpv_node*>(property->data))
+                            : std::vector<core::AudioDevice>();
+        break;
+      }
+      if (event.reply_userdata == kReplyCurrentAo) {  // asked for after the list
+        const auto* property = static_cast<const mpv_event_property*>(event.data);
+        emit audioDevicesListed(audioDevices_,
+                                event.error >= 0 && property->format == MPV_FORMAT_STRING
+                                    ? *static_cast<char* const*>(property->data)
+                                    : "");
+        break;
+      }
       if (event.error >= 0 && state_.loaded &&
           event.reply_userdata == static_cast<std::uint64_t>(currentEntry_)) {
         const auto& property = *static_cast<const mpv_event_property*>(event.data);
@@ -441,7 +522,15 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         }
       }
       break;
+    case MPV_EVENT_SEEK:
+      if (lineSeek_ == LineSeek::Asked) {
+        lineSeek_ = LineSeek::Moving;
+        lineTimer_.stop();
+      }
+      break;
     case MPV_EVENT_PLAYBACK_RESTART:
+      if (lineSeek_ == LineSeek::Moving) startLineSeek();
+      if (audioDeviceGone_) audioDeviceFailed();
       emit playbackRestarted();
       break;
     case MPV_EVENT_END_FILE: {
@@ -487,8 +576,15 @@ void MpvEngine::handleEvent(const mpv_event& event) {
         const QString path = it->second;
         pendingScreenshots_.erase(it);
         emit screenshotFinished(path, event.error >= 0);
-      } else if (event.error < 0 && event.reply_userdata == kReplySubAdd) {
-        emit warningRaised(QString::fromStdString(core::tr("Could not load the subtitle file.")));
+      } else if (event.reply_userdata == kReplySubSeek) {
+        if (lineSeek_ == LineSeek::Asked) lineTimer_.start(kLineSeekMs);
+      } else if (event.reply_userdata == kReplySubAdd) {
+        if (event.error < 0) {
+          emit warningRaised(QString::fromStdString(core::tr("Could not load the subtitle file.")));
+        } else if (pickedSubtitle_ && !switchingFile_ && state_.loaded) {
+          // mpv loads several at the same time, and the one that is on by default may come last.
+          applySubtitle(*pickedSubtitle_);
+        }
       }
       break;
     default:
@@ -574,6 +670,22 @@ void MpvEngine::handleProperty(std::uint64_t id, const mpv_event_property& p) {
         state_.subtitleScale = v;
         emit subtitleScaleChanged(v);
       }
+      break;
+    case kCurrentAo:
+      audioDeviceGone_ = !state_.audioDevice.empty() && p.format == MPV_FORMAT_STRING &&
+                         std::strcmp(*static_cast<char* const*>(p.data), "null") == 0;
+      // Given another device while it starts playback (also after a seek), mpv opens none at all
+      // until the next seek. So that waits for MPV_EVENT_PLAYBACK_RESTART, unless it came already.
+      if (audioDeviceGone_) {
+        mpv_get_property_async(mpv_, kReplySeeking, "seeking", MPV_FORMAT_FLAG);
+      }
+      break;
+    // Two reports for one line: only together do they say where it is. See processEvents().
+    case kSubStart:
+      lineStart_ = hasDouble ? d : -1;
+      break;
+    case kSubEnd:
+      lineEnd_ = hasDouble ? d : -1;
       break;
     case kEofReached:
       if (flag != state_.eofReached) {
@@ -721,6 +833,10 @@ void MpvEngine::open(const std::string& pathOrUrl, double startSeconds,
   setLoop(-1, -1);
   setAspectRatio(0);
   setZoom(1);
+  setRotation(0);
+  setBrightness(0);
+  setContrast(0);
+  setDeinterlace(false);
 
   if (state_.eofReached) {
     state_.eofReached = false;
@@ -878,9 +994,17 @@ void MpvEngine::selectSubtitleTrack(std::int64_t id) {
     // As in selectAudioTrack(): such a pick would only take subtitles away from the next file.
     if (switchingFile_ || !state_.loaded) return;
     for (const core::Track& t : tracks_) {
-      if (t.type == core::TrackType::Subtitle && t.id == id && t.selected) return;
+      if (t.type == core::TrackType::Subtitle && t.id == id && t.selected) {
+        pickedSubtitle_ = id;
+        return;
+      }
     }
   }
+  pickedSubtitle_ = id;
+  applySubtitle(id);
+}
+
+void MpvEngine::applySubtitle(std::int64_t id) {
   // First: mpv doesn't take one track for both.
   if (std::any_of(tracks_.begin(), tracks_.end(),
                   [id](const core::Track& t) { return t.secondary && (id <= 0 || t.id == id); })) {
@@ -937,8 +1061,80 @@ void MpvEngine::setSubtitleScale(double scale) {
   setDouble("sub-scale", scale);
 }
 
+void MpvEngine::setSubtitleLook(const core::SubtitleLook& look) {
+  if (look == state_.subtitleLook) return;
+  state_.subtitleLook = look;
+  for (const auto& [name, value] : subtitleLookOptions(look)) setString(name, value.constData());
+  placeSubtitles();
+  emit subtitleLookChanged();
+}
+
+void MpvEngine::seekSubtitleLine(int step) {
+  if (switchingFile_ || !state_.loaded) return;
+  // Of subtitles inside a video mpv knows only what it has read, by itself one second ahead.
+  // "demuxer-max-bytes" still limits it.
+  if (!std::exchange(readsAhead_, true)) setDouble("demuxer-readahead-secs", kLineReadAhead);
+  lineStepsWaiting_ += step;
+  if (lineSeek_ == LineSeek::Idle) startLineSeek();
+}
+
+void MpvEngine::startLineSeek() {
+  lineSteps_ = std::exchange(lineStepsWaiting_, 0);
+  lineTries_ = 0;
+  if (lineSteps_ == 0) return endLineSeek();
+  askForLine();
+}
+
+void MpvEngine::askForLine() {
+  lineSeek_ = LineSeek::Asked;
+  ++lineTries_;
+  command({"sub-seek", QByteArray::number(lineSteps_).constData()}, kReplySubSeek);
+}
+
+// mpv went nowhere: it knows no such line, or hasn't read that far yet.
+void MpvEngine::onLineSeekTimeout() {
+  if (lineSeek_ == LineSeek::Reading) return askForLine();
+  const bool inVideo = std::any_of(tracks_.begin(), tracks_.end(), [](const core::Track& t) {
+    return t.type == core::TrackType::Subtitle && t.selected && !t.external;
+  });
+  if (!inVideo || lineSteps_ < 0 || lineTries_ >= kLineTries) {
+    const bool forward = lineSteps_ > 0;
+    endLineSeek();
+    emit subtitleLineMissing(forward);
+    return;
+  }
+  lineSeek_ = LineSeek::Reading;
+  lineTimer_.start(kLineReadMs);
+  // While paused mpv takes in what it has read only when it shows a frame.
+  if (state_.paused) command({"seek", "0", "relative+exact"});
+}
+
+void MpvEngine::endLineSeek() {
+  lineSeek_ = LineSeek::Idle;
+  lineStepsWaiting_ = 0;
+  lineTimer_.stop();
+}
+
+// The line stays known when it is over: that is when the user wants to hear it again. mpv's times
+// are those in the subtitles, without the delay.
+void MpvEngine::showSubtitleLine() {
+  if (lineStart_ < 0 || lineEnd_ <= lineStart_ || switchingFile_ || !state_.loaded) return;
+  const double start = std::max(0.0, lineStart_ + state_.subtitleDelay);
+  const double end = lineEnd_ + state_.subtitleDelay;
+  if (end <= start || (start == state_.lineStart && end == state_.lineEnd)) return;
+  state_.lineStart = start;
+  state_.lineEnd = end;
+  emit subtitleLineChanged();
+}
+
+void MpvEngine::forgetSubtitleLine() {
+  state_.lineStart = state_.lineEnd = -1;
+  endLineSeek();
+}
+
 void MpvEngine::addSubtitleFile(const std::string& path, bool select, const std::string& title,
                                 const std::string& language) {
+  if (select) pickedSubtitle_.reset();  // from now on it is this one
   const char* flags = select ? "select" : "auto";
   if (language.empty()) {
     command({"sub-add", path.c_str(), flags, title.c_str()}, kReplySubAdd);
@@ -995,6 +1191,64 @@ void MpvEngine::setZoom(double zoom) {
     emit zoomChanged(zoom);
   }
   placePicture();
+}
+
+void MpvEngine::setRotation(int degrees) {
+  if (degrees != state_.rotation) {
+    state_.rotation = degrees;
+    stopThumbnails();  // those lie on their side now
+    emit rotationChanged(degrees);
+  }
+  setString("video-rotate", QByteArray::number(degrees).constData());
+}
+
+void MpvEngine::setBrightness(int level) {
+  if (level != state_.brightness) {
+    state_.brightness = level;
+    emit brightnessChanged(level);
+  }
+  setString("brightness", QByteArray::number(level).constData());
+}
+
+void MpvEngine::setContrast(int level) {
+  if (level != state_.contrast) {
+    state_.contrast = level;
+    emit contrastChanged(level);
+  }
+  setString("contrast", QByteArray::number(level).constData());
+}
+
+void MpvEngine::setDeinterlace(bool on) {
+  if (on != state_.deinterlace) {
+    state_.deinterlace = on;
+    emit deinterlaceChanged(on);
+  }
+  setString("deinterlace", on ? "yes" : "no");
+}
+
+void MpvEngine::setAudioDevice(const std::string& id) {
+  if (id == state_.audioDevice) return;
+  state_.audioDevice = id;
+  audioDeviceGone_ = false;
+  // If it can't be opened, mpv would give up the audio track. This way it only falls silent, says
+  // so (current-ao), and goes on elsewhere as soon as it is told to.
+  setString("audio-fallback-to-null", id.empty() ? "no" : "yes");
+  setString("audio-device", id.empty() ? "auto" : id.c_str());
+  emit audioDeviceChanged();
+}
+
+// Unplugged since it was chosen, for example.
+void MpvEngine::audioDeviceFailed() {
+  setAudioDevice({});
+  emit warningRaised(QString::fromStdString(
+      core::tr("The chosen audio device can't be used. The sound goes to the system's.")));
+}
+
+// Not observed: mpv would then keep watching the system's devices all the time.
+void MpvEngine::requestAudioDevices() {
+  if (!mpv_) return;
+  mpv_get_property_async(mpv_, kReplyAudioDevices, "audio-device-list", MPV_FORMAT_NODE);
+  mpv_get_property_async(mpv_, kReplyCurrentAo, "current-ao", MPV_FORMAT_STRING);
 }
 
 void MpvEngine::setVolumeBoost(double decibels) {
@@ -1063,6 +1317,10 @@ void MpvEngine::startClip(const QByteArray& source) {
   request.end = order.end;
   request.subtitleDelay = order.state.subtitleDelay;
   request.subtitleScale = order.state.subtitleScale;
+  request.subtitleLook = subtitleLookOptions(order.state.subtitleLook);
+  request.subtitlePosition = 100 - order.state.subtitleLook.lift;
+  request.rotation = order.state.rotation;
+  request.deinterlace = order.state.deinterlace;
   request.fontsDir = fontsDir_;
   request.subtitleFont = subtitleFont_;
   request.verboseLog = verboseLog_;
@@ -1103,7 +1361,7 @@ void MpvEngine::requestThumbnail(double seconds, const QSize& box) {
   }
   if (thumbnailer_ && thumbnailer_->request(seconds, box)) return;
   stopThumbnails();
-  thumbnailer_ = new Thumbnailer(QByteArray::fromStdString(openedSource_), this);
+  thumbnailer_ = new Thumbnailer(QByteArray::fromStdString(openedSource_), state_.rotation, this);
   connect(thumbnailer_, &QThread::finished, thumbnailer_, &QObject::deleteLater);
   connect(thumbnailer_, &Thumbnailer::ready, this, [this](double at, const QImage& picture) {
     thumbnailsFailed_ = picture.isNull();
@@ -1134,7 +1392,7 @@ void MpvEngine::setSubtitleFloor(int percent) {
 }
 
 void MpvEngine::placeSubtitles() {
-  double position = subtitleFloor_;
+  double position = std::min(subtitleFloor_, 100 - state_.subtitleLook.lift);
   // mpv keeps text inside the window by itself, but not pictures: those move and grow with the
   // video. For them the position counts in heights of the video, which has its bottom cut off.
   if (picture_.cutBottom > 0 &&

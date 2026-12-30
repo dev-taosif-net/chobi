@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/SingleInstance.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -20,7 +21,7 @@
 namespace chobi {
 namespace {
 
-constexpr qint64 kMaxRequestBytes = 64 * 1024;
+constexpr qint64 kMaxRequestBytes = 4 * 1024 * 1024;  // thousands of files may be opened at once
 constexpr int kClientTimeoutMs = 5000;  // drop connections that never send a full request
 constexpr int kProbeTimeoutMs = 300;
 const QByteArray kAccepted = QByteArrayLiteral("ok\n");
@@ -29,7 +30,7 @@ const QByteArray kAccepted = QByteArrayLiteral("ok\n");
 
 QByteArray encodeOpenRequest(const OpenRequest& request) {
   QJsonObject o;
-  o[QStringLiteral("open")] = request.location;
+  o[QStringLiteral("open")] = QJsonArray::fromStringList(request.locations);
   o[QStringLiteral("token")] = QString::fromUtf8(request.activationToken);
   return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
 }
@@ -39,8 +40,13 @@ std::optional<OpenRequest> decodeOpenRequest(const QByteArray& line) {
   const QJsonDocument doc = QJsonDocument::fromJson(line.trimmed(), &error);
   if (error.error != QJsonParseError::NoError || !doc.isObject()) return std::nullopt;
   const QJsonObject o = doc.object();
-  return OpenRequest{o.value(QStringLiteral("open")).toString(),
-                     o.value(QStringLiteral("token")).toString().toUtf8()};
+  const QJsonValue open = o.value(QStringLiteral("open"));
+  QStringList locations;
+  for (const QJsonValue& v : open.toArray()) {
+    if (!v.toString().isEmpty()) locations << v.toString();
+  }
+  if (!open.toString().isEmpty()) locations << open.toString();  // from Chobi 0.8 or older
+  return OpenRequest{locations, o.value(QStringLiteral("token")).toString().toUtf8()};
 }
 
 QString defaultInstanceName() {

@@ -52,6 +52,12 @@ class KeyMapTest : public QObject {
     QTest::newRow(",") << Key::Comma << false << Action::PreviousFrame;
     QTest::newRow("J") << Key::J << false << Action::AudioEarlier;
     QTest::newRow("K") << Key::K << false << Action::AudioLater;
+    QTest::newRow("R") << Key::R << false << Action::RepeatSubtitleLine;
+    QTest::newRow("Ctrl+R") << Key::R << true << Action::None;
+    QTest::newRow("U") << Key::U << false << Action::ShowQueue;
+    QTest::newRow("Ctrl+U") << Key::U << true << Action::None;
+    QTest::newRow("?") << Key::Question << false << Action::ShowShortcuts;
+    QTest::newRow("F1") << Key::F1 << false << Action::ShowShortcuts;
     QTest::newRow("Ctrl+J") << Key::J << true << Action::None;
     QTest::newRow("D") << Key::D << false << Action::ToggleNightMode;
     QTest::newRow("W") << Key::W << false << Action::ToggleFillScreen;
@@ -91,11 +97,13 @@ class KeyMapTest : public QObject {
     const char* rows[] = {"QWERTYUIOP[]", "ASDFGHJKL;'", "ZXCVBNM,./"};
     const unsigned starts[] = {16, 30, 44};
     const std::pair<char, Key> known[] = {
-        {'Q', Key::Q}, {'W', Key::W}, {'T', Key::T}, {'I', Key::I}, {'O', Key::O}, {'P', Key::P},
-        {'[', Key::BracketLeft}, {']', Key::BracketRight}, {'A', Key::A}, {'S', Key::S},
-        {'D', Key::D}, {'F', Key::F}, {'J', Key::J}, {'K', Key::K}, {'L', Key::L}, {'Z', Key::Z},
-        {'X', Key::X}, {'C', Key::C}, {'V', Key::V}, {'N', Key::N}, {'M', Key::M},
-        {',', Key::Comma}, {'.', Key::Period}};
+        {'Q', Key::Q},     {'W', Key::W}, {'T', Key::T},           {'I', Key::I},
+        {'O', Key::O},     {'P', Key::P}, {'[', Key::BracketLeft}, {']', Key::BracketRight},
+        {'A', Key::A},     {'S', Key::S}, {'D', Key::D},           {'F', Key::F},
+        {'J', Key::J},     {'K', Key::K}, {'L', Key::L},           {'Z', Key::Z},
+        {'X', Key::X},     {'C', Key::C}, {'V', Key::V},           {'N', Key::N},
+        {'M', Key::M},     {'R', Key::R}, {'U', Key::U},           {',', Key::Comma},
+        {'.', Key::Period}};
     std::size_t found = 0;
     for (int row = 0; row < 3; ++row) {
       for (unsigned i = 0; rows[row][i]; ++i) {
@@ -134,6 +142,18 @@ class KeyMapTest : public QObject {
     QCOMPARE(actionForKey(Key::Plus, {false, true, true, false}), Action::None);  // Alt+Shift
     QCOMPARE(actionForKey(Key::Z, shift), Action::None);
     QCOMPARE(actionForKey(Key::X, shift), Action::None);
+  }
+
+  void shiftWithArrowsIsForSubtitleLines() {
+    const KeyModifiers shift{false, true, false, false};
+    QCOMPARE(actionForKey(Key::Right, shift), Action::NextSubtitleLine);
+    QCOMPARE(actionForKey(Key::Left, shift), Action::PreviousSubtitleLine);
+    QCOMPARE(actionForKey(Key::Up, shift), Action::None);
+    QCOMPARE(actionForKey(Key::Right, {false, true, true, false}), Action::None);  // Alt+Shift
+    QCOMPARE(actionForKey(Key::R, shift), Action::None);
+    QCOMPARE(actionForKey(Key::Question, shift), Action::ShowShortcuts);  // US layout: Shift+/
+    QCOMPARE(actionForKey(Key::Question, {true, true, false, false}), Action::None);
+    QCOMPARE(actionForKey(Key::F1, shift), Action::None);
   }
 
   void unlistedModifiersDoNothing() {

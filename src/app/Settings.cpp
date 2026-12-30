@@ -6,6 +6,7 @@
 
 #include "core/Language.h"
 #include "core/PlaybackController.h"
+#include "core/SubtitleLook.h"
 
 namespace chobi {
 namespace {
@@ -19,6 +20,10 @@ constexpr char kVolume[] = "audio/volume";
 constexpr char kAudioLanguage[] = "audio/language";
 constexpr char kNightMode[] = "audio/nightMode";
 constexpr char kSubtitleScale[] = "subtitles/scale";
+constexpr char kAudioDevice[] = "audio/device";
+constexpr char kSubtitleColor[] = "subtitles/color";
+constexpr char kSubtitleBackground[] = "subtitles/background";
+constexpr char kSubtitleLift[] = "subtitles/lift";
 constexpr char kSecondLanguage[] = "subtitles/secondLanguage";
 constexpr char kUiLanguage[] = "ui/language";
 constexpr char kAboveOnWayland[] = "window/aboveOnWayland";
@@ -52,6 +57,12 @@ AppSettings SettingsStore::load() const {
   s.uiLanguage = language(kUiLanguage);
   const double scale = ini.value(kSubtitleScale, s.subtitleScale).toDouble(&ok);
   if (ok) s.subtitleScale = core::clampSubtitleScale(scale);
+  const auto key = [&ini](const char* name) { return ini.value(name).toString().toStdString(); };
+  s.subtitleLook.color = core::indexOfKey(core::kSubtitleColors, key(kSubtitleColor));
+  s.subtitleLook.background =
+      core::indexOfKey(core::kSubtitleBackgrounds, key(kSubtitleBackground));
+  s.subtitleLook.lift = qBound(0, ini.value(kSubtitleLift).toInt(), core::kMaxSubtitleLift);
+  s.audioDevice = ini.value(kAudioDevice).toString();
   s.nightMode = ini.value(kNightMode, s.nightMode).toBool();
   s.aboveOnWayland = ini.value(kAboveOnWayland, s.aboveOnWayland).toBool();
   s.appEntryOffered = ini.value(kAppEntryOffered, s.appEntryOffered).toBool();
@@ -70,6 +81,10 @@ void SettingsStore::save(const AppSettings& s) {
   ini.setValue(kRememberVolume, s.rememberVolume);
   ini.setValue(kVolume, core::clampVolume(s.volume));
   ini.setValue(kSubtitleScale, core::clampSubtitleScale(s.subtitleScale));
+  ini.setValue(kSubtitleColor, QLatin1String(core::kSubtitleColors[s.subtitleLook.color].key));
+  ini.setValue(kSubtitleBackground,
+               QLatin1String(core::kSubtitleBackgrounds[s.subtitleLook.background].key));
+  ini.setValue(kSubtitleLift, s.subtitleLook.lift);
   ini.setValue(kNightMode, s.nightMode);
   ini.setValue(kUiLanguage, s.uiLanguage);
   ini.setValue(kAboveOnWayland, s.aboveOnWayland);
@@ -86,6 +101,8 @@ void SettingsStore::saveAudioLanguage(const QString& language) {
 void SettingsStore::saveSecondSubtitleLanguage(const QString& language) {
   saveOne(kSecondLanguage, language);
 }
+
+void SettingsStore::saveAudioDevice(const QString& id) { saveOne(kAudioDevice, id); }
 
 void SettingsStore::saveOne(const char* key, const QString& value) {
   QMutexLocker lock(&mutex_);

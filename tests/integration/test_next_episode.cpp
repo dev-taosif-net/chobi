@@ -7,12 +7,15 @@
 #include <cmath>
 #include <memory>
 
+#include <QMenu>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 #include "../ui/FakeMediaControls.h"
 #include "../ui/WaitForBackground.h"
 #include "app/MainWindow.h"
 #include "app/NextEpisodeBar.h"
+#include "app/ResumeService.h"
 #include "engine/MpvEngine.h"
 
 using chobi::MainWindow;
@@ -24,12 +27,22 @@ class NextEpisodeTest : public QObject {
   QTemporaryDir dir;
   FakeMediaControls controls;
   std::unique_ptr<MpvEngine> engine;
+  std::shared_ptr<chobi::ResumeService> resume;
   std::unique_ptr<MainWindow> window;
   QString first, second;
 
   bool playing() const {
     const auto& s = engine->state();
     return s.loaded && !s.paused && !s.eofReached && s.position > 0.2;
+  }
+
+  // The window names the next video before the engine has let go of the one before.
+  void openAndPlay(const QString& path) {
+    QSignalSpy loaded(engine.get(), &MpvEngine::fileLoaded);
+    window->openLocation(path);
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(playing(), 5000);
+    QCOMPARE(window->currentLocation(), path);
   }
 
   void seekNearTheEnd() {
@@ -55,6 +68,9 @@ class NextEpisodeTest : public QObject {
     QVERIFY2(engine->isValid(), qPrintable(engine->initError()));
     MainWindow::Services services;
     services.mediaControls = &controls;
+    QFile::remove(dir.filePath("resume.tsv"));
+    resume = std::make_shared<chobi::ResumeService>(dir.filePath("resume.tsv"));
+    services.resume = resume;
     controls.shown.clear();
     controls.jumps.clear();
     window = std::make_unique<MainWindow>(engine.get(), new QWidget, services);
@@ -67,6 +83,7 @@ class NextEpisodeTest : public QObject {
   void cleanup() {
     window.reset();
     engine.reset();
+    waitForBackground();
   }
 
   void playsOnAfterTheCountdown() {
@@ -170,6 +187,129 @@ class NextEpisodeTest : public QObject {
     QTest::keyClick(window.get(), Qt::Key_N);
     QTRY_VERIFY_WITH_TIMEOUT(window->osdText().startsWith("No next video"), 5000);
     QVERIFY(playing());
+  }
+
+  // --- The queue
+  // ----------------------------------------------------------------------------------
+
+  void theQueuePlaysOnByItself() {
+    // One of them can't be played.
+    const QString broken = dir.filePath("Broken.mkv");
+    QFile f(broken);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QByteArray(100000, 'x'));
+    f.close();
+    QSignalSpy loaded(engine.get(), &MpvEngine::fileLoaded);
+    window->openLocations({second, broken, first});
+    QTRY_VERIFY_WITH_TIMEOUT(window->osdText().contains("Broken"), 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(window->currentLocation() == first && loaded.size() == 1 && playing(),
+                             8000);
+    QTRY_VERIFY(engine->state().duration > 0);
+    seekNearTheEnd();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        window->currentLocation() == second && playing() && engine->state().position < 5, 8000);
+    QCOMPARE(window->nextEpisodeText(), QString());  // no countdown
+    seekNearTheEnd();                                // the last one: that's it
+    QTRY_VERIFY_WITH_TIMEOUT(engine->state().eofReached && engine->state().paused, 5000);
+    waitForBackground();
+    QTest::qWait(300);
+    QCOMPARE(window->currentLocation(), second);
+    QCOMPARE(window->nextEpisodeText(), QString());
+    QTest::keyClick(window.get(), Qt::Key_P);
+    QTRY_VERIFY_WITH_TIMEOUT(window->currentLocation() == first && playing(), 8000);
+  }
+
+  // --- Subtitle lines with the keys
+  // ---------------------------------------------------------------
+
+  void linesByKey() {
+    const QString lines = QStringLiteral(CHOBI_FIXTURE_DIR "/lines.mkv");
+    if (!QFile::exists(lines)) QSKIP("fixture missing");
+    openAndPlay(lines);
+    const auto& s = engine->state();
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 0.03; };
+    QTRY_VERIFY_WITH_TIMEOUT(near(s.lineStart, 1), 5000);
+    QTest::keyClick(window.get(), Qt::Key_R);
+    QVERIFY(near(s.loopStart, 1) && near(s.loopEnd, 2));
+    int rounds = 0;
+    double last = s.position;
+    auto watch = std::make_unique<QObject>();
+    connect(engine.get(), &MpvEngine::positionChanged, watch.get(), [&](double at) {
+      if (at < last - 0.4) ++rounds;
+      last = at;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(rounds >= 2, 8000);
+    watch.reset();
+
+    // The repeat goes along to the next line, and back.
+    QTest::keyClick(window.get(), Qt::Key_Right, Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(near(s.loopStart, 3) && near(s.loopEnd, 4), 8000);
+    QTRY_VERIFY(s.position > 2.9 && s.position < 4.1);
+    QTest::qWait(1300);
+    QVERIFY(near(s.loopStart, 3) && s.position > 2.9 && s.position < 4.1);
+    QTest::keyClick(window.get(), Qt::Key_Left, Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(near(s.loopStart, 1) && near(s.loopEnd, 2), 8000);
+    QTest::keyClick(window.get(), Qt::Key_R);
+    QVERIFY(s.loopStart < 0);
+    QTRY_VERIFY_WITH_TIMEOUT(s.position > 2.2, 5000);  // plays on
+    // The one just heard, though it is over.
+    QTest::keyClick(window.get(), Qt::Key_R);
+    QVERIFY2(near(s.loopStart, 1), qPrintable(QString::number(s.loopStart)));
+    QTRY_VERIFY_WITH_TIMEOUT(s.position < 2.1, 5000);
+  }
+
+  // --- What was set for a video comes back with it
+  // -------------------------------------------------
+
+  void choicesComeBack() {
+    const QString film = dir.filePath("Film.mkv"), subs = dir.filePath("Film.en.srt");
+    const QString clip = QStringLiteral(CHOBI_FIXTURE_DIR "/multi_audio.mkv");
+    if (!QFile::exists(clip)) QSKIP("fixture missing");
+    QVERIFY(QFile::copy(clip, film));
+    QVERIFY(QFile::copy(QStringLiteral(CHOBI_FIXTURE_DIR "/lines.srt"), subs));
+    QVERIFY(QFile::copy(subs, dir.filePath("Film.fr.srt")));
+    const auto selected = [this](chobi::core::TrackType type) -> std::string {
+      for (const auto& t : engine->tracks()) {
+        if (t.type == type && t.selected) return std::to_string(t.id) + " " + t.language;
+      }
+      return "none";
+    };
+    using chobi::core::TrackType;
+    openAndPlay(film);
+    QTRY_VERIFY(engine->tracks().size() >= 6);
+    std::int64_t french = 0;
+    for (const auto& t : engine->tracks()) {
+      if (t.type == TrackType::Subtitle && t.language == "fr") french = t.id;
+    }
+    QVERIFY(french > 0);
+    QTest::keyClick(window.get(), Qt::Key_A);
+    QTest::keyClick(window.get(), Qt::Key_A);
+    for (QToolButton* b : window->findChildren<QToolButton*>()) {
+      if (b->toolTip() == "Subtitles (S)") QTest::mousePress(b, Qt::LeftButton);
+    }
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    QVERIFY(menu);
+    for (QAction* a : menu->actions()) {
+      if (a->text().contains("French")) a->trigger();
+    }
+    menu->close();
+    QTRY_COMPARE(selected(TrackType::Audio), std::string("3 "));
+    QTRY_VERIFY(selected(TrackType::Subtitle) == std::to_string(french) + " fr");
+    engine->setSubtitleDelay(0.4);
+    engine->setRotation(90);
+    engine->setBrightness(15);
+
+    openAndPlay(first);
+    QCOMPARE(engine->state().rotation, 0);
+    QCOMPARE(engine->state().subtitleDelay, 0.0);
+    waitForBackground();
+
+    openAndPlay(film);
+    QTRY_COMPARE(selected(TrackType::Audio), std::string("3 "));
+    QTRY_VERIFY(selected(TrackType::Subtitle).find("fr") != std::string::npos);
+    QCOMPARE(engine->state().subtitleDelay, 0.4);
+    QCOMPARE(engine->state().rotation, 90);
+    QCOMPARE(engine->state().brightness, 15);
   }
 
   void mediaControlsFollow() {

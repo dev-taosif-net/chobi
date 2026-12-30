@@ -3,6 +3,8 @@
 
 #include <utility>
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -49,6 +51,17 @@ void GlassMenu::popupAbove(const QRect& anchor, int gap) {
     if (pos.y() < area.top()) pos.setY(anchor.bottom() + 1 + gap);
   }
   popup(pos);
+}
+
+void GlassMenu::fitInto(int height) {
+  const auto setCompact = [this](bool compact) {
+    if (property("compact").toBool() == compact) return;
+    setProperty("compact", compact);  // read by Style
+    QEvent changed(QEvent::StyleChange);
+    QCoreApplication::sendEvent(this, &changed);  // or the menu keeps the old sizes
+  };
+  setCompact(false);
+  setCompact(sizeHint().height() > height);
 }
 
 bool GlassMenu::justClosed() const {

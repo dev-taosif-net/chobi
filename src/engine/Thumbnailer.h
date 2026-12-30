@@ -21,7 +21,8 @@ class Thumbnailer final : public QThread {
   Q_OBJECT
 
  public:
-  explicit Thumbnailer(QByteArray file, QObject* parent = nullptr);
+  // `rotation`: how the user turned the video, in degrees.
+  Thumbnailer(QByteArray file, int rotation, QObject* parent = nullptr);
   ~Thumbnailer() override;  // cancels, and waits until that is done
 
   // Only the last one counts if they come faster than pictures do. False: it has ended.
@@ -46,6 +47,7 @@ class Thumbnailer final : public QThread {
   bool cancelled();
 
   const QByteArray file_;
+  const int rotation_;
   mpv_handle* mpv_ = nullptr;  // used by its thread; cancel() only wakes it up
   QSize box_;                  // what it makes pictures for now
   bool atFirst_ = true;        // open() went to the first one already

@@ -82,11 +82,12 @@ SettingsDialog::SettingsDialog(const AppSettings& current, const SettingsOffers&
 
   resume_ = makeSwitch(this, "resumePlayback", tr("Resume videos from where you stopped"),
                        current.resumePlayback);
-  hint_ = makeNote(
-      this, 13,
-      tr("A position is saved after 30 seconds of watching, and found again if the video is renamed "
-         "or moved. It is forgotten when the video is watched to the end or not watched "
-         "for 7 days."));
+  hint_ =
+      makeNote(this, 13,
+               tr("A position is saved after 30 seconds of watching, and found again if the video "
+                  "is renamed "
+                  "or moved. It is forgotten when the video is watched to the end or not watched "
+                  "for 7 days. What you set for one video comes back with it."));
   hint_->setWordWrap(true);
   hint_->setFixedWidth(kWidth - 2 * kMargin - 62);  // clear of the switches' column
   hint_->setFixedHeight(hint_->heightForWidth(hint_->width()));

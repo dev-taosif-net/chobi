@@ -107,6 +107,9 @@ class Shell:
     def menus(self, pid):
         return [w for w in self.windows(pid) if w["type"] not in (0, 3, 4)]
 
+    def dialogs(self, pid):
+        return [w for w in self.windows(pid) if w["type"] in (3, 4)]
+
     def on(self, pid, action):
         self.js("global.get_window_actors().map(a => a.meta_window).filter(w => w.get_pid() == "
                 f"{pid} && w.window_type == 0).forEach(w => {{ {action} }}); 1")
@@ -156,11 +159,22 @@ class Shell:
         time.sleep(hold / 1000)
         self.js(f"global.testTouch.notify_touch_up({at}, 0); 1")
 
-    def key(self, code):
-        """A key by its place on the keyboard (evdev), as a real one sends it."""
-        for down in (1, 0):
-            self.js(f"global.testKeys.notify_key(imports.gi.GLib.get_monotonic_time(), {code}, {down}); 1")
-            time.sleep(.05)
+    def drag(self, x, y, to_x, to_y):
+        at = "imports.gi.GLib.get_monotonic_time()"
+        self.move(x, y)
+        self.js(f"global.testPointer.notify_button({at}, {LEFT}, 1); 1")
+        time.sleep(.1)
+        for step in range(1, 21):
+            self.move(x + (to_x - x) * step / 20, y + (to_y - y) * step / 20)
+        time.sleep(.3)
+        self.js(f"global.testPointer.notify_button({at}, {LEFT}, 0); 1")
+
+    def key(self, code, *held):
+        """A key by its place on the keyboard (evdev), as a real one sends it, while others are held."""
+        for down, codes in ((1, (*held, code)), (0, (code, *held))):
+            for each in codes:
+                self.js(f"global.testKeys.notify_key(imports.gi.GLib.get_monotonic_time(), {each}, {down}); 1")
+                time.sleep(.05)
 
     def keyboard_layout(self, name):
         self.js("const {Gio, GLib} = imports.gi; new Gio.Settings({schema_id: "

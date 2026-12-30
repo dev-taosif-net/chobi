@@ -6,9 +6,11 @@
 #include <vector>
 
 #include <QString>
+#include <QStringList>
 
 #include "core/Episodes.h"
 #include "core/SubtitleFinder.h"
+#include "core/VideoChoices.h"
 
 namespace chobi {
 
@@ -25,6 +27,9 @@ struct ProbeResult {
   QString error;
   std::string resumeKey;
   std::optional<double> resumePosition;
+  core::VideoChoices choices;  // what was set for it the last time
+  bool isFolder = false;       // then `videos` is all there is
+  std::vector<std::string> videos;
   std::vector<ExternalSubtitle> subtitles;  // best first
 };
 
@@ -38,6 +43,10 @@ struct FolderListing {
   core::FolderVideos videos;
   std::optional<std::string> nextEpisode;
 };
+
+// The videos among these files and folders, in the folders at any depth, each once and in the order
+// people expect. Addresses go last. Runs on a worker thread.
+std::vector<std::string> collectVideos(const QStringList& locations);
 
 // The other videos in the folder of `path`, one non-recursive listing. Runs on a worker thread.
 FolderListing listFolder(const QString& path);
