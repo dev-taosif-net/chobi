@@ -950,6 +950,13 @@ class MpvEngineTest : public QObject {
     if (!QTest::qWaitFor([&] { return engine->state().position > 0; }, 5000)) return {};
     engine->setPaused(true);
     if (!seekAndWait(seconds)) return {};
+    // That may have been another restart, from just before the seek. mpv itself knows.
+    const auto isThere = [&] {
+      int seeking = 1;
+      mpv_get_property(engine->handle(), "seeking", MPV_FORMAT_FLAG, &seeking);
+      return !seeking && std::fabs(mpvValue("time-pos") - seconds) < 0.1;
+    };
+    if (!QTest::qWaitFor(isThere, 5000)) return {};
     return picture(true);
   }
 
